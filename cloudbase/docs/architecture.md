@@ -14,7 +14,12 @@ cloudbase/
 ├── shared/                       # 对外契约层：响应包络、错误归一、结构化请求日志
 ├── dist/                         # 部署产物：<函数名>/{index.js,package.json,cloudbaserc.json,node_modules}，不入版本库
 ├── middleware/                   # 云函数共享 HTTP 中间件（源码模块，构建时内联进各函数）
-└── scripts/                      # 管理端脚本（运维本机运行，以服务端密据直连数据库）
+└── scripts/                      # 脚本按功能分组
+    ├── build/                    # .env 准备、esbuild 打包、产物自检；内部模块在 build/lib/
+    ├── deploy/                   # 逐函数部署（复用 build 的产物自检）
+    ├── gate/                     # 规范自检、覆盖率合并
+    ├── template/                 # 模板注册表校验与脚手架
+    └── ops/                      # 人工运维脚本（运维本机运行，以服务端密据直连数据库）
 
 __tests__/cloudbase/              # 云函数测试统一放在根测试目录下
 ├── unit/                         # 单元测试（不连库、不加载真实 SDK）
@@ -38,7 +43,7 @@ __tests__/cloudbase/              # 云函数测试统一放在根测试目录�
 
 ## 云函数规范
 
-每个函数是一个独立子目录，**必须包含 `index.ts` 作为事件入口**，由 `scripts/build-functions.mjs`
+每个函数是一个独立子目录，**必须包含 `index.ts` 作为事件入口**，由 `scripts/build/build-functions.mjs`
 统一打包为 `dist/<函数名>/` 并逐个部署；新增函数的完整步骤见本节末尾的 checklist。
 
 ### 现有函数
@@ -49,7 +54,7 @@ __tests__/cloudbase/              # 云函数测试统一放在根测试目录�
 | `health/` | HTTP（Web 函数） | 独立健康检查：`GET /health`，报存活、配置就绪与契约版本 | 无数据库，不引用其它函数 |
 
 模板不在本目录：`skills/cloudfunctions/templates/<模板 id>/` 存放模板本体，`skills/cloudfunctions/templates/registry.json` 是注册表，
-统一由 `scripts/template.mjs` 生成与校验（见下文「模板管理」与 [`../skills/cloudfunctions/SKILL.md`](../skills/cloudfunctions/SKILL.md)）。
+统一由 `scripts/template/template.mjs` 生成与校验（见下文「模板管理」与 [`../skills/cloudfunctions/SKILL.md`](../skills/cloudfunctions/SKILL.md)）。
 
 ### 三层边界
 
@@ -76,7 +81,7 @@ __tests__/cloudbase/              # 云函数测试统一放在根测试目录�
 - 入口文件固定 `index.ts`（导出 `main`）；HTTP 直连入口固定 `server.ts`；启动脚本固定 `scf_bootstrap`。
   启动脚本统一按 `set -euo pipefail` + `export PORT=9000` + `cd "$(dirname "$0")"` + `exec node server.js`
   编写（参考 `cloudfunctions/health/scf_bootstrap`）：`exec` 让 SIGTERM 直达 node，日志批量刷出才有机会完成。
-- 业务模块放 `lib/`，文件名 camelCase（`ipGuard.ts`、`wechatErrorCodes.ts`）。
+- 业务模块放 `lib/`，文件名 camelCase（`ipPolicy.ts`、`upstreamErrorCodes.ts`）。
 - 动作名：点分小写，接口名含下划线时保留原样（`datacube.getusersummary`、`material.add_material`）。
 - 类型：接口 `PascalCase` 不加 `I` 前缀；常量 `UPPER_SNAKE_CASE`。
 
@@ -125,12 +130,12 @@ interface Envelope<TData, TCode extends string> {
 - [ ] 在 `onCompleted` 记录请求日志（轻量用 console，重型用批量落库）
 - [ ] `pnpm --dir cloudbase run check:standards` 通过（9 项规则，见 [`operations.md`](./operations.md)）
 - [ ] 补单测，`test` / `typecheck` / `lint` 全绿
-- [ ] `build` 后 `node scripts/verify-bundle.mjs` 通过
+- [ ] `build` 后 `node scripts/build/verify-bundle.mjs` 通过
 - [ ] 本函数目录下的 `README.md` 写明接口、配置项与限制
 
 ### 模板管理
 
-模板本体在 `skills/cloudfunctions/templates/<模板 id>/`，元数据登记在 `skills/cloudfunctions/templates/registry.json`，由 `scripts/template.mjs` 统一读写：
+模板本体在 `skills/cloudfunctions/templates/<模板 id>/`，元数据登记在 `skills/cloudfunctions/templates/registry.json`，由 `scripts/template/template.mjs` 统一读写：
 
 ```bash
 pnpm --dir cloudbase run template list                    # 列出模板（id / 触发方式 / 来源）

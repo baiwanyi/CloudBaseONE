@@ -65,7 +65,7 @@ cloudbase/
 
 ## 操作方式
 
-脚本：`cloudbase/scripts/template.mjs`，或 `pnpm --dir cloudbase run template <子命令>`。
+脚本：`cloudbase/scripts/template/template.mjs`，或 `pnpm --dir cloudbase run template <子命令>`。
 
 | 操作 | 命令 | 说明 |
 |---|---|---|
@@ -93,7 +93,7 @@ pnpm run template scaffold image-proxy --template event-function
 # 2. 在 cloudbase/tsconfig.json 的 include 增加 cloudfunctions/image-proxy/**/*.ts
 # 3. 改写 cloudfunctions/image-proxy/README.md
 pnpm run check:standards && pnpm run typecheck && pnpm run build
-node scripts/verify-bundle.mjs --allow-empty-env-id
+node scripts/build/verify-bundle.mjs --allow-empty-env-id
 ```
 
 生成后的入口行为（事件调用）：

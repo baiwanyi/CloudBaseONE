@@ -1,6 +1,6 @@
 {
     "version": 1,
-    "description": "云函数模板注册表：新增云函数时按此处登记的结构生成，scripts/template.mjs 负责校验与脚手架",
+    "description": "云函数模板注册表：新增云函数时按此处登记的结构生成，scripts/template/template.mjs 负责校验与脚手架",
     "templates": [
         {
             "id": "event-function",

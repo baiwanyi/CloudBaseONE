@@ -2,6 +2,18 @@
 
 本文覆盖管理端脚本、CI 门禁、测试分层与已知限制。
 
+## 脚本目录结构
+
+`scripts/` 按用途分组，`package.json` 的 scripts 已指向对应路径：
+
+| 子目录 | 用途 | 入口 |
+|---|---|---|
+| `build/` | `.env` 准备、esbuild 打包、产物自检；内部模块在 `build/lib/` | `run prepare:env` / `run build` / `run verify:bundle` |
+| `deploy/` | 逐函数部署，复用 build 的产物自检 | `run deploy` |
+| `gate/` | 规范自检与覆盖率合并 | `run check:standards` / `run test:coverage` |
+| `template/` | 模板注册表校验与脚手架 | `run template` |
+| `ops/` | 人工运维脚本，tsx 直连数据库 | `tsx scripts/ops/<name>.ts` |
+
 ## 管理端脚本
 
 脚本以服务端密据直连数据库，只在运维本机运行。运行前需设置：
@@ -16,11 +28,11 @@ export TENCENTCLOUD_SECRETKEY=<secretKey>
 
 | 脚本 | 用途 |
 |------|------|
-| `scripts/encrypt-secret.ts` | 输出 `v1:iv:tag:data` 密文 |
-| `scripts/init-data.ts` | 写入应急 / 脚本用客户端与公众号账号 |
-| `scripts/issue-pairing-code.ts` | 生成一次性配对码（只显示一次） |
-| `scripts/revoke-device.ts` | 停用设备并吊销其全部会话 |
-| `scripts/resolve-idempotency.ts` | 人工核对后处置超时的幂等占位 |
+| `scripts/ops/encrypt-secret.ts` | 输出 `v1:iv:tag:data` 密文 |
+| `scripts/ops/init-data.ts` | 写入应急 / 脚本用客户端与公众号账号 |
+| `scripts/ops/issue-pairing-code.ts` | 生成一次性配对码（只显示一次） |
+| `scripts/ops/revoke-device.ts` | 停用设备并吊销其全部会话 |
+| `scripts/ops/resolve-idempotency.ts` | 人工核对后处置超时的幂等占位 |
 
 每次运行都会向 `wx_request_logs` 写一条 `eventType: 'audit'` 记录。
 
@@ -34,7 +46,7 @@ pnpm --dir cloudbase run typecheck
 pnpm --dir cloudbase run lint
 pnpm --dir cloudbase run test
 pnpm --dir cloudbase run build
-node cloudbase/scripts/verify-bundle.mjs --allow-empty-env-id
+node cloudbase/scripts/build/verify-bundle.mjs --allow-empty-env-id
 ```
 
 `cloudbase/**` 或 `__tests__/cloudbase/**` 有变更时须依次执行上述步骤，只做只读校验、不做部署；接入 CI 后
@@ -64,7 +76,7 @@ BOM 会让解析直接抛错，死链则说明沿用了旧产物布局。
 
 `pnpm run test:coverage` 依次运行 unit（`vitest.config.mts` + `--coverage`，SDK 桩）与
 integration（`vitest.integration.config.mts` + `--coverage`，真实 SDK）两份 v8 覆盖率，再由
-`scripts/merge-coverage.mjs` 按键合并后统一判定：行 ≥68%、分支 ≥58%、`index.ts` 分支 ≥27%。
+`scripts/gate/merge-coverage.mjs` 按键合并后统一判定：行 ≥68%、分支 ≥58%、`index.ts` 分支 ≥27%。
 
 这组阈值基于 2026-11-30 实测（总计 70.45% / 60.26% / 29.22%）设定，略低于实测值以留出波动余量，
 用于回归约束；安全清单 13.4 的原始目标（85% / 75% / 100%）仍作为长期提升方向，当前测试结构不可达，

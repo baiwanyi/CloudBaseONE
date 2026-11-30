@@ -39,7 +39,7 @@ gzip 数字只在构建日志与包自检里做体积报告，**不生成 `.js.g
 
 ## .env 自动初始化
 
-首次运行 `build` 或 `deploy` 时，`scripts/prepare-env.mjs` 会：
+首次运行 `build` 或 `deploy` 时，`scripts/build/prepare-env.mjs` 会：
 
 1. 若 `.env` 不存在，从 `.env.example` 复制生成
 2. `CLOUDBASE_MASTER_KEY` / `CLOUDBASE_MASTER_KEY_NEXT` 为空时，用 `randomBytes(32)` 自动生成
@@ -62,7 +62,7 @@ gzip 数字只在构建日志与包自检里做体积报告，**不生成 `.js.g
 依赖必须随包上传：
 
 - `cloudbase/package.json` 的 `dependencies` 是唯一运行时依赖源，函数目录不声明依赖、不安装依赖
-- `scripts/build-functions.mjs` 遍历 `cloudfunctions/*`，为每个函数产出 `dist/<函数名>/`：
+- `scripts/build/build-functions.mjs` 遍历 `cloudfunctions/*`，为每个函数产出 `dist/<函数名>/`：
   `index.js`（CJS）+ 最小 `package.json` + 单函数 `cloudbaserc.json`（`installDependency: false`）
 - 产物中 `require` 到的外部包（当前为 `@cloudbase/js-sdk` 与 `pg`）由构建期按真实依赖树 dereference
   复制到 `dist/<函数名>/node_modules`；类型包（`@types/*`）与 Node 内置模块不参与复制；同名依赖解析到

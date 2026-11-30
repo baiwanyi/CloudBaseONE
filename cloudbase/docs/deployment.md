@@ -10,13 +10,13 @@ tcb login                         # 首次或凭证过期时
 pnpm run deploy                   # prepare-env → build → 自检 → 逐函数部署
 ```
 
-部署脚本先执行部署包自检（`scripts/verify-bundle.mjs`）：结构、依赖声明、配置展开、
+部署脚本先执行部署包自检（`scripts/build/verify-bundle.mjs`）：结构、依赖声明、配置展开、
 外部依赖随包携带、以及在临时目录加载产物导出 `main`；任一项失败即中止，**不上传任何函数**。
 自检也可以单独运行，本地无 envId 时用 `--allow-empty-env-id` 只校验产物本身：
 
 ```bash
-node scripts/verify-bundle.mjs                     # 严格：envId 必须已配置
-node scripts/verify-bundle.mjs --allow-empty-env-id
+node scripts/build/verify-bundle.mjs                     # 严格：envId 必须已配置
+node scripts/build/verify-bundle.mjs --allow-empty-env-id
 ```
 
 自检通过后逐个进入 `dist/<函数名>/` 执行
@@ -85,7 +85,7 @@ SDK 的 `SYMBOL_CURRENT_ENV` 不可依赖，因此**部署模板会注入 `CLOUD
 
 按函数裁剪：`wechat` 注入上表全部部署变量；`health` 只注入它实际读取的 3 项
 （`CLOUDBASE_MASTER_KEY`、`CLOUDBASE_MASTER_KEY_NEXT`、`CLOUDBASE_SIGNATURE_WINDOW`），
-白名单在 `scripts/build-functions.mjs` 的 `functionEnvAllowList`，新增读取项时须同步。
+白名单在 `scripts/build/build-functions.mjs` 的 `functionEnvAllowList`，新增读取项时须同步。
 
 ## 4. 云函数配置
 

@@ -30,7 +30,7 @@ AppSecret 只存云端密文。对外形态是 **12 个平台端点 + 57 个业�
 pnpm --dir cloudbase install
 pnpm --dir cloudbase run build
 pnpm --dir cloudbase run test
-node cloudbase/scripts/verify-bundle.mjs --allow-empty-env-id
+node cloudbase/scripts/build/verify-bundle.mjs --allow-empty-env-id
 ```
 
 完整命令、门禁链路与部署流程分别见 [docs/getting-started.md](./docs/getting-started.md)、
@@ -61,7 +61,12 @@ cloudbase/
 ├── shared/                # 六字段包络、错误归一、结构化日志、契约版本
 ├── middleware/            # 共享 HTTP 中间件（构建时内联进各函数）
 ├── sdk/                   # CloudBase SDK 封装（生产仅用 core + database，其余为未接线预留）
-├── scripts/               # 构建、部署、门禁与运维脚本
+├── scripts/               # 脚本按功能分组：
+│   ├── build/             #   .env 准备、esbuild 打包、产物自检（内部模块在 build/lib/）
+│   ├── deploy/            #   逐函数部署（复用 build 的产物自检）
+│   ├── gate/              #   规范自检与覆盖率合并
+│   ├── template/          #   云函数模板注册与脚手架
+│   └── ops/               #   人工运维脚本（tsx 直连数据库）
 ├── docs/                  # 专题文档（架构、构建、数据库、部署、安全、运维）
 └── dist/                  # 构建产物，不入版本库
 

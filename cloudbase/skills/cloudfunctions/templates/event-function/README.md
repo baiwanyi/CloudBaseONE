@@ -19,7 +19,7 @@ pnpm --dir cloudbase run template scaffold <函数名> --template event-function
    需要读配置时新建 `lib/config.ts` 作唯一收口点（最简实现可参考 `cloudfunctions/health/lib/config.ts`）
 5. 在 `cloudbase/tsconfig.json` 的 `include` 增加 `cloudfunctions/<新函数名>/**/*.ts`
 6. 补单测（`__tests__/cloudbase/unit/`），跑 `pnpm --dir cloudbase run build` 后
-   `node scripts/verify-bundle.mjs` 确认产物自检通过
+   `node scripts/build/verify-bundle.mjs` 确认产物自检通过
 7. 部署：`pnpm --dir cloudbase run deploy`
 
 ## 目录约定

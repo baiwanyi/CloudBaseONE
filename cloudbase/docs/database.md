@@ -23,7 +23,7 @@ const db = app.database();
 const _ = db.command;
 ```
 
-Node 云函数（本项目 `cloudfunctions/wechat/lib/store.ts` 的用法）：
+Node 云函数（本项目 `cloudfunctions/wechat/lib/repository.ts` 的用法）：
 
 ```ts
 import { CloudBaseApp, DatabaseService } from "../../sdk";
