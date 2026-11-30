@@ -5,6 +5,7 @@
  * 关键约束：写操作不自动重试（避免重复写）；读操作重试；addAll 按官方约定逐条并发写入；
  * 实时监听返回可关闭句柄；事务上下文仅在回调内有效。
  */
+import { call, toChain } from './chain'
 import {
     sanitizeLimit,
     sanitizeSkip,
@@ -16,6 +17,17 @@ import {
     validateWriteData,
 } from './guard'
 import { createRealtimeListener } from './listener'
+import {
+    executeAggregateEnd,
+    executeRead,
+    executeWrite,
+    toAggregateResult,
+    toCountResult,
+    toGetResult,
+    toRemoveResult,
+    toSetResult,
+    toUpdateResult,
+} from './operations'
 import type { CloudBaseApp } from '../../core'
 import type {
     AddResult,
@@ -34,35 +46,11 @@ import type {
     UpdateOperator,
     UpdateResult,
 } from '../../types'
-import {
-    CloudBaseSdkError,
-    invokeMethod,
-    isFunction,
-    isRecord,
-    readDataArray,
-    readNumber,
-    readString,
-    withRetry,
-} from '../../core'
-
-/** 底层链式对象统一以记录形态持有，经动态调用适配 SDK 类型声明差异 */
-type Chain = Record<string, unknown>
+import type { Chain } from './chain'
+import { CloudBaseSdkError, isFunction, isRecord, readString } from '../../core'
 
 /** 批量新增的单批并发上限：兼顾吞吐与连接池/限流压力 */
 const ADD_ALL_BATCH_SIZE = 20
-
-/** 将未知值收窄为链式对象 */
-function toChain(value: unknown, label: string): Chain {
-    if (!isRecord(value)) {
-        throw new CloudBaseSdkError(`DB_INVALID_${label}`, 'database', `${label} 返回结构无效`)
-    }
-    return value
-}
-
-/** 在链式对象上调用指定方法 */
-function call(chain: Chain, method: string, ...args: unknown[]): unknown {
-    return invokeMethod(chain, method, args, { code: 'DB_METHOD_NOT_SUPPORTED', category: 'database' })
-}
 
 /** 归一化 add 结果 */
 function toAddResult(raw: unknown, isBatch: boolean): AddResult {
@@ -160,12 +148,7 @@ export class AggregatePipeline {
      * @returns 聚合结果与可选 requestId
      */
     async end<T extends Record<string, unknown> = Record<string, unknown>>(): Promise<AggregateResult<T>> {
-        const raw: unknown = await withRetry(() => Promise.resolve(call(this.chain, 'end')))
-        const requestId = readString(raw, 'requestId')
-        return {
-            data: readDataArray(raw).map((row) => row as T),
-            ...(requestId === undefined ? {} : { requestId }),
-        }
+        return toAggregateResult<T>(await executeAggregateEnd(this.chain))
     }
 }
 
@@ -212,27 +195,23 @@ export class QueryBuilder {
 
     /** 执行查询 */
     async get(): Promise<GetResult> {
-        const raw: unknown = await withRetry(() => Promise.resolve(call(this.chain, 'get')))
-        return { data: readDataArray(raw) }
+        return toGetResult(await executeRead(this.chain, 'get'))
     }
 
     /** 条件更新：返回受影响条数（不重试） */
     async update(data: Record<string, unknown>): Promise<UpdateResult> {
         validateWriteData(data)
-        const raw: unknown = await call(this.chain, 'update', data)
-        return { updated: readNumber(raw, 'updated') ?? 0 }
+        return toUpdateResult(await executeWrite(this.chain, 'update', data))
     }
 
     /** 条件删除：返回删除条数（不重试） */
     async remove(): Promise<RemoveResult> {
-        const raw: unknown = await call(this.chain, 'remove')
-        return { deleted: readNumber(raw, 'deleted') ?? 0 }
+        return toRemoveResult(await executeWrite(this.chain, 'remove'))
     }
 
     /** 统计匹配文档数 */
     async count(): Promise<CountResult> {
-        const raw: unknown = await withRetry(() => Promise.resolve(call(this.chain, 'count')))
-        return { total: readNumber(raw, 'total') ?? 0 }
+        return toCountResult(await executeRead(this.chain, 'count'))
     }
 
     /** 实时监听数据变化 */
@@ -303,14 +282,12 @@ export class CollectionHandle {
 
     /** 查询全部（默认 limit 20，与官方一致） */
     async get(): Promise<GetResult> {
-        const raw: unknown = await withRetry(() => Promise.resolve(call(this.chain, 'get')))
-        return { data: readDataArray(raw) }
+        return toGetResult(await executeRead(this.chain, 'get'))
     }
 
     /** 统计集合文档数 */
     async count(): Promise<CountResult> {
-        const raw: unknown = await withRetry(() => Promise.resolve(call(this.chain, 'count')))
-        return { total: readNumber(raw, 'total') ?? 0 }
+        return toCountResult(await executeRead(this.chain, 'count'))
     }
 
     /** 获取聚合管道（链式阶段 + end） */
@@ -340,28 +317,24 @@ export class DocumentHandle {
 
     /** 读取文档，不存在返回空数组（与官方语义一致） */
     async get(): Promise<GetResult> {
-        const raw: unknown = await withRetry(() => Promise.resolve(call(this.chain, 'get')))
-        return { data: readDataArray(raw) }
+        return toGetResult(await executeRead(this.chain, 'get'))
     }
 
     /** 覆盖写入（不存在则创建）：载荷不得包含 _id/_openid */
     async set(data: Record<string, unknown>): Promise<SetResult> {
         validateWriteData(data)
-        const raw: unknown = await call(this.chain, 'set', data)
-        return { updated: readNumber(raw, 'updated') ?? 0, created: readNumber(raw, 'created') }
+        return toSetResult(await executeWrite(this.chain, 'set', data))
     }
 
     /** 局部更新：载荷不得包含 _id/_openid */
     async update(data: Record<string, unknown>): Promise<UpdateResult> {
         validateWriteData(data)
-        const raw: unknown = await call(this.chain, 'update', data)
-        return { updated: readNumber(raw, 'updated') ?? 0 }
+        return toUpdateResult(await executeWrite(this.chain, 'update', data))
     }
 
     /** 删除文档 */
     async remove(): Promise<RemoveResult> {
-        const raw: unknown = await call(this.chain, 'remove')
-        return { deleted: readNumber(raw, 'deleted') ?? 0 }
+        return toRemoveResult(await executeWrite(this.chain, 'remove'))
     }
 
     /** 实时监听单个文档 */
@@ -414,7 +387,8 @@ export class DatabaseService {
         if (!isFunction(collection['createCollection'])) {
             throw new CloudBaseSdkError('DB_CREATE_COLLECTION_UNAVAILABLE', 'database', '当前 SDK 不支持 createCollection')
         }
-        await withRetry(() => Promise.resolve(call(collection, 'createCollection')))
+        // 创建集合是写操作，失败重试会掩盖真实错误，交由调用方决定是否重试
+        await Promise.resolve(call(collection, 'createCollection'))
     }
 
     /** 获取命令操作符工厂（eq/neq/inc/push 等） */

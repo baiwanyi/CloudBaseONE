@@ -5,6 +5,8 @@
  */
 export { CloudBaseApp } from './app'
 export type { SdkApp, SdkAuth, SdkDatabase } from './app'
+export { invokeAuthMethod } from './auth-invoke'
+export type { AuthInvokeOptions } from './auth-invoke'
 export {
     CloudBaseSdkError,
     getSafeErrorMessage,

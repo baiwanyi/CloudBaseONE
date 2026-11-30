@@ -13,6 +13,7 @@ import {
     validateUploadParams,
     validateUploadPath,
 } from './guard'
+import { invokeStorageMethod } from './invoke'
 import type { CloudBaseApp } from '../../core'
 import type {
     PublicUrlResult,
@@ -27,7 +28,7 @@ import type {
     UploadOptions,
     UploadResult,
 } from '../../types'
-import { CloudBaseSdkError, invokeMethod, isRecord, readNumber, readString, withRetry } from '../../core'
+import { CloudBaseSdkError, isRecord, readNumber, readString } from '../../core'
 
 /** 底层存储实例类型（由 SDK 推导） */
 type SdkStorage = CloudBaseApp['raw']['storage']
@@ -112,21 +113,11 @@ export class StorageService {
      */
     private async invoke<T>(method: string, args: unknown[], options?: { retry?: boolean }): Promise<T> {
         const target: Record<string, unknown> = isRecord(this.storage) ? this.storage : {}
-        const call = (): Promise<unknown> => Promise.resolve(invokeMethod(target, method, args, {
+        return invokeStorageMethod<T>(target, method, args, {
             code: 'STORAGE_METHOD_NOT_SUPPORTED',
-            category: 'storage',
-        }))
-        try {
-            const result: unknown = options?.retry === true ? await withRetry(call) : await call()
-            if (this.throwOnErrorEnabled && isRecord(result) && isRecord(result['error'])) {
-                throw CloudBaseSdkError.from(result['error'])
-            }
-            // 官方 v3 返回 { data, error }，此处统一解包为 data；直接返回结果时原样透传
-            return (isRecord(result) && 'data' in result ? result['data'] : result) as T
-        } catch (error) {
-            if (CloudBaseSdkError.is(error)) throw error
-            throw CloudBaseSdkError.from(error)
-        }
+            throwOnError: this.throwOnErrorEnabled,
+            ...(options?.retry === undefined ? {} : { retry: options.retry }),
+        })
     }
 
     /**

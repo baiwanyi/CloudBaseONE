@@ -6,6 +6,7 @@
  * signedUrl 与 fullSignedURL 两种官方字段，返回值统一为 { signedUrl }。
  */
 import { resolveUploadMeta, validateUploadParams } from './guard'
+import { invokeStorageMethod } from './invoke'
 import type { CloudBaseApp } from '../../core'
 import type {
     BucketUploadOptions,
@@ -15,7 +16,7 @@ import type {
     SignedUrlResult,
     StorageSecurityConfig,
 } from '../../types'
-import { CloudBaseSdkError, isFunction, isRecord, readNumber, readString, toRecord, withRetry } from '../../core'
+import { CloudBaseSdkError, isFunction, isRecord, readNumber, readString, toRecord } from '../../core'
 
 /** 存储桶门面 */
 export class StorageBucket {
@@ -47,24 +48,13 @@ export class StorageBucket {
         return toRecord(Reflect.apply(from, storage, [this.name]))
     }
 
-    /** 调用桶对象方法并解包 { data, error } */
+    /** 调用桶对象方法并解包 { data, error }；写操作不重试 */
     private async invoke<T>(method: string, args: unknown[], options?: { retry?: boolean }): Promise<T> {
-        const target = this.from()
-        const fn = target[method]
-        if (!isFunction(fn)) {
-            throw new CloudBaseSdkError(`STORAGE_METHOD_NOT_SUPPORTED:${method}`, 'storage', `桶对象不支持 ${method}`)
-        }
-        const call = (): Promise<unknown> => Promise.resolve(Reflect.apply(fn, target, args))
-        try {
-            const result: unknown = options?.retry === true ? await withRetry(call) : await call()
-            if (isRecord(result) && isRecord(result['error'])) {
-                throw CloudBaseSdkError.from(result['error'])
-            }
-            return (isRecord(result) && 'data' in result ? result['data'] : result) as T
-        } catch (error) {
-            if (CloudBaseSdkError.is(error)) throw error
-            throw CloudBaseSdkError.from(error)
-        }
+        return invokeStorageMethod<T>(this.from(), method, args, {
+            code: 'STORAGE_METHOD_NOT_SUPPORTED',
+            unsupportedMessage: `桶对象不支持 ${method}`,
+            ...(options?.retry === undefined ? {} : { retry: options.retry }),
+        })
     }
 
     /**

@@ -19,7 +19,7 @@ import type {
     UpdateUserParams,
     VerifyOtpCallback,
 } from '../../types'
-import { CloudBaseSdkError, invokeMethod, isFunction, isRecord, unwrapResponse, withRetry } from '../../core'
+import { CloudBaseSdkError, invokeAuthMethod, isFunction, isRecord, withRetry } from '../../core'
 
 /** 会话查询结果：session 为 undefined 表示未登录（官方路由守卫判据） */
 export interface AuthSessionState {
@@ -119,23 +119,14 @@ export class AuthClient {
         this.getAuth = getAuth
     }
 
-    /** 安全调用 auth 方法：按名取方法并校验后解包响应；写操作不自动重试，避免重复发码/注册 */
+    /** 写操作调用：不重试，避免重复发码/注册 */
     private async invoke<T>(method: string, ...args: unknown[]): Promise<T> {
-        const response: unknown = await Promise.resolve(this.callAuth(method, args))
-        return unwrapResponse<T>(response, 'auth', true)
+        return invokeAuthMethod<T>(this.getAuth(), method, args, { code: 'AUTH_METHOD_NOT_SUPPORTED', retry: false })
     }
 
-    /** 只读方法调用：网络/系统错误可安全重试 */
+    /** 只读调用：网络/系统错误可安全重试 */
     private async invokeRead<T>(method: string, ...args: unknown[]): Promise<T> {
-        const response: unknown = await withRetry(() => Promise.resolve(this.callAuth(method, args)))
-        return unwrapResponse<T>(response, 'auth', true)
-    }
-
-    /** 在 auth 实例上执行方法并返回原始响应 */
-    private callAuth(method: string, args: readonly unknown[]): unknown {
-        const auth = this.getAuth()
-        const target: Record<string, unknown> = isRecord(auth) ? auth : {}
-        return invokeMethod(target, method, args, { code: 'AUTH_METHOD_NOT_SUPPORTED', category: 'auth' })
+        return invokeAuthMethod<T>(this.getAuth(), method, args, { code: 'AUTH_METHOD_NOT_SUPPORTED', retry: true })
     }
 
     /**

@@ -5,7 +5,7 @@
  */
 import type { SdkAuth } from '../../core'
 import type { UpdateUserParams } from '../../types'
-import { CloudBaseSdkError, invokeMethod, isNotFoundErrorCode, isRecord, unwrapResponse, withRetry } from '../../core'
+import { CloudBaseSdkError, invokeAuthMethod, isNotFoundErrorCode, isRecord } from '../../core'
 
 /** 服务端认证管理门面 */
 export class AuthAdmin {
@@ -15,17 +15,12 @@ export class AuthAdmin {
         this.getAuth = getAuth
     }
 
-    /** 调用服务端 auth 方法并解包 */
+    /** 调用服务端 auth 方法并解包：管理端方法均为幂等读/写，可安全重试 */
     private async invoke<T>(method: string, ...args: unknown[]): Promise<T> {
-        const auth = this.getAuth()
-        const target: Record<string, unknown> = isRecord(auth) ? auth : {}
-        const response: unknown = await withRetry(() =>
-            Promise.resolve(invokeMethod(target, method, args, {
-                code: 'AUTH_ADMIN_METHOD_NOT_SUPPORTED',
-                category: 'auth',
-            })),
-        )
-        return unwrapResponse<T>(response, 'auth', true)
+        return invokeAuthMethod<T>(this.getAuth(), method, args, {
+            code: 'AUTH_ADMIN_METHOD_NOT_SUPPORTED',
+            retry: true,
+        })
     }
 
     /**
