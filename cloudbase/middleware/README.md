@@ -4,7 +4,7 @@
 
 本目录是**源码模块**，不是独立部署的云函数：`scripts/build-functions.mjs` 用 esbuild 打包时会把相对路径 import 的中间件一并内联进 `dist/<函数名>.js`，部署包形态不变。
 
-安全能力的分层边界、已完成项与待补强项见 [SECURITY.md](./SECURITY.md)：HTTP 层通用能力、不带业务语义的安全原语与通用运行时基础设施（TTL 缓存、副作用降级）放在本目录；签名协议、会话、授权、密钥、配额阈值、IP 名单、熔断、幂等、Token 等业务语义留在各函数。
+安全能力的分层边界、已完成项与待补强项见 [cloudbase/README.md 的「中间件安全设计」](../README.md#中间件安全设计http-层通用能力)：HTTP 层通用能力、不带业务语义的安全原语与通用运行时基础设施（TTL 缓存、副作用降级）放在本目录；签名协议、会话、授权、密钥、配额阈值、IP 名单、熔断、幂等、Token 等业务语义留在各函数。
 
 ## 目录与职责
 
@@ -15,7 +15,6 @@ middleware/
 ├── middleware-chain.ts    # runGuards / HttpGuard：前置守卫串行链
 ├── router.ts              # createRouter：静态 O(1) + :param 动态路由
 ├── errors.ts              # HttpInputError：解析层的 400 / 405 语义，不绑定业务错误码
-├── SECURITY.md            # 安全设计：分层边界、已完成的 HTTP 层安全能力、待补强项
 ├── cache/
 │   └── ttl-cache.ts       # createTtlCache：有效期判定 + stale 兜底 + 主动失效 + 容量淘汰
 ├── http/
