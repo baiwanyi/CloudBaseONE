@@ -1,0 +1,42 @@
+﻿{
+    // 类型检查专用配置：与根工程同口径（tsc 只检查、esbuild 只产出）。
+    // 云函数运行在 Node 环境，故不引入 DOM lib；scripts 与 test 一并纳入检查范围，
+    // 否则测试代码不参与类型校验，契约漂移无法在 CI 暴露。
+    // 与根工程的两点差异：
+    // 1) 不启用 verbatimModuleSyntax——云函数包的 package.json 不声明 type: module（运行时按 CJS
+    //    加载 dist/index.js），启用该选项会让全部 ESM import 语法报错；
+    // 2) 增加 customConditions: node——SDK 的 exports 用 node 条件区分运行入口，默认的
+    //    import/types 条件会解析到 Web 版类型，导致 Node 专属配置项（secretId 等）不可见。
+    // include 覆盖 wechat 与共享中间件：中间件是各云函数共用的源码模块，必须纳入同一轮检查，
+    // 否则跨函数复用的类型契约漂移无法在 CI 暴露；同目录下的其它草稿目录仍不参与检查。
+    "compilerOptions": {
+        "module": "preserve",
+        "target": "esnext",
+        "lib": ["ESNext"],
+        "moduleDetection": "force",
+        "isolatedModules": true,
+        "resolveJsonModule": true,
+        "customConditions": ["node"],
+        "noEmit": true,
+        "skipLibCheck": true,
+        "strict": true,
+        "noUncheckedIndexedAccess": true,
+        "noUncheckedSideEffectImports": true,
+        "noImplicitOverride": true,
+        "noFallthroughCasesInSwitch": true,
+        "noImplicitReturns": true,
+        "types": ["node"]
+    },
+    "include": [
+        "sdk/**/*.ts",
+        "shared/**/*.ts",
+        "cloudfunctions/wechat/**/*.ts",
+        "cloudfunctions/health/**/*.ts",
+        "skills/cloudfunctions/templates/**/*.ts",
+        "middleware/**/*.ts",
+        "../__tests__/cloudbase/**/*.ts",
+        "scripts/**/*.ts",
+        "vitest.config.mts",
+        "vitest.integration.config.mts"
+    ]
+}

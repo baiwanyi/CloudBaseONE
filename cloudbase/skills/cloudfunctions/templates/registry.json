@@ -1,0 +1,120 @@
+{
+    "version": 1,
+    "description": "云函数模板注册表：新增云函数时按此处登记的结构生成，scripts/template.mjs 负责校验与脚手架",
+    "templates": [
+        {
+            "id": "event-function",
+            "title": "事件型云函数",
+            "description": "最小可用入口：createHttpFunction + 404/405 分支 + 六字段包络 + 结构化请求日志；适合定时任务、SDK callFunction 调用，或暂不需要 URL 直连的函数",
+            "source": "skills/cloudfunctions/templates/event-function",
+            "entry": "index.ts",
+            "files": [
+                "index.ts",
+                "package.json",
+                "tsconfig.json",
+                "README.md"
+            ],
+            "trigger": {
+                "type": "event",
+                "invoke": [
+                    "tcb fn invoke <函数名> -d @event.json",
+                    "客户端 SDK callFunction"
+                ],
+                "detect": "产物不含 scf_bootstrap 即判定为事件型"
+            },
+            "params": [
+                {
+                    "name": "event.httpMethod",
+                    "location": "event",
+                    "required": true,
+                    "description": "HTTP 方法，中间件归一为 request.method"
+                },
+                {
+                    "name": "event.path",
+                    "location": "event",
+                    "required": true,
+                    "description": "请求路径，中间件剥掉 pathPrefix 后交给 dispatch"
+                },
+                {
+                    "name": "event.headers",
+                    "location": "event",
+                    "required": false,
+                    "description": "请求头，键统一小写"
+                },
+                {
+                    "name": "event.body",
+                    "location": "event",
+                    "required": false,
+                    "description": "原始请求体字符串，由中间件解析并计算字节数与摘要"
+                }
+            ],
+            "returns": {
+                "shape": "Envelope<TemplateData | null>",
+                "fields": [
+                    "ok",
+                    "requestId",
+                    "action",
+                    "data",
+                    "error",
+                    "meta"
+                ],
+                "statusCodes": [
+                    200,
+                    404,
+                    405,
+                    500
+                ],
+                "dataExample": {
+                    "pong": true,
+                    "serverTime": 1796053012424
+                }
+            },
+            "dependencies": {
+                "runtime": [],
+                "sourceModules": [
+                    "middleware（createHttpFunction / createRequestId / DispatchResult / ScopeSeed）",
+                    "shared/envelope（okEnvelope / failEnvelope / internalEnvelope）",
+                    "shared/error-normalizer（createEnvelopeNormalizer）",
+                    "shared/request-log（createConsoleRequestLogger）"
+                ],
+                "envVariables": [],
+                "note": "读配置时新建 lib/config.ts 作为唯一收口点，参考 cloudfunctions/health/lib/config.ts"
+            },
+            "errorHandling": {
+                "normalizer": "createEnvelopeNormalizer，mapError 与 fallback 均返回六字段包络",
+                "unknownException": "internalEnvelope → 500 INTERNAL_ERROR",
+                "routeFailure": "404 NOT_FOUND / 405 METHOD_NOT_ALLOWED",
+                "forbidden": "不返回堆栈、上游英文 errmsg、密钥、环境 ID"
+            },
+            "logging": {
+                "impl": "createConsoleRequestLogger('<scope>')，在 onCompleted 输出",
+                "fields": [
+                    "requestId",
+                    "status",
+                    "ok",
+                    "durationMs",
+                    "errorCode"
+                ],
+                "escalation": "需要审计与落库时改为先入队后批量刷出（参考 cloudfunctions/wechat/lib/logger.ts）"
+            },
+            "example": {
+                "summary": "心跳接口 GET /ping",
+                "invoke": "tcb fn invoke template -d '{\"httpMethod\":\"GET\",\"path\":\"/ping\"}'",
+                "response": {
+                    "ok": true,
+                    "requestId": "示例",
+                    "action": null,
+                    "data": {
+                        "pong": true,
+                        "serverTime": 1796053012424
+                    },
+                    "error": null,
+                    "meta": {
+                        "attempts": 0,
+                        "durationMs": 1
+                    }
+                }
+            }
+        }
+    ]
+}

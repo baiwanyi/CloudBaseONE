@@ -1,0 +1,7 @@
+{
+    "name": "wechat",
+    "version": "1.0.0",
+    "private": true,
+    "description": "微信公众号 API 中转云函数：单入口 /v1/invoke + 认证端点 + 动作自省",
+    "main": "index.ts"
+}

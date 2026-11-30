@@ -1,0 +1,7 @@
+{
+    "name": "health",
+    "version": "1.0.0",
+    "private": true,
+    "description": "独立健康检查云函数：GET /health，不依赖鉴权与配置就绪状态",
+    "main": "index.ts"
+}

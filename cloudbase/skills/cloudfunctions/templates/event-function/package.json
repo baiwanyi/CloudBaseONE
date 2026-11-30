@@ -1,0 +1,7 @@
+{
+    "name": "template",
+    "version": "1.0.0",
+    "private": true,
+    "description": "云函数模板：复制本目录后改名接入，下划线开头不会被构建与部署",
+    "main": "index.ts"
+}
