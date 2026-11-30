@@ -4,7 +4,7 @@
 
 本目录是**源码模块**，不是独立部署的云函数：`scripts/build-functions.mjs` 用 esbuild 打包时会把相对路径 import 的中间件一并内联进 `dist/<函数名>.js`，部署包形态不变。
 
-安全能力的分层边界、已完成项与待补强项见 [cloudbase/README.md 的「中间件安全设计」](../README.md#中间件安全设计http-层通用能力)：HTTP 层通用能力、不带业务语义的安全原语与通用运行时基础设施（TTL 缓存、副作用降级）放在本目录；签名协议、会话、授权、密钥、配额阈值、IP 名单、熔断、幂等、Token 等业务语义留在各函数。
+安全能力的分层边界、已完成项与待补强项见 [`docs/middleware-security.md`](../docs/middleware-security.md)：HTTP 层通用能力、不带业务语义的安全原语与通用运行时基础设施（TTL 缓存、副作用降级）放在本目录；签名协议、会话、授权、密钥、配额阈值、IP 名单、熔断、幂等、Token 等业务语义留在各函数。
 
 ## 目录与职责
 

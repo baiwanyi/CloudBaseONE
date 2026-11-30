@@ -66,7 +66,7 @@ exec node server.js
 `cloudbase.init`）。因此**带数据库的函数同样可以启用 HTTP 直连**，形态选择只看是否需要 URL 访问，
 不再是「有没有数据库依赖」。
 
-完整规范（三层边界、命名、契约、日志、8 项门禁规则）见 `cloudbase/README.md` 的「云函数规范」。
+完整规范（三层边界、命名、契约、日志、9 项门禁规则）见 `cloudbase/docs/architecture.md` 的「云函数规范」。
 
 ## 入口编写的三条硬约束
 

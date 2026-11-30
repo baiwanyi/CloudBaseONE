@@ -1,11 +1,15 @@
-# 文档数据库（pgdoc）用法
+# 数据库访问（文档数据库 pgdoc）
 
 CloudBase PostgreSQL 环境里的「文档数据库」：API 与 NoSQL 文档库完全一致（`app.database()` / `db.collection()`），
 底层由 PostgreSQL 承载——集合登记在 `pgdoc_catalog.collections`，数据落在 `pgdoc_data.documents_<collection_id>` 分片。
 因此**不要**为业务数据另建 SQL 表，也不要混用 PostgREST。
 
-本目录的 `DatabaseService` 就是这层 API 的封装：它只做参数校验、结果收窄与重试策略，
-链式调用原样转给 SDK，不改变官方语义。
+[`../sdk/modules/database/`](../sdk/modules/database/) 的 `DatabaseService` 就是这层 API 的封装：它只做参数校验、
+结果收窄与重试策略，链式调用原样转给 SDK，不改变官方语义。集合清单、索引与 TTL 见
+[`deployment.md`](./deployment.md) 的「集合与索引」。
+
+> 需要 SQL 语义（运维脚本、批量修复、跨表分析）时改用 [`PostgreSQL.md`](./PostgreSQL.md) 的独立 PG SDK，
+> 它不进主 barrel，也不会被 Web 侧产物引入。
 
 ## 1. 初始化
 
@@ -22,8 +26,11 @@ const _ = db.command;
 Node 云函数（本项目 `cloudfunctions/wechat/lib/store.ts` 的用法）：
 
 ```ts
-const app = cloudbase.init({ env, accessKey }); // accessKey = service_role 的 API Key
-const db = app.database();
+import { CloudBaseApp, DatabaseService } from "../../sdk";
+
+// 凭据由 lib/config.ts 注入；accessKey = service_role 的 API Key
+const app = CloudBaseApp.getInstance({ env, accessKey });
+const db = new DatabaseService(app);
 ```
 
 三条约束：
@@ -61,6 +68,9 @@ const db = app.database();
 | `_.remove()` | 删除字段 | `update({ tmp: _.remove() })` |
 | `_.eq / _.neq / _.lt / _.lte / _.gt / _.gte` | 条件比较 | `where({ lastSeenAt: _.lt(cursor) })` |
 
+`DatabaseService` 另外提供 `compare(operator, value)` 与 `fieldUpdate(operator, value)`，避免业务层直接反射
+`command` 工厂：`service.compare('lt', cursor)`、`service.fieldUpdate('inc', 1)`。
+
 ## 4. 排序与分页
 
 ```javascript
@@ -86,7 +96,7 @@ const page = await db.collection("wx_sessions")
 
 ## 6. 本项目约定（实测，非官方文档能力）
 
-以下两点在本项目里是**刻意为之**，改动前请先读原因：
+以下三点在本项目里是**刻意为之**，改动前请先读原因：
 
 | 约定 | 写法 | 原因 |
 |---|---|---|
@@ -95,7 +105,7 @@ const page = await db.collection("wx_sessions")
 | 不放 `_id` 进 `set` 载荷 | `doc(id).set(data)` | pgdoc 下 `set` 载荷再带 `_id` 会报 `INVALID_PARAM`（不能更新 `_id`） |
 
 `DatabaseService` 已把「读结果取 `data`、更新取 `updated`、删除取 `deleted`」统一收窄，
-业务层直接用这些字段做判断即可。
+并在发出请求前校验写入载荷（`_openid` 一律拒绝，`set/update` 拒绝 `_id`），业务层直接用返回值判断即可。
 
 ## 7. 参考
 
