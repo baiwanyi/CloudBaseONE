@@ -10,7 +10,7 @@ import { cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } 
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const registryPath = path.join(projectRoot, 'skills', 'cloudfunctions', 'templates', 'registry.json')
 const templatesRoot = path.join(projectRoot, 'skills', 'cloudfunctions', 'templates')
 const functionsRoot = path.join(projectRoot, 'cloudfunctions')

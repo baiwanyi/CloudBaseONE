@@ -1,16 +1,16 @@
-﻿/**
+/**
  * 初始化数据：写入一个应急 / 脚本用的客户端与一个公众号账号（明文进内存，落库前加密）。
  * 复用约定：与云函数共用 crypto 与集合常量，密文格式与运行期解密一致；授权列表逐个写出前缀，
  * 不使用裸 `*`（6.3 明令不接受）。
  * 关键约束：clientSecret 与 AppSecret 只在终端显示一次；群发、客服消息等预留动作不写进授权列表；
  * **账号别名必须等于 AppID**——插件侧按「别名 = AppID」的约定定位云端账号，填成别的值会导致调用报
  * ACCOUNT_NOT_FOUND。
- * 运行方式：`pnpm --dir cloudbase exec tsx scripts/init-data.ts <clientId> <deviceName> <accountAlias> <appid> [appSecret]`
+ * 运行方式：`pnpm --dir cloudbase exec tsx scripts/ops/init-data.ts <clientId> <deviceName> <accountAlias> <appid> [appSecret]`
  */
-import { getPrimaryMasterKey } from '../cloudfunctions/wechat/lib/config'
-import { createRequestId, createToken, encryptSecret } from '../cloudfunctions/wechat/lib/crypto'
-import { logEvent } from '../cloudfunctions/wechat/lib/logger'
-import { COLLECTIONS, setDoc } from '../cloudfunctions/wechat/lib/store'
+import { getPrimaryMasterKey } from '../../cloudfunctions/wechat/lib/config'
+import { createRequestId, createToken, encryptSecret } from '../../cloudfunctions/wechat/lib/crypto'
+import { logEvent } from '../../cloudfunctions/wechat/lib/logger'
+import { COLLECTIONS, setDoc } from '../../cloudfunctions/wechat/lib/repository'
 
 const [clientId, deviceName, accountAlias, appid, appSecret] = process.argv.slice(2)
 
@@ -21,7 +21,7 @@ if (
     appid === undefined
 ) {
     console.error(
-        '用法：tsx scripts/init-data.ts <clientId> <deviceName> <accountAlias> <appid> [appSecret]\n' +
+        '用法：tsx scripts/ops/init-data.ts <clientId> <deviceName> <accountAlias> <appid> [appSecret]\n' +
             '注意：accountAlias 必须填成与 appid 相同的值，插件侧按「别名 = AppID」定位云端账号。',
     )
     process.exit(1)

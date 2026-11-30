@@ -8,10 +8,10 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { validateTemplates } from './template.mjs'
+import { validateTemplates } from '../template/template.mjs'
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
-const projectRoot = path.resolve(scriptsDir, '..')
+const projectRoot = path.resolve(scriptsDir, '../..')
 const functionsRoot = path.join(projectRoot, 'cloudfunctions')
 const sharedRoot = path.join(projectRoot, 'shared')
 const templatesRoot = path.join(projectRoot, 'skills', 'cloudfunctions', 'templates')

@@ -12,7 +12,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
-const projectRoot = path.resolve(scriptsDir, '..')
+const projectRoot = path.resolve(scriptsDir, '../..')
 const envPath = path.join(projectRoot, '.env')
 const templatePath = path.join(projectRoot, '.env.example')
 const masterKeyLength = 32

@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
-const projectRoot = path.resolve(scriptsDir, '..')
+const projectRoot = path.resolve(scriptsDir, '../..')
 const distRoot = path.join(projectRoot, 'dist')
 
 /** 允许随包存在的顶层条目：产物三件套 + 依赖目录 + Web 函数启动件 */

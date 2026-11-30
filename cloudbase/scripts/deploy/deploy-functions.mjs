@@ -10,11 +10,11 @@ import { existsSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { verifyBundles } from './verify-bundle.mjs'
+import { verifyBundles } from '../build/verify-bundle.mjs'
 
 const require = createRequire(import.meta.url)
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
-const projectRoot = path.resolve(scriptsDir, '..')
+const projectRoot = path.resolve(scriptsDir, '../..')
 const distRoot = path.join(projectRoot, 'dist')
 
 /** 定位 tcb CLI：优先项目本地依赖，回退 npm 全局安装（Windows 下不走 .cmd shim） */
