@@ -19,8 +19,8 @@ import {
 import { sha256Hex } from './crypto'
 import { ProxyError, badRequest, internalError, rateLimited } from './errors'
 import { logAlert } from './logger'
-import { MSG } from './messages'
-import { getDoc, incField, insertDoc, removeDoc, updateDoc } from './store'
+import { MSG } from './messageTexts'
+import { getDoc, incField, insertDoc, removeDoc, updateDoc } from './repository'
 import type { ActionRule, BucketState, ClientRecord, IdempotencyOutcome, QuotaTier } from '../types'
 import { runSideEffectSafely } from '../../../middleware'
 

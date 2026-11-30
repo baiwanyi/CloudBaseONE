@@ -6,12 +6,12 @@
  * 允许超发至多「并发数 − 1」。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { resolveAction } from '../../../cloudbase/cloudfunctions/wechat/lib/actions'
-import { consumeQuota, releaseQuota, resolveQuotaTier } from '../../../cloudbase/cloudfunctions/wechat/lib/guard'
-import { COLLECTIONS, getDoc, incField, insertDoc, removeDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/store'
+import { resolveAction } from '../../../cloudbase/cloudfunctions/wechat/lib/actionRegistry'
+import { consumeQuota, releaseQuota, resolveQuotaTier } from '../../../cloudbase/cloudfunctions/wechat/lib/admission'
+import { COLLECTIONS, getDoc, incField, insertDoc, removeDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 import type { ClientRecord, DailyQuota } from '../../../cloudbase/cloudfunctions/wechat/types'
 
-vi.mock('../../../cloudbase/cloudfunctions/wechat/lib/store', () => ({
+vi.mock('../../../cloudbase/cloudfunctions/wechat/lib/repository', () => ({
     COLLECTIONS: {
         clients: 'wx_clients',
         pairings: 'wx_pairings',

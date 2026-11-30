@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 幂等键派生单元测试：规范化 JSON 的键序无关性、内容敏感性、记录主键的多维度隔离。
  * 复用约定：派生算法是跨端契约——云端只校验格式，客户端负责按业务内容稳定派生，
  * 两端用同一组向量校验（见 __tests__/vectors/idempotency.json，客户端测试共用同一份）。
@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { canonicalJson, sha256Hex } from '../../../cloudbase/cloudfunctions/wechat/lib/crypto'
-import { toIdempotencyRecordId } from '../../../cloudbase/cloudfunctions/wechat/lib/guard'
+import { toIdempotencyRecordId } from '../../../cloudbase/cloudfunctions/wechat/lib/admission'
 import vectors from '../../vectors/idempotency.json'
 
 /**

@@ -5,7 +5,8 @@
  * 关键约束：非幂等动作只在**确定未送达**时重试一次，超时与连接中断一律不重试（交幂等键兜底）；
  * 上传类动作不重试——45 秒上游超时叠加一次重试会击穿 60 秒函数上限。
  */
-import { buildUpstreamUrl } from './actions'
+import { getToken, invalidateToken } from './accessToken'
+import { buildUpstreamUrl } from './actionRegistry'
 import { getConfig } from './config'
 import {
     ALLOWED_UPLOAD_MIME,
@@ -15,8 +16,7 @@ import {
     SECOND_BACKOFF_MS,
 } from './constants'
 import { classifyDelivery, classifyErrcode, badRequest, payloadTooLarge, upstreamError } from './errors'
-import { MSG } from './messages'
-import { getToken, invalidateToken } from './token'
+import { MSG } from './messageTexts'
 import type { AccountRecord, ActionRule, ForwardOutcome, ProxyRequest, UpstreamResult, UploadPayload } from '../types'
 
 /** 按魔数判定真实 MIME：不命中白名单返回 null */

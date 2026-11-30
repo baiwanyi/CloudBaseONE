@@ -23,9 +23,9 @@ import {
 } from './constants'
 import { buildSignatureCanonical, decryptSecret, hmacSha256Hex, isEqualDigest, sha256Hex } from './crypto'
 import { ProxyError, authForbidden, authInvalid, badRequest, rateLimited } from './errors'
-import { MSG } from './messages'
+import { MSG } from './messageTexts'
+import { getClient, getDoc, insertDoc } from './repository'
 import { touchSession } from './session'
-import { getClient, getDoc, insertDoc } from './store'
 import type { AuthContext, ClientRecord, SessionAuthContext, SessionRequestInput, SignatureRequestInput } from '../types'
 import { createWindowCounter } from '../../../middleware'
 

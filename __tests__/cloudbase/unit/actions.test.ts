@@ -1,10 +1,10 @@
-﻿/**
+/**
  * 动作表单元测试：数量、路径唯一性、必填项显式声明、幂等标记与附录 E.2 逐条一致。
  * 关键约束：表内即白名单，预留动作（附录 E.3）不得出现在本表；`write` / `idempotent` / `replayFields`
  * 必须显式声明，缺省值会让写动作按只读策略执行。
  */
 import { describe, expect, it } from 'vitest'
-import { ACTIONS, buildUpstreamUrl, countActions, isKnownAction, listActions, resolveAction } from '../../../cloudbase/cloudfunctions/wechat/lib/actions'
+import { ACTIONS, buildUpstreamUrl, countActions, isKnownAction, listActions, resolveAction } from '../../../cloudbase/cloudfunctions/wechat/lib/actionRegistry'
 
 // 拼接 URL 需要读取配置，这里给一组形状合法的测试值（不连接任何真实环境）
 process.env['CLOUDBASE_ENV_ID'] = 'test-env'

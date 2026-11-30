@@ -1,4 +1,4 @@
-﻿/**
+/**
  * IP 准入集成测试：两阶段判定、来源不可伪造、软封与硬封、白名单优先。
  * 复用约定：来源 IP 只从事件上下文的网关注入字段读取，测试用不同字段名验证探测顺序。
  * 关键约束：携带有效凭据的请求永不进入阶段二、也不计入阶段一软封计数；
@@ -15,8 +15,8 @@ import {
     listNameEntries,
     normalizeIp,
     resolveClientIp,
-} from '../../../cloudbase/cloudfunctions/wechat/lib/ipGuard'
-import { COLLECTIONS, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/store'
+} from '../../../cloudbase/cloudfunctions/wechat/lib/ipPolicy'
+import { COLLECTIONS, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 
 describe.skipIf(!hasTestEnv)('IP 两阶段闸门', () => {
     beforeEach(() => {

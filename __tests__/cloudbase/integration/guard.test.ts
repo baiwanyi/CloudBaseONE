@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 准入保护集成测试：令牌桶、四档日配额、幂等键强制、幂等三状态与回放。
  * 复用约定：配额与幂等记录落在真实集合上，用例用随机后缀隔离，避免与其它用例互相影响。
  * 关键约束：`failed` 状态的记录必须能被同一个键重新执行；`pending` 超时不得自动重占。
@@ -6,10 +6,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { applyTestConfig, cleanupTracked, createTestAccount, createTestClient, hasTestEnv, resetRuntimeState, trackForCleanup, uniqueSuffix } from './harness'
 import { MockWechat } from './mock-wechat'
-import { resolveAction } from '../../../cloudbase/cloudfunctions/wechat/lib/actions'
+import { resolveAction } from '../../../cloudbase/cloudfunctions/wechat/lib/actionRegistry'
 import { forwardRequest } from '../../../cloudbase/cloudfunctions/wechat/lib/forward'
-import { claimIdempotency, completeIdempotency, consumeQuota, failIdempotency, normalizeIdempotencyKey, takeRateToken } from '../../../cloudbase/cloudfunctions/wechat/lib/guard'
-import { COLLECTIONS, getDoc, incField, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/store'
+import { claimIdempotency, completeIdempotency, consumeQuota, failIdempotency, normalizeIdempotencyKey, takeRateToken } from '../../../cloudbase/cloudfunctions/wechat/lib/admission'
+import { COLLECTIONS, getDoc, incField, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 import type { ProxyRequest } from '../../../cloudbase/cloudfunctions/wechat/types'
 
 describe.skipIf(!hasTestEnv)('限流、配额与幂等', () => {

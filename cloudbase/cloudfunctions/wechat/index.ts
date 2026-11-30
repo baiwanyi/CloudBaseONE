@@ -8,15 +8,7 @@
  * 路由与授权一律以 body 的 `action` 为准；已认证请求不进入 IP 阶段二。
  */
 import { allowedMethodsFor } from './api'
-import { isKnownAction, listActions, resolveAction } from './lib/actions'
-import { verifySessionRequest, verifySignatureRequest } from './lib/auth'
-import { assertCircuitClosed, recordCircuitFailure, recordCircuitSuccess } from './lib/circuit'
-import { ConfigInvalidError, ConfigMissingError, getConfig } from './lib/config'
-import { ACCOUNT_PATTERN } from './lib/constants'
-import { CryptoFormatError, createRequestId, digestPrefix, sha256Hex } from './lib/crypto'
-import { API_PREFIX, ENDPOINTS } from './lib/endpoints'
-import { ProxyError, authForbidden, badRequest, internalError, payloadTooLarge } from './lib/errors'
-import { forwardRequest } from './lib/forward'
+import { isKnownAction, listActions, resolveAction } from './lib/actionRegistry'
 import {
     claimIdempotency,
     completeIdempotency,
@@ -26,7 +18,15 @@ import {
     releaseQuota,
     resolveQuotaTier,
     takeRateToken,
-} from './lib/guard'
+} from './lib/admission'
+import { verifySessionRequest, verifySignatureRequest } from './lib/authentication'
+import { assertCircuitClosed, recordCircuitFailure, recordCircuitSuccess } from './lib/circuit'
+import { ConfigInvalidError, ConfigMissingError, getConfig } from './lib/config'
+import { ACCOUNT_PATTERN } from './lib/constants'
+import { CryptoFormatError, createRequestId, digestPrefix, sha256Hex } from './lib/crypto'
+import { API_PREFIX, ENDPOINTS } from './lib/endpoints'
+import { ProxyError, authForbidden, badRequest, internalError, payloadTooLarge } from './lib/errors'
+import { forwardRequest } from './lib/forward'
 import {
     addNameEntry,
     guardAfterAuthFailure,
@@ -34,11 +34,11 @@ import {
     listNameEntries,
     removeNameEntry,
     resolveClientIp,
-} from './lib/ipGuard'
+} from './lib/ipPolicy'
 import { flushLogs, logAlert, logEvent, logRequest } from './lib/logger'
-import { MSG } from './lib/messages'
+import { MSG } from './lib/messageTexts'
+import { StoreUnavailableError, getAccount } from './lib/repository'
 import { createSession, disableClient, listDevices, pairDevice, refreshSession, revokeSession } from './lib/session'
-import { StoreUnavailableError, getAccount } from './lib/store'
 import type {
     AuthContext,
     ErrorCode,

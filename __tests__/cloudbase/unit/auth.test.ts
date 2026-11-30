@@ -6,13 +6,13 @@
  * 「clientId + 来源 IP」组合；lastSeenAt 按分钟节流更新，使 LRU 按真实活跃度淘汰。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { resetFailureTable, verifySessionRequest, verifySignatureRequest } from '../../../cloudbase/cloudfunctions/wechat/lib/auth'
+import { resetFailureTable, verifySessionRequest, verifySignatureRequest } from '../../../cloudbase/cloudfunctions/wechat/lib/authentication'
 import { resetConfigCache } from '../../../cloudbase/cloudfunctions/wechat/lib/config'
 import { buildSignatureCanonical, encryptSecret, hmacSha256Hex, randomHex, sha256Hex } from '../../../cloudbase/cloudfunctions/wechat/lib/crypto'
-import { COLLECTIONS, getClient, getDoc, insertDoc, updateDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/store'
+import { COLLECTIONS, getClient, getDoc, insertDoc, updateDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 import type { ClientRecord } from '../../../cloudbase/cloudfunctions/wechat/types'
 
-vi.mock('../../../cloudbase/cloudfunctions/wechat/lib/store', () => ({
+vi.mock('../../../cloudbase/cloudfunctions/wechat/lib/repository', () => ({
     COLLECTIONS: {
         clients: 'wx_clients',
         pairings: 'wx_pairings',

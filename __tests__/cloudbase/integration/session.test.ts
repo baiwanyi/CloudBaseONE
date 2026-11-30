@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 会话生命周期集成测试：配对码并发占用、续期轮换、refresh 重用检测、设备级吊销。
  * 复用约定：配对码与令牌都只以摘要落库，断言时一律用摘要作主键查询，确认库内无明文。
  * 关键约束：旧 refreshToken 第二次出现必须触发「吊销该设备全部会话」，这是泄露处置的唯一手段。
@@ -13,7 +13,7 @@ import {
     trackForCleanup,
     uniqueSuffix,
 } from './harness'
-import { verifySessionRequest } from '../../../cloudbase/cloudfunctions/wechat/lib/auth'
+import { verifySessionRequest } from '../../../cloudbase/cloudfunctions/wechat/lib/authentication'
 import { sha256Hex } from '../../../cloudbase/cloudfunctions/wechat/lib/crypto'
 import {
     createSession,
@@ -22,7 +22,7 @@ import {
     pairDevice,
     refreshSession,
 } from '../../../cloudbase/cloudfunctions/wechat/lib/session'
-import { COLLECTIONS, getDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/store'
+import { COLLECTIONS, getDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 
 describe.skipIf(!hasTestEnv)('会话生命周期', () => {
     beforeEach(() => {

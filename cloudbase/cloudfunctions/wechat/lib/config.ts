@@ -20,7 +20,7 @@ import {
     LOCAL_MOCK_ORIGIN,
 } from './constants'
 import { CryptoFormatError, parseMasterKey } from './crypto'
-import { MSG } from './messages'
+import { MSG } from './messageTexts'
 import type { ProxyConfig } from '../types'
 
 /** 必填配置缺失 */

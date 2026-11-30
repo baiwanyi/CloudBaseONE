@@ -18,8 +18,8 @@ import {
 } from './constants'
 import { createToken, encryptSecret, randomHex, sha256Hex } from './crypto'
 import { ProxyError, authInvalid, badRequest } from './errors'
-import { MSG } from './messages'
-import { getDoc, invalidateClientCache, queryDocs, setDoc, updateDoc, updateWhere } from './store'
+import { MSG } from './messageTexts'
+import { getDoc, invalidateClientCache, queryDocs, setDoc, updateDoc, updateWhere } from './repository'
 import type { DeviceDescriptor, PairingResult, SessionGrant, SessionRecord } from '../types'
 import { runSideEffectSafely } from '../../../middleware'
 

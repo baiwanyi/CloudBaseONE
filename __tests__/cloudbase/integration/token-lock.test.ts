@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 抢刷新权集成测试：双实例并发、刷新权时效接管、两种换取模式。
  * 复用约定：用两次独立模块导入模拟「互不共享内存的两个实例」，共用同一个测试数据库，
  * 从而验证 CAS 抢权在真实驱动上的行为。
@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyTestConfig, cleanupTracked, createTestAccount, hasTestEnv, resetRuntimeState, uniqueSuffix } from './harness'
 import { MockWechat } from './mock-wechat'
-import { COLLECTIONS, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/store'
+import { COLLECTIONS, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 
 describe.skipIf(!hasTestEnv)('access_token 抢刷新权', () => {
     const mock = new MockWechat()
@@ -35,9 +35,9 @@ describe.skipIf(!hasTestEnv)('access_token 抢刷新权', () => {
         mock.setRoute('/cgi-bin/token', { json: { access_token: `token-${suffix}`, expires_in: 7200 } })
 
         vi.resetModules()
-        const first = await import('../../../cloudbase/cloudfunctions/wechat/lib/token')
+        const first = await import('../../../cloudbase/cloudfunctions/wechat/lib/accessToken')
         vi.resetModules()
-        const second = await import('../../../cloudbase/cloudfunctions/wechat/lib/token')
+        const second = await import('../../../cloudbase/cloudfunctions/wechat/lib/accessToken')
 
         const [left, right] = await Promise.all([first.getToken(account), second.getToken(account)])
         expect(left).toBe(`token-${suffix}`)
@@ -60,7 +60,7 @@ describe.skipIf(!hasTestEnv)('access_token 抢刷新权', () => {
             updatedAt: Date.now(),
         })
 
-        const tokenModule = await import('../../../cloudbase/cloudfunctions/wechat/lib/token')
+        const tokenModule = await import('../../../cloudbase/cloudfunctions/wechat/lib/accessToken')
         const accessToken = await tokenModule.getToken(account)
         expect(accessToken).toBe(`token-${suffix}`)
         expect(mock.countOf('/cgi-bin/token')).toBe(1)
@@ -75,7 +75,7 @@ describe.skipIf(!hasTestEnv)('access_token 抢刷新权', () => {
         // 前两个用例的 vi.resetModules() 让 token 模块持有独立的 config 实例，
         // harness 的 resetConfigCache 清不到它；这里重置模块，确保读到刚改的 stable 模式
         vi.resetModules()
-        const tokenModule = await import('../../../cloudbase/cloudfunctions/wechat/lib/token')
+        const tokenModule = await import('../../../cloudbase/cloudfunctions/wechat/lib/accessToken')
         const accessToken = await tokenModule.getToken(account)
         expect(accessToken).toBe(`stable-${suffix}`)
         const record = mock.callRecords().filter((call) => call.path === '/cgi-bin/stable_token')

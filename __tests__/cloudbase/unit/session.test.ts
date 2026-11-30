@@ -7,9 +7,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { disableClient } from '../../../cloudbase/cloudfunctions/wechat/lib/session'
-import { COLLECTIONS, invalidateClientCache, queryDocs, updateDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/store'
+import { COLLECTIONS, invalidateClientCache, queryDocs, updateDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 
-vi.mock('../../../cloudbase/cloudfunctions/wechat/lib/store', () => ({
+vi.mock('../../../cloudbase/cloudfunctions/wechat/lib/repository', () => ({
     COLLECTIONS: {
         clients: 'wx_clients',
         pairings: 'wx_pairings',

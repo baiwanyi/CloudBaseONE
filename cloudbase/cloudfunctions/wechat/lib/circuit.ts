@@ -17,7 +17,7 @@ import {
     QUOTA_CIRCUIT_MS,
 } from './constants'
 import { circuitOpen } from './errors'
-import { getDoc, removeDoc, setDoc, updateWhere } from './store'
+import { getDoc, removeDoc, setDoc, updateWhere } from './repository'
 import type { CircuitRecord, DeliveryState } from '../types'
 import { createTtlCache } from '../../../middleware'
 

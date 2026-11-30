@@ -9,8 +9,8 @@
 import { getConfig } from './config'
 import { COLLECTIONS, FLUSH_BATCH_SIZE, FLUSH_INTERVAL_MS, MS_PER_DAY } from './constants'
 import { createRequestId } from './crypto'
-import { MSG } from './messages'
-import { insertDoc } from './store'
+import { MSG } from './messageTexts'
+import { insertDoc } from './repository'
 import type { EventLogInput, LogEventType, LogRecord, RequestLogInput } from '../types'
 import { runSideEffectSafely, sanitizeText } from '../../../middleware'
 

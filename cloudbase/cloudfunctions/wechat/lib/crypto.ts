@@ -8,7 +8,7 @@
  */
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { CIPHER_VERSION, IV_BYTE_LENGTH, MASTER_KEY_BYTE_LENGTH } from './constants'
-import { MSG } from './messages'
+import { MSG } from './messageTexts'
 
 /** 解密失败：密文损坏、版本不认识，或主密钥不匹配 */
 export class SecretDecryptError extends Error {

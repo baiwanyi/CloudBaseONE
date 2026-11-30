@@ -32,8 +32,8 @@ import {
 } from './constants'
 import { sha256Hex } from './crypto'
 import { ipBlocked, rateLimited } from './errors'
-import { MSG } from './messages'
-import { getDoc, queryDocs, removeDoc, setDoc } from './store'
+import { MSG } from './messageTexts'
+import { getDoc, queryDocs, removeDoc, setDoc } from './repository'
 import type { AuthFailureKind, IpGuardRecord, NameEntryDescriptor } from '../types'
 import { createTtlCache, createWindowCounter, normalizeIp, resolveClientIp as resolveGatewayClientIp } from '../../../middleware'
 

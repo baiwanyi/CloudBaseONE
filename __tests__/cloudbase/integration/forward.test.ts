@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 转发层集成测试：重试边界、二进制按 Content-Type 动态判定、multipart 重建、免 token 动作。
  * 复用约定：上游由本地 mock 服务承担，断言 mock 的调用次数来验证「重试 / 不重试」。
  * 关键约束：非幂等动作只在**确定未送达**时重试一次；读超时属不确定送达，一律不重试。
@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { applyTestConfig, cleanupTracked, createTestAccount, hasTestEnv, resetRuntimeState, uniqueSuffix } from './harness'
 import { MockWechat } from './mock-wechat'
 import type { ProxyRequest } from '../../../cloudbase/cloudfunctions/wechat/types'
-import { resolveAction } from '../../../cloudbase/cloudfunctions/wechat/lib/actions'
+import { resolveAction } from '../../../cloudbase/cloudfunctions/wechat/lib/actionRegistry'
 import { forwardRequest } from '../../../cloudbase/cloudfunctions/wechat/lib/forward'
 
 describe.skipIf(!hasTestEnv)('上游调用与重试边界', () => {

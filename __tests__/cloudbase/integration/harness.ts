@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 集成测试夹具：测试环境检测、配置注入、集合清理与唯一键生成。
  * 复用约定：只连独立的测试 envId（`CLOUDBASE_TEST_ENV_ID`），并把上游指向本地 mock；
  * 未配置测试环境时全部用例跳过，避免误连生产库。
@@ -6,15 +6,15 @@
  * 清理只针对本夹具生成的标识，不做全表扫描删除。
  */
 import type { AccountRecord, ClientRecord } from '../../../cloudbase/cloudfunctions/wechat/types'
-import { resetFailureTable } from '../../../cloudbase/cloudfunctions/wechat/lib/auth'
+import { resetFailureTable } from '../../../cloudbase/cloudfunctions/wechat/lib/authentication'
 import { resetCircuitCache } from '../../../cloudbase/cloudfunctions/wechat/lib/circuit'
 import { getPrimaryMasterKey, resetConfigCache } from '../../../cloudbase/cloudfunctions/wechat/lib/config'
 import { encryptSecret, randomHex } from '../../../cloudbase/cloudfunctions/wechat/lib/crypto'
-import { resetBuckets } from '../../../cloudbase/cloudfunctions/wechat/lib/guard'
-import { resetIpGuard } from '../../../cloudbase/cloudfunctions/wechat/lib/ipGuard'
+import { resetBuckets } from '../../../cloudbase/cloudfunctions/wechat/lib/admission'
+import { resetIpGuard } from '../../../cloudbase/cloudfunctions/wechat/lib/ipPolicy'
 import { resetLogQueue } from '../../../cloudbase/cloudfunctions/wechat/lib/logger'
-import { COLLECTIONS, clearReadCache, removeDoc, resetDatabaseHandle, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/store'
-import { resetTokenCache } from '../../../cloudbase/cloudfunctions/wechat/lib/token'
+import { COLLECTIONS, clearReadCache, removeDoc, resetDatabaseHandle, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
+import { resetTokenCache } from '../../../cloudbase/cloudfunctions/wechat/lib/accessToken'
 
 /** 测试环境 ID：未设置时集成测试整体跳过 */
 const TEST_ENV_ID = process.env['CLOUDBASE_TEST_ENV_ID'] ?? ''

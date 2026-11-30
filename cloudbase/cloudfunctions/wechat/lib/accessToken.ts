@@ -11,8 +11,8 @@ import { COLLECTIONS, WAIT_POLL_INTERVAL_MS, WAIT_TIMEOUT_MS } from './constants
 import { decryptSecret, randomHex } from './crypto'
 import { UPSTREAM_ENDPOINTS } from './endpoints'
 import { ProxyError, internalError } from './errors'
-import { MSG } from './messages'
-import { getDoc, insertDoc, setDoc, updateDoc, updateWhere } from './store'
+import { MSG } from './messageTexts'
+import { getDoc, insertDoc, setDoc, updateDoc, updateWhere } from './repository'
 import type { AccountRecord, CachedToken, TokenGrant, TokenRecord } from '../types'
 import { runSideEffectSafely } from '../../../middleware'
 

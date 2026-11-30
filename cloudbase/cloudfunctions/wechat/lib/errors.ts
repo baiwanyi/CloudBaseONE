@@ -14,8 +14,8 @@ import {
     STATUS_BY_CODE,
     TOKEN_EXPIRED_CODES,
 } from './constants'
-import { ERROR_MESSAGES, MSG } from './messages'
-import { describeWechatErrorZh } from './wechatErrorCodes'
+import { ERROR_MESSAGES, MSG } from './messageTexts'
+import { describeWechatErrorZh } from './upstreamErrorCodes'
 import type {
     DeliveryState,
     ErrorClassification,

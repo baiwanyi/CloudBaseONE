@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 存储层降级集成测试：数据库回源失败时，已缓存的客户端可继续只读、写动作被拒。
  * 复用约定：用 `expireReadCacheForTest` 把缓存条目标记为过期但保留其值，再用不存在的环境 ID
  * 触发回源失败，从而验证「过期缓存兜底」而非「缓存命中」。
@@ -8,7 +8,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { applyTestConfig, cleanupTracked, createTestClient, hasTestEnv, resetRuntimeState, uniqueSuffix } from './harness'
 import { resetConfigCache } from '../../../cloudbase/cloudfunctions/wechat/lib/config'
-import { getClient, resetDatabaseHandle, expireReadCacheForTest, StoreUnavailableError } from '../../../cloudbase/cloudfunctions/wechat/lib/store'
+import { getClient, resetDatabaseHandle, expireReadCacheForTest, StoreUnavailableError } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 
 describe.skipIf(!hasTestEnv)('存储层降级', () => {
     beforeEach(() => {

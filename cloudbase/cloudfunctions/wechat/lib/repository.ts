@@ -9,7 +9,7 @@
  */
 import { ConfigMissingError, getConfig } from './config'
 import { CACHE_TTL_MS, COLLECTIONS } from './constants'
-import { MSG } from './messages'
+import { MSG } from './messageTexts'
 import type { AccountRecord, CacheReadResult, ClientRecord, DailyQuota, QueryOptions } from '../types'
 import { createTtlCache, isRecord } from '../../../middleware'
 import { CloudBaseApp, CloudBaseSdkError, DatabaseService } from '../../../sdk'
