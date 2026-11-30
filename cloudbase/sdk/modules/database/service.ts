@@ -63,7 +63,9 @@ function toAddResult(raw: unknown, isBatch: boolean): AddResult {
         }
         return { ids }
     }
-    return { id: readString(raw, 'id') }
+    // 官方 Web SDK 把新文档 ID 放在顶层 `_id`（不是 `id`）；这里兼容两种形状，
+    // 避免调用方拿到 undefined 后再去猜别的字段名
+    return { id: readString(raw, '_id') ?? readString(raw, 'id') }
 }
 
 /** 查询构建器：封装 where/orderBy/limit/skip/field 链式调用 */

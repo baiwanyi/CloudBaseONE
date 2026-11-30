@@ -12,7 +12,6 @@ import {
     DatabaseService,
     FunctionService,
     ModelService,
-    MySQLClient,
     StorageService,
 } from './index'
 import type { CloudBaseConfig } from './types'
@@ -109,20 +108,16 @@ export async function exampleAI(app: CloudBaseApp): Promise<string> {
 }
 
 /**
- * 示例：数据模型 CRUD 与 MySQL 链式查询。
+ * 示例：数据模型 CRUD（`app.models`，数据由文档数据库承载）。
  * @example
  * const todo = new ModelService(app).get('todo')
  * await todo.add({ title: '新任务' })
- * const rows = await new MySQLClient(app).from('users').select('id,name').eq('status', 1).limit(10)
  */
-export async function exampleModelAndMySQL(app: CloudBaseApp): Promise<void> {
+export async function exampleModel(app: CloudBaseApp): Promise<void> {
     const todo = new ModelService(app).get('todo')
     await todo.add({ title: '新任务' })
     const list = await todo.list({ pageSize: 10, pageNumber: 1 })
     console.log('模型记录', list.data.length)
-
-    const rows = await new MySQLClient(app).from('users').select('id,name').eq('status', 1).order('id').limit(10)
-    console.log('MySQL 记录', rows.data.length)
 }
 
 /**

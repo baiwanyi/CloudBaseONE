@@ -338,30 +338,6 @@ export interface ModelAffectedResult {
     affected: number
 }
 
-// ── MySQL 关系型数据库 ──
-
-/** MySQL 查询结果 */
-export interface MySQLResult<T = Record<string, unknown>> {
-    data: T[]
-    count?: number
-}
-
-/** MySQL 过滤操作符 */
-export type MySQLFilterOperator =
-    | 'eq'
-    | 'neq'
-    | 'gt'
-    | 'gte'
-    | 'lt'
-    | 'lte'
-    | 'like'
-    | 'in'
-    | 'is'
-    | 'not'
-    | 'or'
-    | 'match'
-    | 'filter'
-
 // ── 实时数据推送 ──
 
 /** 实时变更载荷 */
