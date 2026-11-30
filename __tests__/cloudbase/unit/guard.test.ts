@@ -55,7 +55,6 @@ function makeClient(dailyQuota: DailyQuota): ClientRecord {
         qps: 5,
         burst: 10,
         dailyQuota,
-        failedAttempts: 0,
         createdAt: 0,
         lastSeenAt: null,
     }

@@ -24,7 +24,6 @@ function rule(path: string, required: RequiredRuleFields, defaults: Partial<Acti
         timeout: 'default',
         binary: false,
         upload: false,
-        deprecated: false,
         ...defaults,
         ...required,
     })
@@ -255,7 +254,6 @@ export function listActions(): readonly ActionDescriptor[] {
             idempotent: action.idempotent,
             write: action.write,
             upload: action.upload,
-            deprecated: action.deprecated,
         }
     })
 }

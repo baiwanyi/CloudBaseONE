@@ -1,9 +1,10 @@
 /**
  * API 接口契约层：声明平台对外端点的方法、鉴权、入参与响应的运行时可读元数据。
- * 复用约定：路径与前缀一律引用 endpoints.ts，方法白名单供入口校验与客户端自省共同消费，
- * 避免路由与契约两处漂移；请求/响应字段只描述形状，不承担运行时校验。
- * 关键约束：契约表是只读元数据，新增端点须同步登记；前缀端点按 startsWith 匹配且必须先于
- * 精确端点之外的路径处理，未知路径返回空方法集由入口转 404，不得放宽为默认放行。
+ * 复用约定：路径与前缀一律引用 endpoints.ts；运行期只消费 path / match / methods 三项（供入口方法
+ * 白名单校验），auth / request / response / description 是人工维护的接口说明，运行时不读取。
+ * 关键约束：契约表是只读元数据，新增端点须同步登记；改 path / methods 等同破坏性升级，改说明字段
+ * 不影响行为但须随实现同步，否则会与实现漂移；前缀端点按 startsWith 匹配，未知路径返回空方法集
+ * 由入口转 404，不得放宽为默认放行。
  */
 import { ENDPOINTS } from './lib/endpoints'
 
@@ -16,7 +17,7 @@ export type ApiAuthMode = 'none' | 'signature' | 'session' | 'owner'
 /** 参数所在位置 */
 export type ApiParamLocation = 'path' | 'query' | 'body' | 'file' | 'header'
 
-/** 单个入参声明 */
+/** 单个入参声明：运行时不读取 */
 export interface ApiParamSpec {
     readonly name: string
     readonly location: ApiParamLocation
@@ -24,7 +25,7 @@ export interface ApiParamSpec {
     readonly description: string
 }
 
-/** 单个端点契约 */
+/** 单个端点契约：path / match / methods 参与运行期校验，其余字段仅为接口说明 */
 export interface ApiEndpointContract {
     readonly name: string
     readonly path: string

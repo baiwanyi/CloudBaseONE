@@ -9,7 +9,7 @@ CloudBase PostgreSQL 环境里的「文档数据库」：API 与 NoSQL 文档库
 [`deployment.md`](./deployment.md) 的「集合与索引」。
 
 > 需要 SQL 语义（运维脚本、批量修复、跨表分析）时改用 [`PostgreSQL.md`](./PostgreSQL.md) 的独立 PG SDK，
-> 它不进主 barrel，也不会被 Web 侧产物引入。
+> 它不进主 barrel，也不会被 Web 侧产物引入；注意该 SDK 目前未接入业务代码，属预留给运维场景的能力。
 
 ## 1. 初始化
 

@@ -1,8 +1,8 @@
 ﻿# 云函数中间件（cloudbase/middleware）
 
-从 `wechat` 入口抽取的 HTTP 层通用能力：事件归一、请求解析、统一响应、来源 IP、前置守卫链、声明式路由、入口编排，以及跨函数共用的安全能力（摘要 / HMAC / 常量时间比较 / 随机标识 / 日志脱敏 / 实例滑动窗口计数 / TTL 缓存 / 副作用安全执行 / 认证头解析 / 请求方法校验）。新增云函数直接复用本模块，无需再抄一遍主流程，也不得各自再实现一份安全工具函数。
+从 `wechat` 入口抽取的 HTTP 层通用能力：事件归一、请求解析、统一响应、来源 IP、前置守卫链、入口编排，以及跨函数共用的安全能力（摘要 / HMAC / 常量时间比较 / 随机标识 / 日志脱敏 / 实例滑动窗口计数 / TTL 缓存 / 副作用安全执行 / 认证头解析 / 请求方法校验）。新增云函数直接复用本模块，无需再抄一遍主流程，也不得各自再实现一份安全工具函数。
 
-本目录是**源码模块**，不是独立部署的云函数：`scripts/build-functions.mjs` 用 esbuild 打包时会把相对路径 import 的中间件一并内联进 `dist/<函数名>.js`，部署包形态不变。
+本目录是**源码模块**，不是独立部署的云函数：`scripts/build-functions.mjs` 用 esbuild 打包时会把相对路径 import 的中间件一并内联进 `dist/<函数名>/index.js`，部署包形态不变。
 
 安全能力的分层边界、已完成项与待补强项见 [`docs/middleware-security.md`](../docs/middleware-security.md)：HTTP 层通用能力、不带业务语义的安全原语与通用运行时基础设施（TTL 缓存、副作用降级）放在本目录；签名协议、会话、授权、密钥、配额阈值、IP 名单、熔断、幂等、Token 等业务语义留在各函数。
 
@@ -10,10 +10,9 @@
 
 ```
 middleware/
-├── index.ts               # 汇总出口（唯一引用入口）
+├── index.ts               # 汇总出口（例外：server.ts 直连 http/server，不经此入口）
 ├── app-factory.ts         # createHttpFunction：解析 → 守卫 → 分发 → 错误归一 → 日志 → 响应
 ├── middleware-chain.ts    # runGuards / HttpGuard：前置守卫串行链
-├── router.ts              # createRouter：静态 O(1) + :param 动态路由
 ├── errors.ts              # HttpInputError：解析层的 400 / 405 语义，不绑定业务错误码
 ├── cache/
 │   └── ttl-cache.ts       # createTtlCache：有效期判定 + stale 兜底 + 主动失效 + 容量淘汰
@@ -35,9 +34,9 @@ middleware/
 
 ## 依赖与配置
 
-- 运行时依赖：仅 Node 内置 `node:crypto`（请求标识、摘要、HMAC、常量时间比较）与 `Buffer`，无第三方包，`package.json` 无需新增依赖。
-- 构建依赖：无需改动 `build.mjs`；esbuild 的 `bundle` 会自动把相对路径 import 的 TS 源码内联。
-- 类型检查：`cloudbase/tsconfig.json` 的 `include` 已加入 `middleware/**/*.ts`，函数自身的 `tsconfig.json` 需把 `rootDir` 上提到 `cloudbase/`（`wechat` 已如此配置）。
+- 运行时依赖：仅 Node 内置 `node:crypto`（请求标识、摘要、HMAC、常量时间比较）、`node:http`（Web 函数直连适配层）与 `Buffer`，无第三方包，`package.json` 无需新增依赖。
+- 构建依赖：无需改动 `scripts/build-functions.mjs`；esbuild 的 `bundle` 会自动把相对路径 import 的 TS 源码内联。
+- 类型检查：`cloudbase/tsconfig.json` 的 `include` 已加入 `middleware/**/*.ts`，函数自身的 `tsconfig.json` 需把 `rootDir` 上提到 `cloudbase/`（`wechat`、`health` 与模板均已如此配置）。
 - 环境变量：中间件自身不读取任何环境变量；需要环境配置的能力（体积上限、来源 IP 字段名）由业务通过选项注入。
 
 ## 接入方式
@@ -90,21 +89,6 @@ export const main = createHttpFunction<Scope, MyPayload>({
 | `resolveResponseHeaders` | 无 | 按分发结果附加头（如 `Retry-After`） |
 | `onCompleted` | 无 | 响应渲染前写请求日志；异常被吞掉，不影响响应 |
 
-### 路由表（可选）
-
-```ts
-import { createRouter } from '../../middleware'
-
-const router = createRouter<Scope, MyPayload>([
-    { method: 'GET', path: '/v1/health', handler: healthHandler },
-    { method: 'DELETE', path: '/v1/devices/:clientId', handler: removeDevice },
-])
-
-const match = router.match(request.method, request.path)
-```
-
-路由只做 method + path 匹配，鉴权与限流交给 `guards`；同一 method + path 重复注册只保留首次并告警。
-
 ## 行为约束
 
 - 所有分支必须经 `renderResponse` 返回，保证状态码、响应头与 body 形态一致。
@@ -123,7 +107,7 @@ const match = router.match(request.method, request.path)
 | `lib/ipGuard.ts` 的 `normalizeIp` / `resolveClientIp` | `http/ip.ts`，`ipGuard.ts` 重导出并注入配置字段名 |
 | `main` 的解析 → 体积 → IP 阶段一 → 分发 → 兜底 → 日志 | `app-factory.ts` 的 `createHttpFunction`，业务只保留作用域、守卫、分发与错误映射 |
 | `index.ts` 的 `readBearerToken` 语法解析、`readUserAgent` | `http/auth-headers.ts`，业务只保留「缺失 / 畸形」到业务错误码的映射 |
-| `index.ts` 各端点的 `method !== 'X'` 分支（共 12 处） | `http/method.ts` 的 `assertMethodAllowed`，405 在业务错误归一阶段映射为 `METHOD_NOT_ALLOWED` |
+| `index.ts` 各端点的 `method !== 'X'` 分支（共 10 处） | `http/method.ts` 的 `assertMethodAllowed`，405 在业务错误归一阶段映射为 `METHOD_NOT_ALLOWED` |
 | `lib/crypto.ts` 的摘要 / HMAC / 随机串 / 请求标识 / 常量时间比较 / `canonicalJson` | `security/crypto.ts`，`lib/crypto.ts` 重导出保持引用路径 |
 | `lib/logger.ts` 的 `sanitizeText` | `security/sanitize.ts`，`lib/logger.ts` 重导出 |
 | `lib/ipGuard.ts` 的实例滑动窗口与容量淘汰 | `security/window-counter.ts`，业务只保留阈值与封禁时长 |
@@ -131,7 +115,7 @@ const match = router.match(request.method, request.path)
 | `lib/store.ts` 的本地 `isRecord` | `guards.ts` |
 | `wechat/types.ts` 的 `HttpEvent` / `HttpResponse` | `http/types.ts`，`types.ts` 重导出保持测试入口 |
 | `lib/ipGuard.ts` 名单缓存、`lib/circuit.ts` 状态缓存、`lib/store.ts` 只读档案缓存 | `cache/ttl-cache.ts`，`store` 用 `read` 的 stale 字段保留只读降级语义 |
-| `lib/guard.ts` / `lib/session.ts` / `lib/token.ts` / `lib/logger.ts` 的 6 处「吞 Error、非 Error 重抛」 | `security/fail-safe.ts` 的 `runSideEffectSafely`；密钥双槽解密的 try/catch 属协议分支，保留原样 |
-| `app-factory.ts` 的 `runHookSafely` | `runSideEffectDetached`，完成钩子异常仍不影响已生成响应 |
+| `lib/guard.ts` / `lib/session.ts` / `lib/token.ts` / `lib/logger.ts` 的 7 处「吞 Error、非 Error 重抛」 | `security/fail-safe.ts` 的 `runSideEffectSafely`；密钥双槽解密的 try/catch 属协议分支，保留原样 |
+| 原实现内联的完成钩子调用 | `security/fail-safe.ts` 的 `runSideEffectDetached`，完成钩子异常仍不影响已生成响应 |
 
 迁移后请求包络、错误码、HTTP 状态、安全响应头与日志字段均未变化，`__tests__/cloudbase/unit/envelope.test.ts` 全部用例保持通过。

@@ -6,12 +6,12 @@
  * 关键约束：requestId 与 startedAt 在解析之前生成，任何失败分支都能带上请求标识；守卫必须
  * 先于分发串行执行；onCompleted 的异常一律吞掉（仅降级到 console），不得影响已生成的响应。
  */
-import { randomBytes } from 'node:crypto'
 import { resolveCorsHeaders } from './http/cors'
 import { resolveClientIp as resolveDefaultClientIp } from './http/ip'
 import { buildCloudFunctionRequest } from './http/request'
 import { DEFAULT_SECURITY_HEADERS, renderResponse } from './http/response'
 import { type HttpGuard, runGuards } from './middleware-chain'
+import { createRequestId as defaultRequestId } from './security/crypto'
 import { runSideEffectDetached } from './security/fail-safe'
 import type { CloudFunctionRequest, DispatchResult, HttpResponse, RequestScopeBase } from './http/types'
 
@@ -43,7 +43,7 @@ export interface HttpFunctionOptions<TScope extends RequestScopeBase, TPayload> 
     readonly securityHeaders?: Readonly<Record<string, string>>
     /** 跨域来源白名单：只放精确来源，缺省空数组即关闭 CORS；含 `*` 视为非法、不输出 CORS 头；可传函数延迟读取配置 */
     readonly corsOrigins?: readonly string[] | (() => readonly string[])
-    /** 请求 ID 生成器，缺省 8 位十六进制 */
+    /** 请求 ID 生成器，缺省复用 security/crypto 的 8 位十六进制实现 */
     readonly createRequestId?: () => string
     /** 请求体摘要：缺省不计算（空串），业务可注入自己的摘要算法 */
     readonly digestBody?: (rawBody: string) => string
@@ -53,11 +53,6 @@ export interface HttpFunctionOptions<TScope extends RequestScopeBase, TPayload> 
     readonly resolveResponseHeaders?: (result: DispatchResult<TPayload>, scope: TScope) => Readonly<Record<string, string>> | undefined
     /** 完成钩子：响应渲染前调用，用于请求日志；其异常被吞掉，不影响响应 */
     readonly onCompleted?: (input: CompletionInput<TScope, TPayload>) => void | Promise<void>
-}
-
-/** 默认请求 ID：8 位十六进制，贯穿响应与日志 */
-function defaultRequestId(): string {
-    return randomBytes(4).toString('hex')
 }
 
 /** 作用域构造失败时的最小兜底：满足 RequestScopeBase，保证错误归一仍可携带请求标识 */

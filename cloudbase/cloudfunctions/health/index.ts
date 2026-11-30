@@ -138,6 +138,3 @@ export const main = createHttpFunction<HealthScope, HealthPayload>({
         })
     },
 })
-
-/** 统一响应出口由中间件提供，保持与其它函数相同的引用形态 */
-export { renderResponse } from '../../middleware'

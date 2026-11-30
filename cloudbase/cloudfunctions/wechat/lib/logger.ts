@@ -19,9 +19,6 @@ const pendingLogs: LogRecord[] = []
 
 let flushTimer: NodeJS.Timeout | null = null
 
-/** 脱敏文本由中间件统一提供，此处重导出以保持既有引用路径不变 */
-export { sanitizeText }
-
 /** 计算过期时间：日志保留期由配置决定 */
 function expireAtFrom(createdAt: number): number {
     return createdAt + getConfig().logRetentionDays * MS_PER_DAY

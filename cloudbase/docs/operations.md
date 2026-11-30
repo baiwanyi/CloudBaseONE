@@ -21,13 +21,12 @@ export TENCENTCLOUD_SECRETKEY=<secretKey>
 | `scripts/issue-pairing-code.ts` | 生成一次性配对码（只显示一次） |
 | `scripts/revoke-device.ts` | 停用设备并吊销其全部会话 |
 | `scripts/resolve-idempotency.ts` | 人工核对后处置超时的幂等占位 |
-| `scripts/verify-egress.ts` | 验证出口 IP（M1 临时使用，验证后删除） |
 
 每次运行都会向 `wx_request_logs` 写一条 `eventType: 'audit'` 记录。
 
-## 门禁与 CI
+## 门禁
 
-本地一条命令跑完整门禁（CI 与它同链路）：
+门禁当前只在本地执行（仓库尚未接入 CI，下列命令需人工依次运行）：
 
 ```bash
 pnpm --dir cloudbase run check:standards   # 规范自检：9 项规则（见下）
@@ -38,8 +37,9 @@ pnpm --dir cloudbase run build
 node cloudbase/scripts/verify-bundle.mjs --allow-empty-env-id
 ```
 
-`.github/workflows/cloudbase-ci.yml` 在 `cloudbase/**` 或 `__tests__/cloudbase/**` 变更时依次执行上述步骤，
-只做只读校验、不做部署；目录约定、命名、契约与新增步骤见 [`architecture.md`](./architecture.md)。
+`cloudbase/**` 或 `__tests__/cloudbase/**` 有变更时须依次执行上述步骤，只做只读校验、不做部署；接入 CI 后
+应把同一命令序列搬进流水线，避免清理与重构缺少自动拦截。目录约定、命名、契约与新增步骤见
+[`architecture.md`](./architecture.md)。
 
 `check:standards` 共 9 项规则：目录结构、配置收口、包络构造、共享层边界、模板规范、目录命名、
 函数间隔离、清单有效性、模板注册表。其中「清单有效性」要求 `package.json` 可被严格 `JSON.parse`

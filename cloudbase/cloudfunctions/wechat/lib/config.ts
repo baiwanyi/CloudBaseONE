@@ -20,11 +20,8 @@ import {
     LOCAL_MOCK_ORIGIN,
 } from './constants'
 import { CryptoFormatError, parseMasterKey } from './crypto'
-import { API_VERSION } from './endpoints'
 import { MSG } from './messages'
 import type { ProxyConfig } from '../types'
-
-export { API_VERSION }
 
 /** 必填配置缺失 */
 export class ConfigMissingError extends Error {

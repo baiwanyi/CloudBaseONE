@@ -2,7 +2,7 @@
  * 云函数入口：业务路由分发、统一响应包络、IP 两阶段编排、业务动作链路与顶层异常兜底。
  * 复用约定：HTTP 适配、请求解析、安全响应头、请求方法校验、Bearer 解析与 UA 裁剪，以及
  * 「守卫 → 分发 → 错误归一 → 日志」时序统一由 `cloudbase/middleware` 承载，本文件只声明
- * 作用域、守卫与业务分发；12 个端点仍经同一 `renderResponse` 出口，六字段恒定；业务动作复用
+ * 作用域、守卫与业务分发；10 个端点仍经同一 `renderResponse` 出口，六字段恒定；业务动作复用
  * `/v1/invoke` 单入口，按「鉴权 → 幂等键 → 令牌桶 → 熔断 → 配额 → 占位 → 转发」顺序编排。
  * 关键约束：本文件不直接调上游、不直接读集合（只经 lib 模块）；`X-Wx-Action` 仅作日志标记，
  * 路由与授权一律以 body 的 `action` 为准；已认证请求不进入 IP 阶段二。
@@ -39,12 +39,20 @@ import { flushLogs, logAlert, logEvent, logRequest } from './lib/logger'
 import { MSG } from './lib/messages'
 import { createSession, disableClient, listDevices, pairDevice, refreshSession, revokeSession } from './lib/session'
 import { StoreUnavailableError, getAccount } from './lib/store'
-import type { AuthContext, ErrorCode, ProxyRequest, ProxyResponse, ProxyResponseMeta } from './types'
+import type {
+    AuthContext,
+    ErrorCode,
+    ProxyRequest,
+    ProxyResponse,
+    ProxyResponseMeta,
+    SessionAuthContext,
+} from './types'
 import {
     assertMethodAllowed,
     createBodySizeGuard,
     createHttpFunction,
     type CloudFunctionRequest,
+    type DispatchResult,
     extractBearerToken,
     HttpInputError,
     parseJsonObject,
@@ -70,19 +78,13 @@ interface RequestScope {
     tokenRefreshed: boolean
 }
 
-/** 一次分发的产物：状态码与包络分开，出口只负责序列化 */
-interface DispatchResult {
-    readonly status: number
-    readonly payload: ProxyResponse
-}
-
 /** 组装成功响应：包络由 shared 统一构造，入口不再手写六字段 */
-function okResult(requestId: string, action: string | null, data: Record<string, unknown> | null, meta: ProxyResponseMeta): DispatchResult {
+function okResult(requestId: string, action: string | null, data: Record<string, unknown> | null, meta: ProxyResponseMeta): DispatchResult<ProxyResponse> {
     return { status: 200, payload: okEnvelope<Record<string, unknown> | null, ErrorCode>(requestId, data, meta, action) }
 }
 
 /** 组装失败响应：状态码取自业务错误，包络同样由 shared 构造 */
-function failResult(requestId: string, action: string | null, error: ProxyError, meta: ProxyResponseMeta): DispatchResult {
+function failResult(requestId: string, action: string | null, error: ProxyError, meta: ProxyResponseMeta): DispatchResult<ProxyResponse> {
     return {
         status: error.status,
         payload: failEnvelope<Record<string, unknown>, ErrorCode>(requestId, action, error.toPayload(), meta),
@@ -223,7 +225,7 @@ async function dispatch(
     query: Record<string, string>,
     rawBody: string,
     scope: RequestScope,
-): Promise<DispatchResult> {
+): Promise<DispatchResult<ProxyResponse>> {
     if (path === ENDPOINTS.pair) {
         assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.pair), MSG.common.methodPost)
         const body = parseJsonObject(rawBody)
@@ -280,9 +282,6 @@ async function dispatch(
     if (path === ENDPOINTS.logout) {
         assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.logout), MSG.common.methodPost)
         const auth = await verifySession(scope, headers, null, null)
-        if (auth.session === null) {
-            throw internalError(MSG.common.sessionMissing)
-        }
         await revokeSession(auth.session._id)
         return okResult(scope.requestId, null, { revoked: true }, { attempts: 0, durationMs: Date.now() - scope.startedAt })
     }
@@ -331,6 +330,7 @@ async function dispatch(
     }
 
     if (path === ENDPOINTS.ips) {
+        assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.ips), MSG.common.methodGetOrPost)
         const auth = await verifySession(scope, headers, null, null)
         assertOwner(auth)
         if (method === 'GET') {
@@ -375,7 +375,6 @@ async function dispatch(
             })
             return okResult(scope.requestId, null, { applied: true }, { attempts: 0, durationMs: Date.now() - scope.startedAt })
         }
-        assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.ips), MSG.common.methodGetOrPost)
     }
 
     if (path.startsWith(ENDPOINTS.ipsPrefix)) {
@@ -449,7 +448,7 @@ async function verifySession(
     headers: Record<string, string>,
     action: string | null,
     account: string | null,
-): Promise<AuthContext> {
+): Promise<SessionAuthContext> {
     try {
         const token = readBearerToken(headers)
         const auth = await verifySessionRequest({ sessionToken: token, action, account })
@@ -467,7 +466,7 @@ async function verifySession(
 }
 
 /** 业务入口：动作解析 → 鉴权 → 幂等键 → 限流 → 熔断 → 配额 → 占位 → 转发 → 写回 */
-async function handleInvoke(headers: Record<string, string>, rawBody: string, scope: RequestScope): Promise<DispatchResult> {
+async function handleInvoke(headers: Record<string, string>, rawBody: string, scope: RequestScope): Promise<DispatchResult<ProxyResponse>> {
     const body = parseJsonObject(rawBody)
     const request = parseProxyRequest(body, headers)
     scope.account = request.account
@@ -588,7 +587,7 @@ function createRequestScope(seed: ScopeSeed): RequestScope {
 }
 
 /** 分发适配：把归一化请求摊平给业务 dispatch，保持既有路由签名不变 */
-async function dispatchRequest(request: CloudFunctionRequest, scope: RequestScope): Promise<DispatchResult> {
+async function dispatchRequest(request: CloudFunctionRequest, scope: RequestScope): Promise<DispatchResult<ProxyResponse>> {
     return dispatch(request.method, request.path, request.headers, request.query, request.rawBody, scope)
 }
 
@@ -615,7 +614,7 @@ export const main = createHttpFunction<RequestScope, ProxyResponse>({
         },
     ],
     dispatch: dispatchRequest,
-    normalizeError: (error, scope): DispatchResult => {
+    normalizeError: (error, scope): DispatchResult<ProxyResponse> => {
         const proxyError = toProxyError(error)
         return failResult(scope.requestId, scope.action, proxyError, {
             attempts: scope.attempts,

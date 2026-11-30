@@ -22,7 +22,7 @@
 
 | 清单条款 | 能力 | 实现位置 | 覆盖的自检项 |
 |---|---|---|---|
-| 6.6 响应头 | 6 项默认安全头（`Content-Type` / `nosniff` / `X-Frame-Options:DENY` / `Referrer-Policy:no-referrer` / `Cache-Control:no-store` / `CSP default-src 'none'`），所有分支经 `renderResponse` 单一出口 | `http/response.ts` 的 `DEFAULT_SECURITY_HEADERS`、`renderResponse` | S-3、S-17 |
+| 6.6 响应头 | 6 项默认安全头（`Content-Type` / `nosniff` / `X-Frame-Options:DENY` / `Referrer-Policy:no-referrer` / `Cache-Control:no-store` / `CSP default-src 'none'`），业务分支经 `renderResponse` 单一出口（Node HTTP 适配层自建响应除外） | `http/response.ts` 的 `DEFAULT_SECURITY_HEADERS`、`renderResponse` | S-3、S-17 |
 | 6.6 / S-9 | 响应头整套覆盖能力（`securityHeaders` 选项），业务可替换但默认收紧 | `app-factory.ts` 的 `securityHeaders` | S-9 |
 | 5.2.7 / S-20 | 来源 IP 只从 `requestContext` 候选字段读取，**绝不读** `X-Forwarded-For` / `X-Real-IP`；IPv4 去前导零、IPv6 小写、IPv4-mapped 折叠、非法输入返回 null | `http/ip.ts` 的 `resolveClientIp`、`normalizeIp` | S-20 |
 | 6.5 解析炸弹 | JSON 嵌套深度 ≤ 8、总键数 ≤ 200（数组元素按长度计入），超限抛 `HttpInputError` | `http/request.ts` 的 `inspectJsonShape`、`parseJsonObject`、`DEFAULT_MAX_JSON_DEPTH/KEYS` | — |
@@ -30,9 +30,8 @@
 | 5.2.6 L0 体积闸门 | 请求体按 base64 解码后以 UTF-8 实际字节计量，提供 `bodyBytes` 给业务做上限判断 | `http/request.ts` 的 `readRawBody` | — |
 | 8.1 追踪 | `requestId` 默认 8 位十六进制，解析前生成；`digestBody` 钩子供业务注入前 8 位摘要 | `app-factory.ts`、`http/types.ts` 的 `RequestScopeBase` | — |
 | 5.2.1 路径 | `normalizePath` 去查询串并剥前缀，`stripPathPrefix` 仅识别 `${prefix}/`，避免把 `/wechatx` 误判为挂载路径 | `http/request.ts` | S-4 |
-| — 路由健壮性 | 动态段静态部分逐段转义，消除 `.`、`(` 等元字符导致的误匹配与 ReDoS 面；同 method+path 重复注册只保留首次并告警 | `router.ts` 的 `escapeRegExp`、`compileDynamicPattern` | — |
 | — 序列化异常 | `renderResponse` 用 try/catch 包裹 `JSON.stringify`，失败降级为固定 JSON 串，统一出口永不抛错 | `http/response.ts` | S-17 |
-| — 钩子隔离 | `onCompleted` 的同步抛出与异步拒绝都被吞掉并降级到 console，不影响已生成响应 | `app-factory.ts` 的 `runHookSafely` | — |
+| — 钩子隔离 | `onCompleted` 的同步抛出与异步拒绝都被吞掉并降级到 console，不影响已生成响应 | `security/fail-safe.ts` 的 `runSideEffectDetached`（由 `app-factory.ts` 调用） | — |
 | 5.2.2 / 6.2.7 常量时间比较 | 摘要比较统一走 `isEqualDigest`：先比长度直接判负，再 `timingSafeEqual`；业务代码不再持有第二份实现 | `security/crypto.ts` | S-5 |
 | 6.4 / 5.2.2 密码学原语 | `sha256Hex` / `hmacSha256Hex` / `randomHex` / `createToken` / `createRequestId` / `digestPrefix` / `canonicalJson` 只依赖 `node:crypto`，不携带任何协议或密钥语义 | `security/crypto.ts` | S-1、S-15 |
 | 6.5 日志字段净化 | `sanitizeText` 剔除 ASCII 控制字符（含 `\r\n`）并按上限截断，用户可控文本入日志前统一过一遍 | `security/sanitize.ts` | — |
@@ -90,6 +89,6 @@
 
 1. 新增中间件安全能力时，必须同步更新本节第 2 / 3 小节的状态表，并在 [`../middleware/README.md`](../middleware/README.md) 的「可选能力」表登记选项。
 2. 任何下沉能力不得引入第三方运行时依赖；不得读取环境变量；不得反向 import 云函数代码。
-3. 对应自检项（S-3 / S-4 / S-5 / S-9 / S-17 / S-20）与安全原语、脱敏、窗口计数、TTL 缓存、副作用降级的测试放在 `__tests__/cloudbase/unit/envelope.test.ts` 与 `middleware-security.test.ts`，逐项列出通过/失败，不用汇总代替。
-4. CI 门禁由根 `pnpm run verify`（typecheck + lint + test + `pnpm audit`）与云函数 `pnpm run audit` 承载；覆盖率阈值与合并方式见 [`operations.md`](./operations.md) 的「覆盖率门禁」。
+3. 对应自检项（S-3 / S-4 / S-5 / S-9 / S-17 / S-20）与安全原语、脱敏、窗口计数、TTL 缓存、副作用降级的测试散布在 `__tests__/cloudbase/` 的 unit 与 integration 用例中（如 `signature.test.ts`、`middleware-security.test.ts`、`ip-guard.test.ts`），逐项列出通过/失败，不用汇总代替。
+4. 门禁由根 `pnpm run verify`（typecheck + lint + test + `pnpm audit`）与云函数 `pnpm run audit` 承载，当前需本地人工执行（仓库未接入 CI）；覆盖率阈值与合并方式见 [`operations.md`](./operations.md) 的「覆盖率门禁」。
 5. 本节只描述设计，不替代实施方案；条款细节以原方案与安全清单为准。

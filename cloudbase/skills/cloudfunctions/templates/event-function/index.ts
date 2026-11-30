@@ -78,7 +78,7 @@ function routeFailure(
     }
 }
 
-/** 业务分发：按方法与路径路由；复杂路由可复用 middleware 的 createRouter */
+/** 业务分发：单路径模板直接按路径与方法判定；端点增多时在同一函数内扩展分支 */
 function dispatch(request: CloudFunctionRequest, scope: TemplateScope): Promise<DispatchResult<TemplatePayload>> {
     if (request.path !== '/ping') {
         return Promise.resolve(routeFailure(scope, 'NOT_FOUND', '路径不存在'))

@@ -103,7 +103,6 @@ export async function createTestClient(
         qps: 5,
         burst: 10,
         dailyQuota: { read: 5000, write: 300, upload: 100, publish: 5 },
-        failedAttempts: 0,
         createdAt: now,
         lastSeenAt: null,
         ...overrides,
@@ -121,7 +120,6 @@ export async function createTestClient(
         qps: record.qps,
         burst: record.burst,
         dailyQuota: { ...record.dailyQuota },
-        failedAttempts: record.failedAttempts,
         createdAt: record.createdAt,
         lastSeenAt: record.lastSeenAt,
     })

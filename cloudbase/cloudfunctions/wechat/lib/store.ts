@@ -306,7 +306,6 @@ function toClientRecord(raw: Record<string, unknown>): ClientRecord | null {
     const deviceName = raw['deviceName']
     const qps = raw['qps']
     const burst = raw['burst']
-    const failedAttempts = raw['failedAttempts']
     const createdAt = raw['createdAt']
     const lastSeenAt = raw['lastSeenAt']
     return {
@@ -323,7 +322,6 @@ function toClientRecord(raw: Record<string, unknown>): ClientRecord | null {
         qps: typeof qps === 'number' ? qps : 5,
         burst: typeof burst === 'number' ? burst : 10,
         dailyQuota: toDailyQuota(raw['dailyQuota']),
-        failedAttempts: typeof failedAttempts === 'number' ? failedAttempts : 0,
         createdAt: typeof createdAt === 'number' ? createdAt : 0,
         lastSeenAt: typeof lastSeenAt === 'number' ? lastSeenAt : null,
     }

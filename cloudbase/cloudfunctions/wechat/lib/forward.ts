@@ -45,15 +45,8 @@ export function decodeUpload(file: UploadPayload): { bytes: Buffer; mime: string
     if (!ALLOWED_UPLOAD_MIME.has(file.mime)) {
         throw badRequest(MSG.forward.mimeRejected)
     }
-    let bytes: Buffer
-    try {
-        bytes = Buffer.from(file.dataBase64, 'base64')
-    } catch (error) {
-        if (error instanceof Error) {
-            throw badRequest(MSG.forward.badBase64)
-        }
-        throw error
-    }
+    // Buffer.from(str, 'base64') 对字符串入参不抛错（非法字符静默跳过），空结果由下方长度判定兜住
+    const bytes = Buffer.from(file.dataBase64, 'base64')
     if (bytes.length === 0) {
         throw badRequest(MSG.forward.fileEmpty)
     }
@@ -119,12 +112,6 @@ function readErrcode(raw: Record<string, unknown>): number {
     return typeof errcode === 'number' ? errcode : 0
 }
 
-/** 从 JSON 响应里取 errmsg：仅用于内部判定，绝不透出给客户端 */
-function readErrmsg(raw: Record<string, unknown>): string {
-    const errmsg = raw['errmsg']
-    return typeof errmsg === 'string' ? errmsg : ''
-}
-
 /**
  * 调用一次上游。
  * 网络异常也归入返回值（带 delivery 标记），让重试状态机能统一处理；
@@ -147,7 +134,6 @@ async function callUpstream(
             ok: false,
             status: 0,
             errcode: null,
-            errmsg: '',
             delivery: classifyDelivery(error),
             contentType: '',
             data: null,
@@ -166,7 +152,6 @@ async function callUpstream(
                 ok: false,
                 status: response.status,
                 errcode: null,
-                errmsg: '',
                 delivery: 'uncertain',
                 contentType,
                 data: null,
@@ -178,7 +163,6 @@ async function callUpstream(
                 ok: false,
                 status: response.status,
                 errcode: null,
-                errmsg: '',
                 delivery: 'uncertain',
                 contentType,
                 data: null,
@@ -191,7 +175,6 @@ async function callUpstream(
             ok: response.ok && errcode === 0,
             status: response.status,
             errcode,
-            errmsg: readErrmsg(data),
             delivery: 'delivered',
             contentType,
             data,
@@ -210,7 +193,6 @@ async function callUpstream(
                 ok: false,
                 status: response.status,
                 errcode: null,
-                errmsg: '',
                 delivery: 'uncertain',
                 contentType,
                 data: null,
@@ -222,7 +204,6 @@ async function callUpstream(
         ok: response.ok && binaryBase64 !== null,
         status: response.status,
         errcode: null,
-        errmsg: '',
         delivery: 'delivered',
         contentType,
         data: null,
@@ -250,7 +231,9 @@ export async function forwardRequest(
         token = await getToken(account)
     }
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    // 无限循环：每次迭代要么 return、要么 throw，退出条件全部在循环体内判定，
+    // 因此循环之后不存在可达语句（旧实现的循环后兜底 throw 属死代码）。
+    for (let attempt = 1; ; attempt += 1) {
         const result = await callUpstream(action, request, token, timeoutMs)
         if (result.ok) {
             return { result, attempts: attempt, tokenRefreshed: hasRefreshed }
@@ -269,15 +252,13 @@ export async function forwardRequest(
         if (attempt === maxAttempts) {
             throw toUpstreamError(result, classification)
         }
-        if (classification.refreshToken && result.errcode !== null) {
+        if (classification.refreshToken) {
             await invalidateToken(account.appid)
             token = await getToken(account)
             hasRefreshed = true
         }
         await sleep(backoffMs(attempt))
     }
-
-    throw upstreamError(-1, { retryable: false, refreshToken: false, kind: 'upstream' })
 }
 
 /** 把上游失败结果转成 ProxyError */

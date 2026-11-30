@@ -63,7 +63,6 @@ export const MSG = {
         ownerOnly: '只有 owner 设备可以管理访问控制名单',
         pairingFields: '需要 pairingCode 与 deviceName 两个字符串字段',
         missingRefreshToken: '缺少 refreshToken',
-        sessionMissing: '会话信息缺失',
         missingClientId: '缺少 clientId',
         clientNotInGroup: '只能吊销同一设备组内的客户端',
         ipAndLevel: '需要 ip 字符串与 level（allow / block）',
@@ -139,7 +138,6 @@ export const MSG = {
     /** 转发与上传 */
     forward: {
         mimeRejected: '仅支持 jpg、png、gif 三种图片格式',
-        badBase64: '文件内容不是合法的 base64 编码',
         fileEmpty: '文件内容为空',
         fileTooLarge: (kb: number): string => `文件超过 ${kb} KB 上限，请压缩后重试`,
         magicMismatch: '文件头不是受支持的图片格式，请改用 jpg、png 或 gif',

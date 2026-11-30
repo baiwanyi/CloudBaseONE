@@ -31,7 +31,7 @@ node scripts/verify-bundle.mjs --allow-empty-env-id
 2. 购买 NAT 网关（小型规格），绑定子网
 3. 申请 EIP，绑定 NAT 网关
 4. 云函数配置「网络访问 → 私有网络」，选择该 VPC/子网
-5. 部署临时函数访问 `https://ifconfig.me`，确认返回该 EIP（`scripts/verify-egress.ts`）
+5. 部署一个临时函数请求 `https://ifconfig.me`（或任意回显出口 IP 的服务），确认返回的是该 EIP；验证完成后立即删除该临时函数
 6. 公众号后台填入该 EIP，此后不再改动
 
 ## 2. 集合与索引（11 个）
@@ -64,6 +64,8 @@ SDK 的 `SYMBOL_CURRENT_ENV` 不可依赖，因此**部署模板会注入 `CLOUD
 | 变量 | 必填 | 默认 | 说明 |
 |------|------|------|------|
 | `CLOUDBASE_ENV_ID` | 是 | — | 环境 ID；构建期展开进函数环境变量，运维脚本手工设置 |
+| `CLOUDBASE_APIKEY` | 是 | — | 服务端 API Key，注入后作为 SDK 的 `accessKey`；平台不向函数注入临时凭据，数据库访问全靠它 |
+| `TENCENTCLOUD_REGION` | 是 | — | 地域；Web 函数是长驻进程，SDK 无法从事件推断，必须显式注入 |
 | `CLOUDBASE_MASTER_KEY` | 是 | — | 32 字节 base64（`openssl rand -base64 32`） |
 | `CLOUDBASE_MASTER_KEY_NEXT` | 否 | — | 轮换期的新密钥，解密时按「当前 → 下一个」顺序尝试 |
 | `CLOUDBASE_SIGNATURE_WINDOW` | 否 | 300 | 签名时间窗（秒） |
@@ -80,6 +82,10 @@ SDK 的 `SYMBOL_CURRENT_ENV` 不可依赖，因此**部署模板会注入 `CLOUD
 | `CLOUDBASE_CORS_ORIGINS` | 否 | 空 | 跨域来源白名单，逗号分隔的精确来源；留空关闭 CORS，禁止 `*` |
 | `CLOUDBASE_CLIENT_IP_FIELD` | 否 | — | **T-38 待定**：网关注入的来源 IP 字段名，留空时按内建候选探测 |
 | `CLOUDBASE_OPS_MODE` | 否 | false | **仅管理端脚本**：置 1 时才读取 `TENCENTCLOUD_SECRETID/SECRETKEY` 以在环境外直连数据库 |
+
+按函数裁剪：`wechat` 注入上表全部部署变量；`health` 只注入它实际读取的 3 项
+（`CLOUDBASE_MASTER_KEY`、`CLOUDBASE_MASTER_KEY_NEXT`、`CLOUDBASE_SIGNATURE_WINDOW`），
+白名单在 `scripts/build-functions.mjs` 的 `functionEnvAllowList`，新增读取项时须同步。
 
 ## 4. 云函数配置
 

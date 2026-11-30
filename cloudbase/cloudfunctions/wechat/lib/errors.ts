@@ -184,13 +184,8 @@ export function describeErrcode(errcode: number): string {
  */
 export function classifyErrcode(errcode: number | null, delivery: DeliveryState): ErrorClassification {
     if (errcode === null) {
-        if (delivery === 'notDelivered') {
-            return { retryable: true, refreshToken: false, kind: 'network' }
-        }
-        if (delivery === 'uncertain') {
-            return { retryable: true, refreshToken: false, kind: 'network' }
-        }
-        return { retryable: false, refreshToken: false, kind: 'network' }
+        // 未拿到业务码时只有「已送达」才确定不可重试；notDelivered 与 uncertain 都按网络失败处理
+        return { retryable: delivery !== 'delivered', refreshToken: false, kind: 'network' }
     }
     if (TOKEN_EXPIRED_CODES.has(errcode)) {
         return { retryable: true, refreshToken: true, kind: 'upstream' }

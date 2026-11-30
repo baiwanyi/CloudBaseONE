@@ -66,7 +66,6 @@ function makeClient(): ClientRecord {
         qps: 5,
         burst: 10,
         dailyQuota: { read: 5000, write: 300, upload: 100, publish: 5 },
-        failedAttempts: 0,
         createdAt: 0,
         lastSeenAt: null,
     }

@@ -105,7 +105,6 @@ export const WECHAT_ERROR_CODES: readonly WechatErrorCodeEntry[] = [
     { code: '-401003', zh: 'SDK 通用错误：API 传入参数类型错误', en: 'SDK general error: Incorrect API parameter type' },
     { code: '-401002', zh: 'SDK 通用错误：API 传入参数错误', en: 'SDK general error: Incorrect API parameters' },
     { code: '-401001', zh: 'SDK 通用错误：无权限使用 API', en: 'SDK general error: No permission to use the API' },
-    { code: '-40400x', zh: 'SDK 云函数错误：云函数调用失败', en: 'SDK cloud function error: Cloud function call failed' },
     { code: '-1', zh: '系统繁忙，此时请开发者稍候再试', en: 'system error' },
     { code: '0', zh: '请求成功', en: 'ok' },
     { code: '1003', zh: 'POST参数非法', en: 'Invalid POST parameter' },

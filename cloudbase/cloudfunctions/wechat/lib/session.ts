@@ -82,7 +82,6 @@ export async function pairDevice(pairingCode: string, deviceName: string): Promi
         qps: 5,
         burst: 10,
         dailyQuota: { read: 5000, write: 300, upload: 100, publish: 5 },
-        failedAttempts: 0,
         createdAt: now,
         lastSeenAt: null,
     })

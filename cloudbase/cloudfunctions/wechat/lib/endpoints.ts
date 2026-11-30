@@ -6,13 +6,8 @@
  * 前缀常量用于 startsWith 与 slice，长度参与截取，禁止随意增删尾部斜杠。
  */
 
-import { API_VERSION } from '../../../shared/contract'
-
 /** 云函数网关路径前缀 */
 export const API_PREFIX = '/wechat'
-
-/** 对外平台接口版本：统一定义在 shared/contract，此处 re-export 保持既有引用路径 */
-export { API_VERSION }
 
 /** 平台对外 HTTP 端点：键为语义名，值为完整路径字面量 */
 export const ENDPOINTS = {

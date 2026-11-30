@@ -115,16 +115,19 @@ export async function isAllowListed(ipHash: string): Promise<boolean> {
     return record !== null && record.level === 'allow'
 }
 
+/** 处于有效封禁期的记录：blockedUntil 已收窄为非空，调用方可直接做时间运算 */
+type ActiveBlock = IpGuardRecord & { readonly blockedUntil: number }
+
 /** 该 IP 是否处于有效封禁期 */
-async function readActiveBlock(ipHash: string): Promise<IpGuardRecord | null> {
+async function readActiveBlock(ipHash: string): Promise<ActiveBlock | null> {
     const record = await readNameEntry(ipHash)
-    if (record === null || record.level !== 'block') {
+    if (record === null || record.level !== 'block' || record.blockedUntil === null) {
         return null
     }
-    if (record.blockedUntil !== null && record.blockedUntil > Date.now()) {
-        return record
+    if (record.blockedUntil <= Date.now()) {
+        return null
     }
-    return null
+    return { ...record, blockedUntil: record.blockedUntil }
 }
 
 /** 写入封禁记录：block 必须带 expireAt，最迟 24 小时自动失效 */
@@ -194,7 +197,7 @@ export async function guardAfterAuthFailure(ip: string | null, kind: AuthFailure
         return
     }
     const activeBlock = await readActiveBlock(ipHash)
-    if (activeBlock !== null && activeBlock.blockedUntil !== null) {
+    if (activeBlock !== null) {
         throw ipBlocked(Math.ceil((activeBlock.blockedUntil - Date.now()) / 1000))
     }
 

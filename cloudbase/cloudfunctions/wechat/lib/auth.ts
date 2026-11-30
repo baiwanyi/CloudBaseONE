@@ -26,7 +26,7 @@ import { ProxyError, authForbidden, authInvalid, badRequest, rateLimited } from 
 import { MSG } from './messages'
 import { touchSession } from './session'
 import { getClient, getDoc, insertDoc } from './store'
-import type { AuthContext, ClientRecord, SessionRequestInput, SignatureRequestInput } from '../types'
+import type { AuthContext, ClientRecord, SessionAuthContext, SessionRequestInput, SignatureRequestInput } from '../types'
 import { createWindowCounter } from '../../../middleware'
 
 /** 实例内失败计数：键为 `clientId|ip`，与 IP 滑窗一样属实例级，多实例时按实例数放大 */
@@ -220,7 +220,6 @@ export async function verifySignatureRequest(input: SignatureRequestInput): Prom
         client,
         session: null,
         bodyDigest,
-        actionMismatch: false,
         isConfigIllegal: hasIllegalWildcard(client),
         isDegraded: clientRead.isDegraded,
     }
@@ -230,7 +229,7 @@ export async function verifySignatureRequest(input: SignatureRequestInput): Prom
  * 校验 B 类会话请求，返回会话与客户端。
  * 校验顺序与文档 5.2.3 一致：Bearer 格式 → 会话命中 → 未过期 → 客户端有效 → 动作 → 账号。
  */
-export async function verifySessionRequest(input: SessionRequestInput): Promise<AuthContext> {
+export async function verifySessionRequest(input: SessionRequestInput): Promise<SessionAuthContext> {
     const { sessionToken, action, account } = input
     if (sessionToken.length === 0) {
         throw authInvalid(MSG.auth.sessionTokenMissing)
@@ -294,7 +293,6 @@ export async function verifySessionRequest(input: SessionRequestInput): Promise<
             createdAt: typeof createdAt === 'number' ? createdAt : 0,
         },
         bodyDigest,
-        actionMismatch: false,
         isConfigIllegal: hasIllegalWildcard(client),
         isDegraded: clientRead.isDegraded,
     }

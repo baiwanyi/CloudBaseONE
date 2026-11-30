@@ -29,8 +29,6 @@ export interface ActionRule {
     readonly write: boolean
     /** 非幂等动作回放时保留的业务标识字段；幂等动作为空数组 */
     readonly replayFields: readonly string[]
-    /** 已标记废弃：仅记告警，仍可调用 */
-    readonly deprecated: boolean
 }
 
 /** 客户端上传载荷：二进制不走 body，单独用 file 字段 */
@@ -105,7 +103,6 @@ export interface ClientRecord {
     readonly qps: number
     readonly burst: number
     readonly dailyQuota: DailyQuota
-    readonly failedAttempts: number
     readonly createdAt: number
     readonly lastSeenAt: number | null
 }
@@ -225,11 +222,19 @@ export interface AuthContext {
     readonly client: ClientRecord
     readonly session: SessionRecord | null
     readonly bodyDigest: string
-    readonly actionMismatch: boolean
     /** 授权列表含裸 `*`：请求按未授权处理，入口另记一条告警 */
     readonly isConfigIllegal: boolean
     /** 数据库回源失败、走了过期缓存：入口据此跳过配额自增并拒绝非幂等写动作 */
     readonly isDegraded: boolean
+}
+
+/**
+ * B 类会话鉴权结果：kind 与会话字段同时收窄为非空。
+ * 入口据此直接使用 `session`，无需再判 null——「会话鉴权通过但没有会话」不是可达状态。
+ */
+export interface SessionAuthContext extends AuthContext {
+    readonly kind: 'session'
+    readonly session: SessionRecord
 }
 
 /** 上游调用结果：delivery 是重试判定的唯一依据 */
@@ -237,7 +242,6 @@ export interface UpstreamResult {
     readonly ok: boolean
     readonly status: number
     readonly errcode: number | null
-    readonly errmsg: string
     readonly delivery: DeliveryState
     readonly contentType: string
     readonly data: Record<string, unknown> | null
@@ -401,7 +405,7 @@ export interface ForwardOutcome {
 }
 
 /** 失败类型：决定套用哪一档 IP 阈值 */
-export type AuthFailureKind = 'signature' | 'pairing' | 'generic'
+export type AuthFailureKind = 'signature' | 'pairing'
 
 /** 名单列表的一行：只回哈希前缀，不回明文 */
 export interface NameEntryDescriptor {
@@ -437,7 +441,6 @@ export interface ActionDescriptor {
     readonly idempotent: boolean
     readonly write: boolean
     readonly upload: boolean
-    readonly deprecated: boolean
 }
 
 /** HTTP 事件与响应形状由中间件声明，此处重导出以保持既有引用路径与测试入口不变 */

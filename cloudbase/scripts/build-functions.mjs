@@ -3,7 +3,7 @@
  * 用 esbuild 产出 Node 24 CJS 单文件，并按「自包含」模式生成独立部署目录。
  *
  * 布局：dist/<fn>/index.js + package.json + cloudbaserc.json + node_modules/（仅外部依赖函数）。
- * 产物按生产标准压缩（esbuild minify + keepNames），并额外生成 .js.gz 副本用于体积评估。
+ * 产物按生产标准压缩（esbuild minify + keepNames），并现场计算 gzip 体积用于评估（不落盘）。
  * 依赖策略：Node 22+ 运行时不再支持云端安装依赖（CLI 3.9 帮助明示 installDependency 会被忽略），
  * 因此构建期必须把生产依赖 dereference 后打进包内，并把 installDependency 固定为 false。
  *
@@ -64,6 +64,15 @@ const functionDefaults = {
         CLOUDBASE_CORS_ORIGINS: '{{env.CLOUDBASE_CORS_ORIGINS}}',
         CLOUDBASE_CLIENT_IP_FIELD: '{{env.CLOUDBASE_CLIENT_IP_FIELD}}',
     },
+}
+
+/**
+ * 各函数实际读取的环境变量白名单：health 只经 shared/config-probe 读主密钥与签名窗口，
+ * 其余微信业务参数对它无意义；按函数裁剪，避免无关配置扩散到不需要的函数。
+ * 未列出的函数注入全部变量。
+ */
+const functionEnvAllowList = {
+    health: ['CLOUDBASE_MASTER_KEY', 'CLOUDBASE_MASTER_KEY_NEXT', 'CLOUDBASE_SIGNATURE_WINDOW'],
 }
 
 const functionDirs = readdirSync(functionsRoot, { withFileTypes: true })
@@ -269,9 +278,9 @@ function resetDistDirectory() {
 }
 
 /**
- * 生成动作清单快照：把 wechat 的动作表固化为 shared/action-manifest.ts。
- * 其它函数需要动作清单/数量时读快照，而不是 import wechat 模块——快照由构建期重写，
- * 因此不会与源表漂移；只导出名称与方法，不把上游路径与规则细节扩散到别的部署包。
+ * 生成动作数量快照：把 wechat 的动作表规模固化为 shared/action-manifest.ts 的单个常量。
+ * 其它函数只需要动作数量时读快照，而不是 import wechat 模块——快照由构建期重写，
+ * 因此不会与源表漂移；只导出数量，不把动作名、上游路径与规则细节扩散到别的部署包。
  */
 async function generateActionManifest() {
     const actionsEntry = path.join(functionsRoot, 'wechat', 'lib', 'actions.ts')
@@ -290,30 +299,18 @@ async function generateActionManifest() {
     })
     const { ACTIONS } = rootRequire(tempBundle)
     rmSync(tempBundle, { force: true })
-    const names = Object.keys(ACTIONS).sort()
-    const entries = names.map((name) => `    { name: '${name}', method: '${ACTIONS[name].method}' },`)
+    const count = Object.keys(ACTIONS).length
     const content = `/**
- * 动作清单快照（自动生成，勿手改）：由 scripts/build-functions.mjs 从 wechat/lib/actions.ts 生成。
- * 复用约定：其它云函数需要动作清单或数量时读本文件，不直接 import wechat 模块。
- * 关键约束：只含动作名与方法，不含上游路径与规则细节；改动作表后重新构建即同步。
+ * 动作数量快照（自动生成，勿手改）：由 scripts/build-functions.mjs 从 wechat/lib/actions.ts 生成。
+ * 复用约定：其它云函数需要动作数量时读本文件，不直接 import wechat 模块。
+ * 关键约束：只含数量，不含动作名、上游路径与规则细节；改动作表后重新构建即同步。
  */
 
-/** 单条动作快照 */
-export interface ActionSnapshot {
-    readonly name: string
-    readonly method: 'GET' | 'POST'
-}
-
-/** 全部已登记动作：按名称升序，冻结后不可变 */
-export const ACTION_MANIFEST: readonly ActionSnapshot[] = Object.freeze([
-${entries.join('\n')}
-])
-
-/** 动作总数：由快照长度推导，避免两处维护 */
-export const ACTION_COUNT = ACTION_MANIFEST.length
+/** 已登记动作总数 */
+export const ACTION_COUNT = ${count}
 `
     writeFileSync(path.join(projectRoot, 'shared', 'action-manifest.ts'), content)
-    console.log(`[build] 已生成动作清单快照，共 ${names.length} 个动作`)
+    console.log(`[build] 已生成动作数量快照：${count} 个动作`)
 }
 
 resetDistDirectory()
@@ -390,8 +387,11 @@ for (const functionName of functionNames) {
     }
 
     // 配置展开必须完整：残留模板会把字面量写进云端环境变量，导致函数启动即配置非法
+    const allowList = functionEnvAllowList[functionName]
     const expandedEnvVariables = Object.fromEntries(
-        Object.entries(functionDefaults.envVariables).map(([key, value]) => [key, expandEnv(value)]),
+        Object.entries(functionDefaults.envVariables)
+            .filter(([key]) => allowList === undefined || allowList.includes(key))
+            .map(([key, value]) => [key, expandEnv(value)]),
     )
     const unresolvedKeys = Object.keys(expandedEnvVariables).filter((key) => expandedEnvVariables[key].includes('{{env.'))
     if (unresolvedKeys.length > 0) {

@@ -1,5 +1,5 @@
 /**
- * 云函数中间件汇总出口：入口工厂、请求解析、统一响应、来源 IP、守卫链、路由表与安全原语。
+ * 云函数中间件汇总出口：入口工厂、请求解析、统一响应、来源 IP、守卫链与安全原语。
  * 复用约定：新增云函数只需 `import { createHttpFunction } from '<相对路径>/middleware'`，
  * 把业务作用域、守卫与分发入口注入工厂；密码学原语、TTL 缓存、窗口计数、副作用安全执行、
  * 日志脱敏、认证头解析与方法校验统一从这里取用，业务函数不得再各自实现一份。
@@ -35,7 +35,6 @@ export {
 export { DEFAULT_SECURITY_HEADERS, renderResponse } from './http/response'
 export type { CloudFunctionRequest, DispatchResult, HttpEvent, HttpResponse, RequestScopeBase } from './http/types'
 export { type HttpGuard, runGuards } from './middleware-chain'
-export { createRouter, type RouteDefinition, type RouteHandler, type RouteMatch, type Router } from './router'
 export { runSideEffectDetached, runSideEffectSafely } from './security/fail-safe'
 export {
     canonicalJson,

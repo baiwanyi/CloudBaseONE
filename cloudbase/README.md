@@ -12,7 +12,7 @@ AppSecret 只存云端密文。对外形态是 **12 个平台端点 + 57 个业�
 | [docs/architecture.md](./docs/architecture.md) | 目录结构、分层边界、云函数规范、命名与契约、新增函数 checklist、模板管理 |
 | [docs/getting-started.md](./docs/getting-started.md) | 前置条件、安装与构建、构建产物压缩、`.env` 自动初始化、依赖承载方式 |
 | [docs/database.md](./docs/database.md) | 文档数据库 pgdoc：初始化、CRUD、操作符、分页、易错点与项目实测约定 |
-| [docs/PostgreSQL.md](./docs/PostgreSQL.md) | 独立 PostgreSQL SDK：连接池、参数化查询、事务、错误码与生命周期 |
+| [docs/PostgreSQL.md](./docs/PostgreSQL.md) | 独立 PostgreSQL SDK（当前未接入业务，预留运维场景）：连接池、参数化查询、事务、错误码与生命周期 |
 | [docs/deployment.md](./docs/deployment.md) | 批量部署、出口 IP、集合与索引、环境变量、函数配置、运行形态、网关路由 |
 | [docs/middleware-security.md](./docs/middleware-security.md) | 中间件安全设计：分层边界、已落地项、待补强项、不下沉清单 |
 | [docs/operations.md](./docs/operations.md) | 管理端脚本、门禁与 CI、测试与覆盖率门禁、已知限制 |
@@ -23,7 +23,6 @@ AppSecret 只存云端密文。对外形态是 **12 个平台端点 + 57 个业�
 - [skills/cloudfunctions/SKILL.md](./skills/cloudfunctions/SKILL.md) — 云函数模板规范与调用示例
 - [cloudfunctions/wechat/README.md](./cloudfunctions/wechat/README.md) — 业务函数的接口、配置与限制
 - [cloudfunctions/health/README.md](./cloudfunctions/health/README.md) — 健康检查接口
-- [sdk/modules/pg/README.md](./sdk/modules/pg/README.md) — PostgreSQL SDK 原始文档（`docs/PostgreSQL.md` 为其整理版）
 
 ## 快速开始
 
@@ -61,7 +60,7 @@ cloudbase/
 ├── skills/cloudfunctions/ # 云函数模板技能：SKILL.md + templates/
 ├── shared/                # 六字段包络、错误归一、结构化日志、契约版本
 ├── middleware/            # 共享 HTTP 中间件（构建时内联进各函数）
-├── sdk/                   # CloudBase SDK 封装；modules/pg 为独立 PostgreSQL SDK
+├── sdk/                   # CloudBase SDK 封装（生产仅用 core + database，其余为未接线预留）
 ├── scripts/               # 构建、部署、门禁与运维脚本
 ├── docs/                  # 专题文档（架构、构建、数据库、部署、安全、运维）
 └── dist/                  # 构建产物，不入版本库
