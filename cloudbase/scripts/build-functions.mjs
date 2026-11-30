@@ -93,12 +93,24 @@ const envValues = {}
 const envPath = path.join(projectRoot, '.env')
 if (existsSync(envPath)) {
     for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/u)) {
-        const matched = /^([A-Z][A-Z0-9_]*)=(.*)$/u.exec(line.trim())
+        const matched = /^(?:export\s+)?([A-Z][A-Z0-9_]*)=(.*)$/u.exec(line.trim())
         if (matched !== null) {
-            envValues[matched[1]] = matched[2]
+            envValues[matched[1]] = parseEnvValue(matched[2])
         }
     }
 }
+
+/** 解析 .env 取值：去成对引号并截断行内注释，避免把引号与注释写进云端环境变量 */
+function parseEnvValue(raw) {
+    const trimmed = raw.trim()
+    const quoted = /^(['"])(.*)\1$/u.exec(trimmed)
+    if (quoted !== null) {
+        return quoted[2]
+    }
+    const commentIndex = trimmed.indexOf(' #')
+    return commentIndex === -1 ? trimmed : trimmed.slice(0, commentIndex).trim()
+}
+
 const expandEnv = (value) => value.replace(/\{\{env\.([A-Z0-9_]+)\}\}/gu, (full, key) => envValues[key] ?? full)
 
 /** 从入口文件向上定位包根：以 name 命中为准，避免把上层目录误判为包根 */
@@ -288,18 +300,23 @@ async function generateActionManifest() {
         return
     }
     const tempBundle = path.join(tmpdir(), `zhai-actions-${String(process.pid)}.cjs`)
-    await build({
-        entryPoints: [actionsEntry],
-        outfile: tempBundle,
-        bundle: true,
-        platform: 'node',
-        target: 'node24',
-        format: 'cjs',
-        logLevel: 'silent',
-    })
-    const { ACTIONS } = rootRequire(tempBundle)
-    rmSync(tempBundle, { force: true })
-    const count = Object.keys(ACTIONS).length
+    let count
+    try {
+        await build({
+            entryPoints: [actionsEntry],
+            outfile: tempBundle,
+            bundle: true,
+            platform: 'node',
+            target: 'node24',
+            format: 'cjs',
+            logLevel: 'silent',
+        })
+        const { ACTIONS } = rootRequire(tempBundle)
+        count = Object.keys(ACTIONS).length
+    } finally {
+        // 构建或加载失败也要清理临时产物，避免 %TEMP% 反复累积
+        rmSync(tempBundle, { force: true })
+    }
     const content = `/**
  * 动作数量快照（自动生成，勿手改）：由 scripts/build-functions.mjs 从 wechat/lib/actions.ts 生成。
  * 复用约定：其它云函数需要动作数量时读本文件，不直接 import wechat 模块。
@@ -426,6 +443,12 @@ for (const functionName of functionNames) {
 // Web 函数的访问路径由首次部署的 `--httpFn --path` 自动创建，这里不再重复声明路由：
 // 两套机制并存会把已建好的 WEB_SCF 路由改写成 SCF 并关闭路径透传，导致函数只能收到空事件。
 // envId 必须在此展开，否则声明式部署会把模板当作环境 ID。
+// 根配置只保留函数清单与环境无关参数：写入展开后的 envVariables 会把真实主密钥带进版本库，
+// 保留 {{env.*}} 模板又会被声明式部署当作字面量写进云端，因此根配置不承载 envVariables，
+// 环境变量统一由 dist/<函数名>/cloudbaserc.json（构建期展开、不入版本库）提供。
+const rootFunctionDefaults = Object.fromEntries(
+    Object.entries(functionDefaults).filter(([key]) => key !== 'envVariables'),
+)
 const config = {
     envId: expandedEnvId,
     version: '2.1',
@@ -434,8 +457,9 @@ const config = {
     functionRoot: 'dist',
     functions: functionNames.map((name) => ({
         name,
-        handler: `${name}.main`,
-        ...functionDefaults,
+        // handler 相对 dist/<函数名>/，产物入口固定是 index.js；与 dist 内侧配置保持一致
+        handler: 'index.main',
+        ...rootFunctionDefaults,
     })),
 }
 writeFileSync(configPath, `${JSON.stringify(config, null, 4)}\n`, 'utf8')
