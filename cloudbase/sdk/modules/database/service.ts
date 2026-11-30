@@ -48,6 +48,9 @@ import {
 /** 底层链式对象统一以记录形态持有，经动态调用适配 SDK 类型声明差异 */
 type Chain = Record<string, unknown>
 
+/** 批量新增的单批并发上限：兼顾吞吐与连接池/限流压力 */
+const ADD_ALL_BATCH_SIZE = 20
+
 /** 将未知值收窄为链式对象 */
 function toChain(value: unknown, label: string): Chain {
     if (!isRecord(value)) {
@@ -201,8 +204,9 @@ export class QueryBuilder {
         return new QueryBuilder(toChain(call(this.chain, 'skip', sanitizeSkip(value)), 'skip'))
     }
 
-    /** 指定返回字段 */
-    field(fields: Record<string, unknown>): QueryBuilder {
+    /** 指定返回字段（投影口径与 DocumentHandle.field 一致） */
+    field(fields: Record<string, boolean | 0 | 1>): QueryBuilder {
+        validateProjection(fields)
         return new QueryBuilder(toChain(call(this.chain, 'field', fields), 'field'))
     }
 
@@ -279,8 +283,16 @@ export class CollectionHandle {
     async addAll(docs: Array<Record<string, unknown>>): Promise<AddResult> {
         if (docs.length === 0) return { ids: [] }
         for (const doc of docs) validateWriteData(doc, { allowId: true })
-        const results = await Promise.all(docs.map((doc) => this.add(doc)))
-        return { ids: results.map((item) => item.id).filter((id): id is string => id !== undefined) }
+        const ids: string[] = []
+        // 分批并发：一次 Promise.all 上千条会同时打满连接池并触发限流
+        for (let index = 0; index < docs.length; index += ADD_ALL_BATCH_SIZE) {
+            const batch = docs.slice(index, index + ADD_ALL_BATCH_SIZE)
+            const results = await Promise.all(batch.map((doc) => this.add(doc)))
+            for (const item of results) {
+                if (item.id !== undefined) ids.push(item.id)
+            }
+        }
+        return { ids }
     }
 
     /** 创建查询（空条件） */

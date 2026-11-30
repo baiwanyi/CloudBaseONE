@@ -122,34 +122,37 @@ export class ChatModel {
      * @param input 生成参数（同 generateText）
      * @returns 文本流、数据流与异步用量/消息
      */
-    streamText(input: GenerateTextInput): StreamTextResult {
-        const stream = this.model['streamText']
-        if (!isFunction(stream)) {
-            throw new CloudBaseSdkError('AI_STREAM_UNAVAILABLE', 'ai', '当前模型不支持 streamText')
-        }
-        const result: unknown = stream({
-            model: input.model,
-            messages: input.messages,
-            ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
-            ...(input.topP !== undefined ? { topP: input.topP } : {}),
-            ...(input.tools ? { tools: input.tools } : {}),
-            ...(input.maxSteps !== undefined ? { maxSteps: input.maxSteps } : {}),
+    streamText(input: GenerateTextInput): Promise<StreamTextResult> {
+        // 用 Promise 包裹同步调用：底层同步抛错时同样以 reject 形式返回，与 generateText 一致
+        return Promise.resolve().then((): StreamTextResult => {
+            const stream = this.model['streamText']
+            if (!isFunction(stream)) {
+                throw new CloudBaseSdkError('AI_STREAM_UNAVAILABLE', 'ai', '当前模型不支持 streamText')
+            }
+            const result: unknown = stream({
+                model: input.model,
+                messages: input.messages,
+                ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
+                ...(input.topP !== undefined ? { topP: input.topP } : {}),
+                ...(input.tools ? { tools: input.tools } : {}),
+                ...(input.maxSteps !== undefined ? { maxSteps: input.maxSteps } : {}),
+            })
+            if (!isRecord(result)) {
+                throw new CloudBaseSdkError('AI_STREAM_ERROR', 'ai', '流式生成返回结构无效')
+            }
+            const textStream = result['textStream']
+            const messages = result['messages']
+            const usage = result['usage']
+            if (!(textStream instanceof ReadableStream) || !(messages instanceof Promise)) {
+                throw new CloudBaseSdkError('AI_STREAM_ERROR', 'ai', '流式生成缺少文本流或消息承诺')
+            }
+            return {
+                textStream: readStream<string>(textStream),
+                dataStream: readStream<DataChunk>(result['dataStream']),
+                messages: messages.then((value) => toMessages(value, input.messages)),
+                usage: usage instanceof Promise ? usage.then(toUsage) : Promise.resolve(toUsage(usage)),
+            }
         })
-        if (!isRecord(result)) {
-            throw new CloudBaseSdkError('AI_STREAM_ERROR', 'ai', '流式生成返回结构无效')
-        }
-        const textStream = result['textStream']
-        const messages = result['messages']
-        const usage = result['usage']
-        if (!(textStream instanceof ReadableStream) || !(messages instanceof Promise)) {
-            throw new CloudBaseSdkError('AI_STREAM_ERROR', 'ai', '流式生成缺少文本流或消息承诺')
-        }
-        return {
-            textStream: readStream<string>(textStream),
-            dataStream: readStream<DataChunk>(result['dataStream']),
-            messages: messages.then((value) => toMessages(value, input.messages)),
-            usage: usage instanceof Promise ? usage.then(toUsage) : Promise.resolve(toUsage(usage)),
-        }
     }
 }
 

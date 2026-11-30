@@ -30,6 +30,12 @@ import { isRecord } from '../../core/guards'
 /** 事务重试的指数退避基数（毫秒） */
 const RETRY_BASE_DELAY_MS = 50
 
+/** 单次重试等待上限（毫秒）：避免指数退避把实例长时间挂起 */
+const MAX_RETRY_DELAY_MS = 2000
+
+/** 事务重试次数上限，与配置层校验保持一致 */
+const MAX_TRANSACTION_RETRIES = 5
+
 /** 需要归一为 PgSdkError 的网络类系统错误码 */
 const SYSTEM_ERROR_CODES = new Set([
     'ECONNREFUSED',
@@ -208,13 +214,17 @@ export class PgSdk extends SqlEndpoint {
         options?: PgTransactionOptions,
     ): Promise<T> {
         this.assertOpen()
-        const retries = options?.retries ?? this.config.transactionRetries
+        // 调用方覆盖值同样受上限约束：退避以 2^n 增长，放开次数会让实例被长时间挂起
+        const retries = Math.min(
+            Math.max(options?.retries ?? this.config.transactionRetries, 0),
+            MAX_TRANSACTION_RETRIES,
+        )
         for (let attempt = 0; ; attempt += 1) {
             try {
                 return await this.runTransaction(handler, options)
             } catch (error) {
                 if (attempt >= retries || !isRetryablePgError(error)) throw error
-                await delay(RETRY_BASE_DELAY_MS * 2 ** attempt)
+                await delay(Math.min(RETRY_BASE_DELAY_MS * 2 ** attempt, MAX_RETRY_DELAY_MS))
             }
         }
     }

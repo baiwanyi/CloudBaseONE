@@ -49,7 +49,7 @@ export class SqlFragment {
     }
 
     /** 递归渲染：嵌套片段与父片段共享同一 values 数组，编号天然连续 */
-    render(values: unknown[]): string {
+    private render(values: unknown[]): string {
         let text = ''
         for (const chunk of this.chunks) {
             if (typeof chunk === 'string') {

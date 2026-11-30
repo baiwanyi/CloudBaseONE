@@ -159,6 +159,10 @@ export function buildPoolKey(config: ResolvedPgConfig): string {
             config.database ?? '',
             sslFlag,
             String(config.max),
+            String(config.min),
+            String(config.statementTimeoutMs),
+            String(config.queryTimeoutMs),
+            config.searchPath ?? '',
             config.applicationName,
         ].join('\u0000'))
         .digest('hex')

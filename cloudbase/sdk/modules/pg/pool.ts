@@ -50,8 +50,12 @@ export function acquirePool(config: ResolvedPgConfig): { pool: Pool; key: string
     }
     evictIdlePools()
     const pool = new Pool(toPoolConfig(config))
-    // 空闲连接异常（如服务端重启）必须在此消化，否则 EventEmitter 会以未捕获错误终止进程
-    pool.on('error', () => undefined)
+    // 空闲连接异常（如服务端重启）必须在此消化，否则 EventEmitter 会以未捕获错误终止进程；
+    // 只输出池指纹与错误类型，不带连接串、账号或密码，便于定位且不泄露凭证
+    pool.on('error', (error: Error) => {
+        const fingerprint = key.split(':').pop()?.slice(0, 8) ?? 'unknown'
+        console.warn(`[pg] 空闲连接异常（pool=${fingerprint}，${error.name}）`)
+    })
     entries.set(key, { pool, refCount: 1, lastUsedAt: Date.now() })
     return { pool, key }
 }

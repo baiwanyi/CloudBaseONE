@@ -149,7 +149,8 @@ export async function withRetry<T>(fn: () => Promise<T>, options?: RetryOptions)
 function isPrivateHost(hostname: string): boolean {
     const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
     if (host === 'localhost' || host === '::1' || host === '::' || host === '0.0.0.0') return true
-    if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) return true
+    // fc00::/7 与 fe80::/10 只在 IPv6 字面量中成立；不加 ':' 判断会把 fcbank.com 这类公网域名误判为内网
+    if (host.includes(':') && (host.startsWith('fe80') || host.startsWith('fc') || host.startsWith('fd'))) return true
     if (host.startsWith('::ffff:')) {
         return isPrivateIPv4(host.slice(7))
     }

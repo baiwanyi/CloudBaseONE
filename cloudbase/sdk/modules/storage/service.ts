@@ -80,7 +80,8 @@ function toDeleteItem(raw: unknown): StorageDeleteItem | null {
 export class StorageService {
     private readonly app: CloudBaseApp
     private security: StorageSecurityConfig | null = null
-    private throwOnErrorEnabled = false
+    // 默认抛出真实错误码：静默返回 undefined 会让上层只能看到「结果无效」，丢失原始原因
+    private throwOnErrorEnabled = true
 
     constructor(app: CloudBaseApp) {
         this.app = app
@@ -91,7 +92,7 @@ export class StorageService {
         return this.app.raw.storage
     }
 
-    /** 启用/关闭错误抛出模式（默认返回归一化错误结果） */
+    /** 错误抛出开关：默认抛真实错误；传 false 时由调用方自行检查返回结果 */
     throwOnError(enabled = true): this {
         this.throwOnErrorEnabled = enabled
         return this
@@ -183,6 +184,7 @@ export class StorageService {
         fileList: ReadonlyArray<string | TempUrlRequestItem>,
         expires?: number,
     ): Promise<TempUrlResult> {
+        if (fileList.length === 0) return { fileList: [] }
         const seconds = sanitizePresignExpiry(expires, this.security?.maxSignedExpiry)
         const result: unknown = await this.invoke<unknown>('getTempFileURL', [{
             fileList: fileList.map((item) => toTempUrlRequest(item, seconds)),
@@ -267,6 +269,6 @@ export class StorageService {
      * @param name 桶名，必须是环境内已存在的存储桶
      */
     bucket(name: string): StorageBucket {
-        return new StorageBucket(this.app, name)
+        return new StorageBucket(this.app, name, this.security)
     }
 }

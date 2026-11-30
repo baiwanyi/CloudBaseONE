@@ -104,7 +104,7 @@ export class CloudBaseApp {
     }
 
     /** 取最近访问/创建的实例，未初始化时返回 null（用于脱离显式配置的场景） */
-    static getCachedInstance(): CloudBaseApp | null {
+    static getMostRecentInstance(): CloudBaseApp | null {
         const keys = [...instances.keys()]
         const last = keys[keys.length - 1]
         return last === undefined ? null : instances.get(last) ?? null

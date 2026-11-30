@@ -12,7 +12,7 @@ import { CACHE_TTL_MS, COLLECTIONS } from './constants'
 import { MSG } from './messages'
 import type { AccountRecord, CacheReadResult, ClientRecord, DailyQuota, QueryOptions } from '../types'
 import { createTtlCache, isRecord } from '../../../middleware'
-import { CloudBaseApp, DatabaseService } from '../../../sdk'
+import { CloudBaseApp, CloudBaseSdkError, DatabaseService } from '../../../sdk'
 
 export { COLLECTIONS }
 
@@ -113,6 +113,19 @@ function isNotFoundError(error: unknown): boolean {
     )
 }
 
+/**
+ * 判定是否为「调用方数据非法」的 SDK 错误：这类错误属于代码缺陷，
+ * 必须原样上抛，不能被包装成存储故障，否则会掩盖真实 bug。
+ */
+function isInvalidWriteError(error: unknown): boolean {
+    if (!CloudBaseSdkError.is(error)) return false
+    return (
+        error.code.startsWith('DB_INVALID') ||
+        error.code === 'DB_OPENID_IMMUTABLE' ||
+        error.code === 'DB_ID_IMMUTABLE'
+    )
+}
+
 /** 按主键读单条：不存在返回 null，连接失败抛 StoreUnavailableError */
 export async function getDoc(collection: string, id: string): Promise<Record<string, unknown> | null> {
     try {
@@ -158,7 +171,8 @@ export async function setDoc(collection: string, id: string, data: Record<string
         // doc(id) 已指定主键；pgdoc 下 set 载荷再带 _id 会报 INVALID_PARAM「不能更新_id的值」，
         // SDK 的 validateWriteData 会在发出请求前拦截同类载荷
         await getService().collection(collection).doc(id).set(data)
-    } catch {
+    } catch (error) {
+        if (isInvalidWriteError(error)) throw error
         throw new StoreUnavailableError(MSG.store.writeFailed(collection))
     }
 }
@@ -175,6 +189,7 @@ export async function insertDoc(collection: string, id: string, data: Record<str
         if (isDuplicateKeyError(error)) {
             return false
         }
+        if (isInvalidWriteError(error)) throw error
         throw new StoreUnavailableError(MSG.store.insertFailed(collection))
     }
 }
@@ -189,7 +204,8 @@ export async function updateDoc(collection: string, id: string, patch: Record<st
     try {
         const result = await getService().collection(collection).doc(id).update(toUpdatePayload(patch))
         return result.updated
-    } catch {
+    } catch (error) {
+        if (isInvalidWriteError(error)) throw error
         throw new StoreUnavailableError(MSG.store.updateFailed(collection))
     }
 }
@@ -206,7 +222,8 @@ export async function updateWhere(
     try {
         const result = await getService().collection(collection).where(condition).update(toUpdatePayload(patch))
         return result.updated
-    } catch {
+    } catch (error) {
+        if (isInvalidWriteError(error)) throw error
         throw new StoreUnavailableError(MSG.store.updateWhereFailed(collection))
     }
 }
@@ -232,7 +249,8 @@ export async function incField(
     // 原子指令必须原样传给 SDK，不能经过 updateDoc 的 $set 包装
     try {
         await getService().collection(collection).doc(id).update({ [field]: increment })
-    } catch {
+    } catch (error) {
+        if (isInvalidWriteError(error)) throw error
         throw new StoreUnavailableError(MSG.store.updateFailed(collection))
     }
 }

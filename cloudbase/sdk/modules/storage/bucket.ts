@@ -5,6 +5,7 @@
  * 关键约束：桶必须预先存在（否则 STORAGE_BUCKET_NOT_FOUND）；签名结果同时兼容
  * signedUrl 与 fullSignedURL 两种官方字段，返回值统一为 { signedUrl }。
  */
+import { resolveUploadMeta, validateUploadParams } from './guard'
 import type { CloudBaseApp } from '../../core'
 import type {
     BucketUploadOptions,
@@ -12,6 +13,7 @@ import type {
     FileBody,
     PublicUrlResult,
     SignedUrlResult,
+    StorageSecurityConfig,
 } from '../../types'
 import { CloudBaseSdkError, isFunction, isRecord, readNumber, readString, toRecord, withRetry } from '../../core'
 
@@ -19,13 +21,15 @@ import { CloudBaseSdkError, isFunction, isRecord, readNumber, readString, toReco
 export class StorageBucket {
     private readonly app: CloudBaseApp
     private readonly name: string
+    private readonly security: StorageSecurityConfig | null
 
-    constructor(app: CloudBaseApp, name: string) {
+    constructor(app: CloudBaseApp, name: string, security?: StorageSecurityConfig | null) {
         if (name.trim().length === 0) {
             throw new CloudBaseSdkError('STORAGE_INVALID_BUCKET', 'storage', '桶名不能为空')
         }
         this.app = app
         this.name = name
+        this.security = security ?? null
     }
 
     /** 桶名 */
@@ -73,6 +77,9 @@ export class StorageBucket {
         if (path.trim().length === 0) {
             throw new CloudBaseSdkError('STORAGE_INVALID_PATH', 'storage', '对象路径不能为空')
         }
+        // 桶级上传同样受安全白名单约束，避免绕过 StorageService.upload 的校验
+        const meta = resolveUploadMeta(file, { mimeType: options?.contentType })
+        validateUploadParams(path, meta.mimeType, meta.size, this.security ?? undefined)
         const data = await this.invoke<unknown>('upload', [path, file, {
             ...(options?.upsert === undefined ? {} : { upsert: options.upsert }),
             ...(options?.contentType === undefined ? {} : { contentType: options.contentType }),

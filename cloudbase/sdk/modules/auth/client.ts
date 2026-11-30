@@ -1,6 +1,6 @@
 /**
  * CloudBase 客户端认证服务：密码/验证码/第三方登录、会话与用户资料管理。
- * 复用约定：所有 Auth API 经统一 invoke 解包 { data, error }，网络/系统错误走重试；
+ * 复用约定：所有 Auth API 经统一 invoke 解包 { data, error }；只读方法重试，写方法不重试；
  * 验证码采用官方「回调闭包」机制——signUp / signInWithOtp 返回的 verifyOtp 需在结果上调用。
  * 关键约束：auth 实例必须同步获取且禁止 await；onAuthStateChange 回调签名为 (event, session)。
  */
@@ -119,14 +119,23 @@ export class AuthClient {
         this.getAuth = getAuth
     }
 
-    /** 安全调用 auth 方法：按名取方法并校验，解包响应，网络/系统错误走重试 */
+    /** 安全调用 auth 方法：按名取方法并校验后解包响应；写操作不自动重试，避免重复发码/注册 */
     private async invoke<T>(method: string, ...args: unknown[]): Promise<T> {
+        const response: unknown = await Promise.resolve(this.callAuth(method, args))
+        return unwrapResponse<T>(response, 'auth', true)
+    }
+
+    /** 只读方法调用：网络/系统错误可安全重试 */
+    private async invokeRead<T>(method: string, ...args: unknown[]): Promise<T> {
+        const response: unknown = await withRetry(() => Promise.resolve(this.callAuth(method, args)))
+        return unwrapResponse<T>(response, 'auth', true)
+    }
+
+    /** 在 auth 实例上执行方法并返回原始响应 */
+    private callAuth(method: string, args: readonly unknown[]): unknown {
         const auth = this.getAuth()
         const target: Record<string, unknown> = isRecord(auth) ? auth : {}
-        const response: unknown = await withRetry(() =>
-            Promise.resolve(invokeMethod(target, method, args, { code: 'AUTH_METHOD_NOT_SUPPORTED', category: 'auth' })),
-        )
-        return unwrapResponse<T>(response, 'auth', true)
+        return invokeMethod(target, method, args, { code: 'AUTH_METHOD_NOT_SUPPORTED', category: 'auth' })
     }
 
     /**
@@ -213,7 +222,7 @@ export class AuthClient {
      * 获取当前会话：未登录时 session 为 null（官方路由守卫判据）。
      */
     async getSession(): Promise<AuthSessionState> {
-        const raw = await this.invoke<unknown>('getSession')
+        const raw = await this.invokeRead<unknown>('getSession')
         const record = isRecord(raw) ? raw : {}
         // 兼容 { session } 包裹与直接返回 session 两种形态
         return { session: 'session' in record ? toAuthSession(record['session']) : toAuthSession(raw) }
@@ -245,7 +254,7 @@ export class AuthClient {
 
     /** 获取当前用户资料（不作为登录态判据，判据用 getSession） */
     async getUser(): Promise<AuthUserState> {
-        const raw = await this.invoke<unknown>('getUser')
+        const raw = await this.invokeRead<unknown>('getUser')
         const record = isRecord(raw) ? raw : {}
         // 兼容 { user } 包裹与直接返回用户对象两种形态
         return { user: 'user' in record ? toAuthUser(record['user']) : toAuthUser(raw) }
@@ -293,7 +302,7 @@ export class AuthClient {
      * @returns token 字符串；无法解析时返回 null
      */
     async getAccessToken(): Promise<string | null> {
-        const result: unknown = await this.invoke<unknown>('getAccessToken')
+        const result: unknown = await this.invokeRead<unknown>('getAccessToken')
         if (typeof result === 'string') return result
         if (isRecord(result) && typeof result['accessToken'] === 'string') {
             return result['accessToken']

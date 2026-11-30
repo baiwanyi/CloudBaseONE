@@ -49,7 +49,13 @@ export class FunctionService {
             ...(typeof record['requestId'] === 'string' ? { requestId: record['requestId'] } : {}),
         }
         // 官方 Node SDK 支持回调风格；此处与 Promise 风格并存，回调异常不影响返回结果
-        if (options.callback !== undefined) options.callback(response)
+        if (options.callback !== undefined) {
+            try {
+                options.callback(response)
+            } catch {
+                // 回调已拿到结果，其自身异常不应把成功的调用变成 reject
+            }
+        }
         return response
     }
 
@@ -78,7 +84,8 @@ export class FunctionService {
     async callApi(label: string, options: CallApiOptions): Promise<unknown> {
         const apis: unknown = this.app.raw.apis
         const connectors = isRecord(apis) ? apis : {}
-        const connector: unknown = connectors[label]
+        // 只允许自有属性：__proto__ / constructor 等原型键不能被当作连接器
+        const connector: unknown = Object.hasOwn(connectors, label) ? connectors[label] : undefined
         if (!isRecord(connector)) {
             throw new CloudBaseSdkError('CONNECTOR_NOT_FOUND', 'functions', `APIs 连接器 "${label}" 不存在`)
         }
