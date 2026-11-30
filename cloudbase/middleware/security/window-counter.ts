@@ -6,7 +6,7 @@
  * 表必须有容量上限，否则攻击者可用海量随机 key 撑爆实例内存。
  */
 
-/** 默认容量上限：超出后按最早插入顺序淘汰 */
+/** 默认容量上限：超出后优先清理过期条目，再按最早插入淘汰 */
 const DEFAULT_MAX_ENTRIES = 10_000
 
 /** 单个键的窗口状态 */
@@ -31,19 +31,28 @@ export interface WindowCounter {
     clear(): void
 }
 
-/** 取或创建键的窗口状态：容量打满时先淘汰最早插入的条目 */
-function touchEntry(table: Map<string, WindowEntry>, key: string, maxEntries: number): WindowEntry {
+/** 取或创建键的窗口状态：容量打满时先清理过期条目，再淘汰最早插入的条目 */
+function touchEntry(table: Map<string, WindowEntry>, key: string, maxEntries: number, windowMs: number): WindowEntry {
     const existing = table.get(key)
     if (existing !== undefined) {
         return existing
     }
+    const now = Date.now()
     if (table.size >= maxEntries) {
-        const oldest = table.keys().next()
-        if (!oldest.done) {
-            table.delete(oldest.value)
+        // 过期条目已不参与计数，先清理它们，避免死数据挤掉正在累计的键
+        for (const [entryKey, entry] of table) {
+            if (now - entry.windowStart > windowMs) {
+                table.delete(entryKey)
+            }
+        }
+        if (table.size >= maxEntries) {
+            const oldest = table.keys().next()
+            if (!oldest.done) {
+                table.delete(oldest.value)
+            }
         }
     }
-    const created: WindowEntry = { count: 0, windowStart: Date.now() }
+    const created: WindowEntry = { count: 0, windowStart: now }
     table.set(key, created)
     return created
 }
@@ -55,7 +64,7 @@ export function createWindowCounter(options: WindowCounterOptions = {}): WindowC
 
     return {
         bump(key: string, windowMs: number): number {
-            const entry = touchEntry(table, key, maxEntries)
+            const entry = touchEntry(table, key, maxEntries, windowMs)
             const now = Date.now()
             if (now - entry.windowStart > windowMs) {
                 entry.count = 1

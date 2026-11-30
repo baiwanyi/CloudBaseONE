@@ -6,7 +6,7 @@
  * Map 必须有容量上限，否则攻击者可用海量随机键撑爆实例内存。
  */
 
-/** 默认容量上限：超出后按最早插入顺序淘汰 */
+/** 默认容量上限：超出后按最久未使用（LRU）淘汰 */
 const DEFAULT_MAX_ENTRIES = 10_000
 
 /** 缓存读取结果：hit 表示命中且未过期，stale 是保留的最后一次值（即使已过期） */
@@ -50,7 +50,7 @@ export function createTtlCache<T>(ttlMs: number, options: TtlCacheOptions = {}):
     const effectiveTtl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : 0
     const table = new Map<string, CacheEntry<T>>()
 
-    /** 写入前按最早插入顺序淘汰，避免随机键撑爆内存 */
+    /** 写入前按最久未使用淘汰，避免随机键撑爆内存 */
     function ensureCapacity(key: string): void {
         if (table.has(key) || table.size < maxEntries) {
             return
@@ -74,13 +74,9 @@ export function createTtlCache<T>(ttlMs: number, options: TtlCacheOptions = {}):
         },
         set(key: string, value: T): void {
             ensureCapacity(key)
-            const entry = table.get(key)
-            if (entry === undefined) {
-                table.set(key, { value, expiresAt: Date.now() + effectiveTtl })
-                return
-            }
-            entry.value = value
-            entry.expiresAt = Date.now() + effectiveTtl
+            // 先删后插：Map 保持插入顺序，重插即把最近写入的键移到末尾，实现 LRU 淘汰
+            table.delete(key)
+            table.set(key, { value, expiresAt: Date.now() + effectiveTtl })
         },
         expire(key: string): void {
             const entry = table.get(key)

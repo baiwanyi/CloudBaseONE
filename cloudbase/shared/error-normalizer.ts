@@ -22,7 +22,8 @@ export interface EnvelopeNormalizerOptions<TPayload, TScope> {
 
 /**
  * 创建错误归一器。
- * 返回的函数对调用方承诺「永不抛出」：mapError 抛错时退到 fallback。
+ * mapError 抛错时退到 fallback；fallback 由调用方保证同步、无副作用且不抛（通常是返回常量的纯函数），
+ * 因此归一过程不会因业务映射失败而向上抛错。
  */
 export function createEnvelopeNormalizer<TPayload, TScope>(
     options: EnvelopeNormalizerOptions<TPayload, TScope>,

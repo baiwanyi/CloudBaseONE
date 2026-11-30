@@ -135,10 +135,14 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
             runSideEffectDetached('onCompleted', () => onCompleted({ scope, result }))
         }
 
-        const allowedOrigins = typeof corsOrigins === 'function' ? corsOrigins() : corsOrigins
-        const extraHeaders: Record<string, string> = {
-            ...resolveCorsHeaders(requestOrigin, allowedOrigins),
-            ...resolveResponseHeaders?.(result, scope),
+        // 响应头钩子与 onCompleted 同口径：异常只降级，不得让已生成的响应变成非包络 500
+        const extraHeaders: Record<string, string> = {}
+        try {
+            const allowedOrigins = typeof corsOrigins === 'function' ? corsOrigins() : corsOrigins
+            Object.assign(extraHeaders, resolveCorsHeaders(requestOrigin, allowedOrigins))
+            Object.assign(extraHeaders, resolveResponseHeaders?.(result, scope) ?? {})
+        } catch {
+            // CORS / 附加头解析失败时按「不加头」处理，6 项安全头由 renderResponse 补齐
         }
         return renderResponse(result.status, result.payload, extraHeaders, securityHeaders)
     }

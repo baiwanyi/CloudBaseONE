@@ -23,21 +23,36 @@ export const DEFAULT_SECURITY_HEADERS: Readonly<Record<string, string>> = {
  * 序列化失败时的兜底包络：六字段恒定、文案中文、请求标识尽可能保留。
  * payload 无法序列化通常是循环引用或超大对象，但顶层属性仍可读取，可据此带回 requestId。
  */
+/** 兜底常量：连 requestId 都读不到时使用，保证六字段结构与中文文案 */
+const FALLBACK_BODY = JSON.stringify({
+    ok: false,
+    requestId: '',
+    action: null,
+    data: null,
+    error: { code: 'INTERNAL_ERROR', errcode: null, message: '响应序列化失败，请稍后重试', retryable: false },
+    meta: { attempts: 0, durationMs: 0 },
+})
+
 function buildFallbackBody(payload: unknown): string {
-    const requestId = isRecord(payload) && typeof payload['requestId'] === 'string' ? payload['requestId'] : ''
-    return JSON.stringify({
-        ok: false,
-        requestId,
-        action: null,
-        data: null,
-        error: {
-            code: 'INTERNAL_ERROR',
-            errcode: null,
-            message: '响应序列化失败，请稍后重试',
-            retryable: false,
-        },
-        meta: { attempts: 0, durationMs: 0 },
-    })
+    try {
+        const requestId = isRecord(payload) && typeof payload['requestId'] === 'string' ? payload['requestId'] : ''
+        return JSON.stringify({
+            ok: false,
+            requestId,
+            action: null,
+            data: null,
+            error: {
+                code: 'INTERNAL_ERROR',
+                errcode: null,
+                message: '响应序列化失败，请稍后重试',
+                retryable: false,
+            },
+            meta: { attempts: 0, durationMs: 0 },
+        })
+    } catch {
+        // 兜底自身也可能因 getter / Proxy 抛错，此时退回常量，保证出口永不抛出
+        return FALLBACK_BODY
+    }
 }
 
 /**
@@ -53,7 +68,9 @@ export function renderResponse(
 ): HttpResponse {
     let body: string
     try {
-        body = JSON.stringify(payload)
+        // JSON.stringify(undefined/函数/Symbol) 会返回 undefined，不能直接当作 body
+        const serialized: unknown = JSON.stringify(payload)
+        body = typeof serialized === 'string' ? serialized : buildFallbackBody(payload)
     } catch {
         body = buildFallbackBody(payload)
     }
