@@ -134,7 +134,7 @@ export interface SessionRecord {
     readonly createdAt: number
 }
 
-/** 公众号账号（wx_accounts）：别名 → appid + 密文 */
+/** 公众号账号（wx_accounts）：主键为 AppID（账号别名即 AppID），值为 appid + 密文 */
 export interface AccountRecord {
     readonly _id: string
     readonly appid: string

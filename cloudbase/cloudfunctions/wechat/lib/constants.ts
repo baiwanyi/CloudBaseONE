@@ -167,5 +167,8 @@ export const NOT_DELIVERED_CODES = new Set<string>([
     'ERR_SSL_WRONG_VERSION_NUMBER',
 ])
 
-/** 入口账号别名格式：与 6.5 的校验规则一致 */
-export const ACCOUNT_PATTERN = /^[a-z0-9][a-z0-9-]{1,31}$/
+/**
+ * 入口账号标识格式：账号别名即公众号 AppID（`wx` 开头的字母数字串），
+ * 与项目侧 `APP_ID_PATTERN` 同口径——允许大小写字母、数字、下划线与短横线，长度 2~64。
+ */
+export const ACCOUNT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/

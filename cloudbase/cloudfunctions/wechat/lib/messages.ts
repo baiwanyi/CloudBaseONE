@@ -53,7 +53,7 @@ export const MSG = {
         notFound: '记录不存在',
         missingAuthorization: '缺少 Authorization 请求头，请重新建立会话',
         badAuthorization: 'Authorization 格式不合法，应为 Bearer <token>',
-        accountPattern: 'account 须为 2~32 位小写字母、数字或短横线',
+        accountPattern: 'account 须为 2~64 位的公众号 AppID（账号别名即 AppID）',
         missingAction: '缺少 action',
         queryNotObject: 'query 必须是对象',
         tokenInQueryRejected: '不接受客户端传入 access_token，令牌由平台统一注入',

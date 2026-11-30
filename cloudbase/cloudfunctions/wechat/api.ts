@@ -155,7 +155,7 @@ export const API_CONTRACTS: readonly ApiEndpointContract[] = [
         methods: ['POST'],
         auth: 'session',
         request: [
-            { name: 'account', location: 'body', required: true, description: '公众号别名' },
+            { name: 'account', location: 'body', required: true, description: '公众号 AppID（账号别名即 AppID）' },
             { name: 'action', location: 'body', required: true, description: '已登记动作名' },
             { name: 'query', location: 'body', required: false, description: 'query 白名单键值' },
             { name: 'body', location: 'body', required: false, description: '上游 JSON 请求体' },

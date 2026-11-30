@@ -90,7 +90,7 @@ export async function pairDevice(pairingCode: string, deviceName: string): Promi
     return { clientId, clientSecret, accountHints: await listActiveAccountAliases(group) }
 }
 
-/** 列出可用的账号别名：作为配对返回的提示，客户端据此渲染账号选择 */
+/** 列出可用的账号 AppID（别名即 AppID）：作为配对返回的提示，客户端据此判断云端是否已登记账号 */
 async function listActiveAccountAliases(group: string): Promise<readonly string[]> {
     const rows = await queryDocs(COLLECTIONS.accounts, { status: 'active' }, { limit: 50 })
     const aliases: string[] = []
