@@ -4,5 +4,5 @@
  * 关键约束：客户端方法运行在用户侧，服务端管理方法仅可在云函数/服务端使用。
  */
 export { AuthClient } from './client'
-export type { SignInResult } from './client'
+export type { AuthSessionState, AuthUserState } from './client'
 export { AuthAdmin } from './admin'

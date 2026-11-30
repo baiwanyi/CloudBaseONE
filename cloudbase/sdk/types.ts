@@ -16,6 +16,8 @@ export interface CloudBaseConfig {
     secretId?: string
     /** 腾讯云 SecretKey，服务端使用 */
     secretKey?: string
+    /** 临时凭证会话令牌：使用 STS 临时密钥时必须同时提供 */
+    sessionToken?: string
     /** 地域，默认 ap-shanghai */
     region?: string
     /** 接入模式：GATEWAY 走官方网关（推荐），CLOUD_API 为旧路径 */
@@ -159,6 +161,12 @@ export type OrderByDirection = 'asc' | 'desc'
 /** 查询条件：字段名到值或操作符表达式的映射 */
 export type QueryCondition = Record<string, unknown>
 
+/** 查询比较操作符名（对应 db.command.eq/neq/lt/lte/gt/gte） */
+export type QueryOperator = 'eq' | 'neq' | 'lt' | 'lte' | 'gt' | 'gte'
+
+/** 字段更新操作符名（对应 db.command.inc/mul/push/pull/remove/set） */
+export type UpdateOperator = 'inc' | 'mul' | 'push' | 'pull' | 'remove' | 'set'
+
 /** 新增文档结果 */
 export interface AddResult {
     id?: string
@@ -197,64 +205,169 @@ export interface TransactionOptions {
     times?: number
 }
 
+/** 聚合结果：官方 aggregate().end() 返回 { data, requestId } */
+export interface AggregateResult<T = Record<string, unknown>> {
+    data: T[]
+    requestId?: string
+}
+
+/** 聚合阶段名：与服务端聚合阶段名称一一对应 */
+export type AggregateStage =
+    | 'match'
+    | 'group'
+    | 'sort'
+    | 'project'
+    | 'limit'
+    | 'skip'
+    | 'lookup'
+    | 'unwind'
+    | 'addFields'
+    | 'replaceRoot'
+    | 'count'
+    | 'geoNear'
+
 // ── 认证 ──
 
-/** 邮箱密码注册/登录凭据 */
+/** 密码凭据：email / phone / username 三选一，官方按标识符类型分派 */
 export interface PasswordCredentials {
-    email: string
+    /** 邮箱账号 */
+    email?: string
+    /** 手机号账号（需配合验证码流程） */
+    phone?: string
+    /** 用户名账号（官方 signInWithPassword({ username, password })） */
+    username?: string
+    /** 登录密码 */
     password: string
 }
 
-/** 手机验证码登录凭据 */
+/** 验证码登录/注册凭据：email 与 phone 二选一 */
 export interface OtpCredentials {
-    phone: string
-    code: string
+    email?: string
+    phone?: string
+    /** 未知标识是否自动创建用户，默认 true */
+    shouldCreateUser?: boolean
 }
 
-/** OAuth 登录凭据 */
+/** OAuth 第三方登录凭据 */
 export interface OAuthCredentials {
     provider: string
     redirectTo?: string
 }
 
-/** 验证码发送结果 */
-export interface VerifyCodeResult {
-    messageId?: string
-    verifyOtp?: (code: string) => Promise<unknown>
+/** 第三方 IdToken 登录凭据（官方 signInWithIdToken） */
+export interface IdTokenCredentials {
+    provider: string
+    token: string
+    /** 防重放随机串，部分提供商要求 */
+    nonce?: string
 }
 
-/** 认证状态变化事件 */
-export interface AuthStateEvent {
-    event: string
-    user: unknown
-    isLoggedIn: boolean
+/** 认证用户：字段随提供方变化，保留索引签名以承载扩展字段 */
+export interface AuthUser {
+    uid?: string
+    id?: string
+    email?: string
+    phone?: string
+    [key: string]: unknown
 }
 
-/** 用户资料更新参数 */
+/** 认证会话：accessToken 等字段随 SDK 版本扩展 */
+export interface AuthSession {
+    accessToken?: string
+    refreshToken?: string
+    expiresIn?: number
+    expiresAt?: number
+    user?: AuthUser
+    [key: string]: unknown
+}
+
+/** 验证码校验回调参数：官方回调闭包只接收 token */
+export interface VerifyOtpParams {
+    /** 短信或邮件验证码 */
+    token: string
+}
+
+/** 验证码校验回调：由 signUp / signInWithOtp / resetPasswordForEmail 返回 */
+export type VerifyOtpCallback = (params: VerifyOtpParams) => Promise<AuthSessionResult>
+
+/** 认证结果：统一 { data, error } 解包后的 data */
+export interface AuthSessionResult {
+    user: AuthUser | null
+    session: AuthSession | null
+    /** 仅注册/验证码登录返回：携带 messageId 的校验闭包 */
+    verifyOtp?: VerifyOtpCallback
+}
+
+/** 独立校验验证码参数：绕过回调闭包时必须显式传 messageId */
+export interface StandaloneVerifyOtpParams extends VerifyOtpParams {
+    /** 发送验证码时返回的消息 ID */
+    messageId: string
+    type?: 'sms' | 'email'
+    phone?: string
+    email?: string
+}
+
+/** 重置密码结果：data.updateUser({ nonce, password }) 完成改密并自动登录 */
+export interface ResetPasswordResult {
+    updateUser?: (params: { nonce: string; password: string }) => Promise<AuthSessionResult>
+}
+
+/**
+ * 认证状态事件名（官方 onAuthStateChange 的 event 参数）：
+ * INITIAL_SESSION / SIGNED_IN / SIGNED_OUT / TOKEN_REFRESHED / USER_UPDATED /
+ * PASSWORD_RECOVERY / BIND_IDENTITY，后续版本新增事件按字符串透传。
+ */
+export type AuthStateChangeEvent = string
+
+/** 认证状态回调：官方签名为 (event, session) */
+export type AuthStateChangeCallback = (event: AuthStateChangeEvent, session: AuthSession | null) => void
+
+/** 用户资料更新参数：nonce + password 用于验证码重置密码 */
 export interface UpdateUserParams {
     email?: string
     phone?: string
     password?: string
+    /** 验证码/一次性令牌（重置密码流程） */
+    nonce?: string
     data?: Record<string, unknown>
 }
 
 // ── 云存储 ──
 
-/** 上传文件输入，FileBody 对齐官方：可为 Buffer、路径或流式对象 */
-export type FileBody = Buffer | Uint8Array | string | { filePath: string }
+/** 浏览器 File/Blob 的结构化约束，避免 SDK 类型依赖 DOM */
+export interface BlobLike {
+    readonly size: number
+    readonly type?: string
+}
 
-/** 上传选项 */
+/** 上传内容：Buffer/Uint8Array/文本/浏览器 Blob/本地路径对象 */
+export type FileBody = Buffer | Uint8Array | string | BlobLike | { filePath: string }
+
+/** 上传进度（官方 onUploadProgress 载荷） */
+export interface UploadProgress {
+    loaded: number
+    total: number
+}
+
+/** 上传进度回调 */
+export type UploadProgressHandler = (progress: UploadProgress) => void
+
+/** 上传选项：filePath 为官方字段，fileBody 为兼容别名，二者必选其一 */
 export interface UploadOptions {
-    /** 云端目标路径 */
+    /** 云端目标路径，必须包含文件名 */
     cloudPath: string
-    /** 文件内容 */
-    fileBody: FileBody
-    /** 自定义响应字段白名单 */
+    /** 官方字段：浏览器 File/Blob 或 { filePath } */
+    filePath?: FileBody
+    /** 兼容字段：与 filePath 等价 */
+    fileBody?: FileBody
+    /** 附加请求头 */
     headers?: Record<string, string>
-    /** 文件 MIME 类型；无法从 fileBody 推断且配置了白名单时必填 */
+    /** 文件 MIME 类型；配置了 MIME 白名单且无法推断时必填 */
     mimeType?: string
-    /** 文件大小（字节）；无法从 fileBody 推断时可显式提供 */
+    /** 文件大小（字节）；无法推断时显式提供 */
     size?: number
+    /** 上传进度回调 */
+    onUploadProgress?: UploadProgressHandler
 }
 
 /** 上传结果 */
@@ -263,9 +376,37 @@ export interface UploadResult {
     statusCode?: number
 }
 
+/** 临时链接条目：兼容 tempFileURL 与 download_url 两种官方字段 */
+export interface TempUrlItem {
+    fileID: string
+    tempFileURL?: string
+    status?: number
+    code?: string
+    message?: string
+}
+
 /** 临时访问链接结果 */
 export interface TempUrlResult {
-    fileList: Array<{ fileID: string; tempFileURL: string; status?: number }>
+    fileList: TempUrlItem[]
+}
+
+/** 临时链接请求项（官方 getTempFileURL 的 fileList 元素） */
+export interface TempUrlRequestItem {
+    fileID: string
+    /** 有效期秒数，默认 300 */
+    maxAge?: number
+}
+
+/** 删除结果条目：逐项判断是否删除成功 */
+export interface StorageDeleteItem {
+    fileID: string
+    code?: string
+    message?: string
+}
+
+/** 删除结果 */
+export interface StorageDeleteResult {
+    fileList: StorageDeleteItem[]
 }
 
 /** 签名链接结果 */
@@ -286,6 +427,25 @@ export interface SignedUploadUrlResult {
 /** 公网链接结果 */
 export interface PublicUrlResult {
     publicUrl: string
+}
+
+/** 存储桶上传选项（PG 模式 app.storage.from(bucket)） */
+export interface BucketUploadOptions {
+    /** 同名对象是否覆盖；PG 模式官方默认 false */
+    upsert?: boolean
+    /** 文件 MIME 类型 */
+    contentType?: string
+    /** 上传进度回调 */
+    onUploadProgress?: UploadProgressHandler
+}
+
+/** 存储桶上传结果：官方返回 { data: { id, path, fullPath } } */
+export interface BucketUploadResult {
+    /** 对象路径 */
+    path: string
+    /** 桶内完整路径或对象 ID */
+    fullPath?: string
+    id?: string
 }
 
 /** 存储安全配置：上传路径与类型白名单 */

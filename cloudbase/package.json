@@ -22,11 +22,13 @@
         "lint": "eslint ."
     },
     "dependencies": {
-        "@cloudbase/js-sdk": "3.11.2"
+        "@cloudbase/js-sdk": "3.11.2",
+        "pg": "^8.23.1"
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
         "@types/node": "^26.6.11",
+        "@types/pg": "^8.23.1",
         "@typescript/native": "npm:typescript@^7.0.2",
         "@vitest/coverage-v8": "5.1.2",
         "esbuild": "^0.28.2",

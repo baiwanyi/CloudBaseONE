@@ -48,7 +48,13 @@ const memoryStorage = {
 /** 缓存键：对完整凭证取 SHA-256 指纹，既避免碰撞又不泄露原文 */
 function buildCacheKey(config: CloudBaseConfig): string {
     const fingerprint = createHash('sha256')
-        .update([config.env, config.secretId ?? '', config.secretKey ?? '', config.accessKey ?? ''].join('\u0000'))
+        .update([
+            config.env,
+            config.secretId ?? '',
+            config.secretKey ?? '',
+            config.sessionToken ?? '',
+            config.accessKey ?? '',
+        ].join('\u0000'))
         .digest('hex')
     return `env:${config.env}:${fingerprint}`
 }
@@ -157,11 +163,23 @@ export class CloudBaseApp {
         }
     }
 
-    /** 获取不含密钥的配置快照 */
-    getConfig(): Omit<CloudBaseConfig, 'secretId' | 'secretKey'> {
-        const { secretId, secretKey, ...rest } = this.config
+    /** 获取数据库实例：项目内应优先使用 DatabaseService，此处供扩展能力使用 */
+    getDatabase(): SdkDatabase {
+        return this.raw.database()
+    }
+
+    /** 获取云存储实例：项目内应优先使用 StorageService，此处供扩展能力使用 */
+    getStorage(): SdkApp['storage'] {
+        return this.raw.storage
+    }
+
+    /** 获取不含密钥与私钥的配置快照 */
+    getConfig(): Omit<CloudBaseConfig, 'secretId' | 'secretKey' | 'sessionToken' | 'credentials'> {
+        const { secretId, secretKey, sessionToken, credentials, ...rest } = this.config
         void secretId
         void secretKey
+        void sessionToken
+        void credentials
         return rest
     }
 

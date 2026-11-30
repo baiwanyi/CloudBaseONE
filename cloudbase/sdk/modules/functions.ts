@@ -42,12 +42,15 @@ export class FunctionService {
         const raw: unknown = result
         const record = isRecord(raw) ? raw : {}
         const payload = record['result']
-        return {
+        const response: CallFunctionResponse<T> = {
             ...(typeof record['code'] === 'string' ? { code: record['code'] } : {}),
             ...(typeof record['message'] === 'string' ? { message: record['message'] } : {}),
             ...(payload !== undefined ? { result: payload as T } : {}),
             ...(typeof record['requestId'] === 'string' ? { requestId: record['requestId'] } : {}),
         }
+        // 官方 Node SDK 支持回调风格；此处与 Promise 风格并存，回调异常不影响返回结果
+        if (options.callback !== undefined) options.callback(response)
+        return response
     }
 
     /**

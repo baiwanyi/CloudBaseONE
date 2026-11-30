@@ -23,8 +23,10 @@
 
 - 当前部署为 **HTTP（Web 函数）** 形态：`server.ts` + `scf_bootstrap` 提供公网入口
   `https://<env>.service.tcloudbase.com/wechat`；事件入口 `main` 同时保留，`tcb fn invoke` 仍可用。
-- 数据库凭据用服务端 API Key（`CLOUDBASE_APIKEY` → `cloudbase.init({ accessKey })`）：
-  平台不向函数注入临时凭据，凭据必须显式提供，**与函数形态无关**。
+- 数据库访问统一经 `cloudbase/sdk`：`lib/store.ts` 用 `CloudBaseApp`（凭据从 `lib/config.ts` 注入）
+  + `DatabaseService` 执行集合读写，函数内不再直接引用 `@cloudbase/js-sdk`。
+- 数据库凭据用服务端 API Key（`CLOUDBASE_APIKEY` → `accessKey`）：平台不向函数注入临时凭据，
+  凭据必须显式提供，**与函数形态无关**；运维模式（`CLOUDBASE_OPS_MODE=1`）改用临时密钥 + sessionToken。
 - 路由由首次部署的 `--httpFn --path /wechat` 自动创建，须为 `WEB_SCF + $LATEST + 路径透传`；
   类型创建后锁定，Event ↔ HTTP 只能删除重建。
 - 配置项见 `cloudbase/.env.example`，必填项缺失时返回 `CONFIG_MISSING`，不会以默认值兜底。

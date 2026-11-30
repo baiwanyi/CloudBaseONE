@@ -31,6 +31,7 @@ export function buildInitOptions(
         env: config.env,
         ...(config.secretId ? { secretId: config.secretId } : {}),
         ...(config.secretKey ? { secretKey: config.secretKey } : {}),
+        ...(config.sessionToken ? { sessionToken: config.sessionToken } : {}),
         ...(config.region ? { region: config.region } : {}),
         ...(config.accessKey ? { accessKey: config.accessKey } : {}),
         ...(config.timeout !== undefined ? { timeout: config.timeout } : {}),

@@ -1,24 +1,20 @@
 /**
- * 存储层：11 个集合的常量、SDK 单例、显式数据动作与只读缓存兜底。
- * 复用约定：所有集合操作收敛为少量显式动作，业务层不持有 db 实例；`updateWhere` 必须返回受影响条数，
- * 它是 version CAS 的唯一判据（抢刷新权、幂等记录回退、半开探测权都靠它）；未知值收窄与
- * 带 stale 兜底的 TTL 缓存统一复用 cloudbase/middleware，不在本模块重复定义。
+ * 存储层：11 个集合的常量、SDK 服务单例、显式数据动作与只读缓存兜底。
+ * 复用约定：所有集合操作收敛为少量显式动作，业务层不持有 db 实例；SDK 实例与查询/写入语义
+ * 统一由 cloudbase/sdk 的 CloudBaseApp + DatabaseService 承担，本模块不直接引用底层驱动；
+ * `updateWhere` 必须返回受影响条数，它是 version CAS 的唯一判据（抢刷新权、幂等回退、半开探测权都靠它）；
+ * 带 stale 兜底的 TTL 缓存复用 cloudbase/middleware。
  * 关键约束：`insertDoc` 独立于 `setDoc`，nonce 与幂等记录依赖「主键冲突」语义实现先占位后执行；
- * 配额自增同样依赖「插入带初值 → 冲突则原子 inc」的 upsert，禁止读改写，避免并发首次写入丢计数；
- * SDK 的类型声明把结果一律标为 any 且字段可选，故本模块统一先落 unknown 再收窄，禁止双重断言。
+ * 配额自增依赖「插入带初值 → 冲突则原子 inc」的 upsert，禁止读改写，避免并发首次写入丢计数。
  */
-import cloudbase from '@cloudbase/js-sdk'
 import { ConfigMissingError, getConfig } from './config'
 import { CACHE_TTL_MS, COLLECTIONS } from './constants'
 import { MSG } from './messages'
 import type { AccountRecord, CacheReadResult, ClientRecord, DailyQuota, QueryOptions } from '../types'
 import { createTtlCache, isRecord } from '../../../middleware'
+import { CloudBaseApp, DatabaseService } from '../../../sdk'
 
 export { COLLECTIONS }
-
-/** SDK 实例类型：由 SDK 自身的返回值推导，避免依赖其 ambient 命名空间类型 */
-type CloudbaseApp = ReturnType<typeof cloudbase.init>
-type DatabaseHandle = ReturnType<CloudbaseApp['database']>
 
 /** 数据集合不可用：连接失败或返回结构不可解析，由入口决定降级或 500 */
 export class StoreUnavailableError extends Error {
@@ -28,83 +24,45 @@ export class StoreUnavailableError extends Error {
     }
 }
 
-let databaseHandle: DatabaseHandle | null = null
+let databaseService: DatabaseService | null = null
 
 /**
- * 取数据库实例：惰性初始化，单测导入本模块不会触发 SDK 加载。
- * 凭据按优先级取用：运维脚本（CLOUDBASE_OPS_MODE=1 时的 TENCENTCLOUD_SECRETID/SECRETKEY）
+ * 取数据库服务：惰性初始化，单测导入本模块不会触发真实连接。
+ * 凭据按优先级取用：运维脚本（CLOUDBASE_OPS_MODE=1 时的临时密钥）
  * → 云函数内的服务端 API Key（accessKey）→ 无凭据（运行期必然失败）。
- * 环境 ID 必填：云函数内平台不注入临时凭据，SDK 也无法从事件或符号推断环境。
+ * 环境 ID 必填：长驻进程无法从事件或符号推断环境。
  */
-function getDatabase(): DatabaseHandle {
-    if (databaseHandle !== null) {
-        return databaseHandle
+function getService(): DatabaseService {
+    if (databaseService !== null) {
+        return databaseService
     }
     const config = getConfig()
-    // 环境 ID 由部署配置注入：事件与 Web 两种形态都以显式 env 初始化，避免依赖 SDK 的
-    // SYMBOL_CURRENT_ENV（该符号在长驻进程中无法解析，且 SDK 类型把 env 声明为 string）
     if (config.envId === null) {
         throw new ConfigMissingError('CLOUDBASE_ENV_ID')
     }
-    // Web 函数进程内 SDK 无法稳定推断地域，注入了 TENCENTCLOUD_REGION 时显式传入
-    const regionOption = config.region === null ? {} : { region: config.region }
-    const app: CloudbaseApp =
-        config.opsSecretId !== null && config.opsSecretKey !== null
-            ? cloudbase.init({
-                  env: config.envId,
-                  ...regionOption,
+    // Web 函数进程内无法稳定推断地域，注入了 TENCENTCLOUD_REGION 时显式传入
+    const app = CloudBaseApp.getInstance({
+        env: config.envId,
+        ...(config.region === null ? {} : { region: config.region }),
+        ...(config.opsSecretId !== null && config.opsSecretKey !== null
+            ? {
                   secretId: config.opsSecretId,
                   secretKey: config.opsSecretKey,
                   ...(config.opsSessionToken === null ? {} : { sessionToken: config.opsSessionToken }),
-              })
+              }
             // 云函数内平台不注入临时凭据（实测 TENCENTCLOUD_SECRETID 等均不存在），
             // 服务端 API Key 是唯一可用的身份来源，SDK 以 accessKey 形式携带
             : config.apiKey !== null
-              ? cloudbase.init({ env: config.envId, ...regionOption, accessKey: config.apiKey })
-              : cloudbase.init({ env: config.envId, ...regionOption })
-    databaseHandle = app.database()
-    return databaseHandle
+              ? { accessKey: config.apiKey }
+              : {}),
+    })
+    databaseService = new DatabaseService(app)
+    return databaseService
 }
 
-/** 仅供测试注入或重置数据库句柄 */
+/** 仅供测试注入或重置数据库服务句柄 */
 export function resetDatabaseHandle(): void {
-    databaseHandle = null
-}
-
-/** 从 SDK 返回值里取 data 数组并逐项收窄 */
-function readDataArray(response: unknown): Record<string, unknown>[] {
-    if (!isRecord(response)) {
-        return []
-    }
-    const data = response['data']
-    if (!Array.isArray(data)) {
-        return []
-    }
-    const items: Record<string, unknown>[] = []
-    for (const item of data) {
-        if (isRecord(item)) {
-            items.push(item)
-        }
-    }
-    return items
-}
-
-/** 从 update / set 返回值里取受影响条数，缺失按 0 处理（保守：视为「我输了」） */
-function readUpdated(response: unknown): number {
-    if (!isRecord(response)) {
-        return 0
-    }
-    const updated = response['updated']
-    return typeof updated === 'number' ? updated : 0
-}
-
-/** 从 remove 返回值里取删除条数 */
-function readDeleted(response: unknown): number {
-    if (!isRecord(response)) {
-        return 0
-    }
-    const deleted = response['deleted']
-    return typeof deleted === 'number' ? deleted : 0
+    databaseService = null
 }
 
 /** 从异常里取错误码与文案，用于判定「主键冲突」与「文档不存在」 */
@@ -158,9 +116,8 @@ function isNotFoundError(error: unknown): boolean {
 /** 按主键读单条：不存在返回 null，连接失败抛 StoreUnavailableError */
 export async function getDoc(collection: string, id: string): Promise<Record<string, unknown> | null> {
     try {
-        const response: unknown = await getDatabase().collection(collection).doc(id).get()
-        const [first] = readDataArray(response)
-        return first ?? null
+        const result = await getService().collection(collection).doc(id).get()
+        return result.data[0] ?? null
     } catch (error) {
         if (isNotFoundError(error)) {
             return null
@@ -176,21 +133,20 @@ export async function queryDocs(
     options: QueryOptions,
 ): Promise<Record<string, unknown>[]> {
     try {
-        let effectiveCondition: Record<string, unknown> = condition
-        if (options.lessThan !== undefined) {
-            // SDK 把指令返回值标为 any，先落 unknown 再赋值，避免 any 扩散到写库参数
-            const lessThan: unknown = getDatabase().command.lt(options.lessThan.value)
-            effectiveCondition = { ...condition, [options.lessThan.field]: lessThan }
-        }
-        let query = getDatabase().collection(collection).where(effectiveCondition)
+        const service = getService()
+        const effectiveCondition: Record<string, unknown> =
+            options.lessThan === undefined
+                ? condition
+                : { ...condition, [options.lessThan.field]: service.compare('lt', options.lessThan.value) }
+        let query = service.collection(collection).where(effectiveCondition)
         if (options.orderByField !== undefined) {
             query = query.orderBy(options.orderByField, options.orderDirection ?? 'desc')
         }
         if (options.skip !== undefined) {
             query = query.skip(options.skip)
         }
-        const response: unknown = await query.limit(options.limit).get()
-        return readDataArray(response)
+        const page = await query.limit(options.limit).get()
+        return page.data
     } catch {
         throw new StoreUnavailableError(MSG.store.queryFailed(collection))
     }
@@ -199,11 +155,9 @@ export async function queryDocs(
 /** 覆盖写入（不存在则创建）：用于令牌、熔断、名单等整体替换语义的记录 */
 export async function setDoc(collection: string, id: string, data: Record<string, unknown>): Promise<void> {
     try {
-        // doc(id) 已指定主键；pgdoc 下 set 载荷再带 _id 会报 INVALID_PARAM「不能更新_id的值」
-        await getDatabase()
-            .collection(collection)
-            .doc(id)
-            .set(data)
+        // doc(id) 已指定主键；pgdoc 下 set 载荷再带 _id 会报 INVALID_PARAM「不能更新_id的值」，
+        // SDK 的 validateWriteData 会在发出请求前拦截同类载荷
+        await getService().collection(collection).doc(id).set(data)
     } catch {
         throw new StoreUnavailableError(MSG.store.writeFailed(collection))
     }
@@ -215,9 +169,7 @@ export async function setDoc(collection: string, id: string, data: Record<string
  */
 export async function insertDoc(collection: string, id: string, data: Record<string, unknown>): Promise<boolean> {
     try {
-        await getDatabase()
-            .collection(collection)
-            .add({ ...data, _id: id })
+        await getService().collection(collection).add({ ...data, _id: id })
         return true
     } catch (error) {
         if (isDuplicateKeyError(error)) {
@@ -235,8 +187,8 @@ function toUpdatePayload(patch: Record<string, unknown>): Record<string, unknown
 /** 按主键更新：返回受影响条数，0 表示文档不存在 */
 export async function updateDoc(collection: string, id: string, patch: Record<string, unknown>): Promise<number> {
     try {
-        const response: unknown = await getDatabase().collection(collection).doc(id).update(toUpdatePayload(patch))
-        return readUpdated(response)
+        const result = await getService().collection(collection).doc(id).update(toUpdatePayload(patch))
+        return result.updated
     } catch {
         throw new StoreUnavailableError(MSG.store.updateFailed(collection))
     }
@@ -252,8 +204,8 @@ export async function updateWhere(
     patch: Record<string, unknown>,
 ): Promise<number> {
     try {
-        const response: unknown = await getDatabase().collection(collection).where(condition).update(toUpdatePayload(patch))
-        return readUpdated(response)
+        const result = await getService().collection(collection).where(condition).update(toUpdatePayload(patch))
+        return result.updated
     } catch {
         throw new StoreUnavailableError(MSG.store.updateWhereFailed(collection))
     }
@@ -276,11 +228,10 @@ export async function incField(
         return
     }
     // 文档已存在：用 SDK 的原子指令自增，不读当前值，避免读改写竞态
-    // SDK 把更新指令的返回类型声明为 any，先落到 unknown 再使用，避免 any 扩散到写库参数
-    const increment: unknown = getDatabase().command.inc(delta)
+    const increment = getService().fieldUpdate('inc', delta)
     // 原子指令必须原样传给 SDK，不能经过 updateDoc 的 $set 包装
     try {
-        await getDatabase().collection(collection).doc(id).update({ [field]: increment })
+        await getService().collection(collection).doc(id).update({ [field]: increment })
     } catch {
         throw new StoreUnavailableError(MSG.store.updateFailed(collection))
     }
@@ -289,8 +240,8 @@ export async function incField(
 /** 按主键删除：返回删除条数 */
 export async function removeDoc(collection: string, id: string): Promise<number> {
     try {
-        const response: unknown = await getDatabase().collection(collection).doc(id).remove()
-        return readDeleted(response)
+        const result = await getService().collection(collection).doc(id).remove()
+        return result.deleted
     } catch {
         throw new StoreUnavailableError(MSG.store.removeFailed(collection))
     }
