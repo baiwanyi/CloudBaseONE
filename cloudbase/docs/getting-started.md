@@ -72,6 +72,8 @@ gzip 数字只在构建日志与包自检里做体积报告，**不生成 `.js.g
   **不删除任何依赖包**——SDK 存在动态 `require`（曾因缺 `@cloudbase/signature-nodejs` 在运行期报错），
   删包只会在线上才暴露问题
 - `cloudbaserc.json` 由构建脚本**自动生成**：遍历 `cloudfunctions/*` 中含 `index.ts` 的目录；
-  手工改动会在下次 `build` 时被覆盖。`envVariables` 中若残留 `{{env.*}}` 模板，构建直接失败
+  手工改动会在下次 `build` 时被覆盖。`envVariables` 中若残留 `{{env.*}}` 模板，构建直接失败。
+  根配置只含函数清单与 `handler`（固定 `index.main`），**不写 `envVariables`**——环境变量由
+  `dist/<函数名>/cloudbaserc.json`（构建期展开、不入版本库）提供，避免真实主密钥进入版本库
 - 新增函数零配置：只需建目录并写 `index.ts`，部署清单自动同步
 - 源码 `cloudfunctions/*/src` 不进入部署包
