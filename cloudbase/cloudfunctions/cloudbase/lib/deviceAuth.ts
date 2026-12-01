@@ -2,7 +2,7 @@
  * 统一云函数设备鉴权装配：向共享 device-auth 域注入配置与存储，提供配对、会话与校验能力。
  * 复用约定：本文件只做依赖装配与方法转发，不实现配对、会话或验签；账号提示只读取平台登记状态。
  * 关键约束：数据库句柄惰性初始化，导入模块时不读取环境变量；会话校验复用同一档案缓存，
- * 云开发信息端点只授予 cloudbase/info 动作，不接触任何密钥原文。
+ * 云开发信息端点只授予 cloudbase.info 动作，不接触任何密钥原文。
  */
 import { defaultActions, getConfig } from './config'
 import { createStore } from './store'
@@ -87,7 +87,7 @@ export function verifyCloudbaseInfoSession(
 ): Promise<Awaited<ReturnType<DeviceAuthVerification['verifySessionRequest']>>> {
     return getInfoVerification(config).verifySessionRequest({
         sessionToken,
-        action: 'cloudbase/info',
+        action: 'cloudbase.info',
         account: null,
     })
 }

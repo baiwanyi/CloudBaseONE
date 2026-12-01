@@ -69,7 +69,7 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 |------|------|------|------|
 | `CLOUDBASE_ENV_ID` | 是 | — | 环境 ID；构建期展开进函数环境变量，运维脚本手工设置 |
 | `CLOUDBASE_APIKEY` | 是 | — | 服务端 API Key，注入后作为 SDK 的 `accessKey`；平台不向函数注入临时凭据，数据库访问全靠它 |
-| `TENCENTCLOUD_REGION` | 是 | — | 地域；Web 函数是长驻进程，SDK 无法从事件推断，必须显式注入 |
+| `CLOUDBASE_REGION` | 是 | — | 地域；Web 函数是长驻进程，SDK 无法从事件推断，必须显式注入（SCF 保留 `TENCENTCLOUD_*` 前缀，故不用该名） |
 | `CLOUDBASE_MASTER_KEY` | 是 | — | 32 字节 base64（`openssl rand -base64 32`） |
 | `CLOUDBASE_MASTER_KEY_NEXT` | 否 | — | 轮换期的新密钥，解密时按「当前 → 下一个」顺序尝试 |
 | `CLOUDBASE_OPS_MODE` | 否 | false | **仅管理端脚本**：置 1 时才读取 `TENCENTCLOUD_SECRETID/SECRETKEY` 以在环境外直连数据库 |

@@ -10,8 +10,9 @@
  * 复用约定：依赖闭包、目录治理、env 解析与动作快照分别落在 scripts/build/lib/ 下，
  * 本文件只保留「扫描函数 → 构建 → 写配置」主流程，便于单测与复用。
  * 关键约束：SDK 因 createRequire(import.meta.url) 无法内联，保持 external，由依赖闭包补依赖树；
- * envVariables 出现未展开的 {{env.*}} 模板即判定构建失败；同名依赖解析到不同真实路径直接失败；
- * 根配置不写 envVariables，避免模板字面量上云或真实密钥进版本库。
+ * 配置出现未展开的 {{env.*}} 模板即判定构建失败；同名依赖解析到不同真实路径直接失败；
+ * 配置一律以 process.env 赋值注入产物 banner，cloudbaserc.json 不带 envVariables
+ * （CLI 3.9.5 经该字段部署会触发平台保留环境变量校验），真实密钥只在 .env 与产物中，不进版本库。
  */
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -41,6 +42,9 @@ const rootRequire = createRequire(path.join(projectRoot, 'package.json'))
 /** 不打进 bundle、由 node_modules 承载的运行时依赖：与下方 esbuild external 保持一致 */
 const externalPackages = ['@cloudbase/js-sdk']
 
+/** 需经 gateway.routes 声明式建路由的函数：当前全部为 Web 函数，首次部署的 --httpFn 已自动建路由，故为空 */
+const SCF_ROUTE_BINDINGS = {}
+
 /** 所有函数共用的运行参数 */
 const functionDefaults = {
     timeout: 60,
@@ -53,7 +57,7 @@ const functionDefaults = {
     ignore: ['*.map'],
     envVariables: {
         // 只注入必须显式提供的参数；其它可选参数由代码默认值生效。
-        TENCENTCLOUD_REGION: '{{env.TENCENTCLOUD_REGION}}',
+        CLOUDBASE_REGION: '{{env.CLOUDBASE_REGION}}',
         CLOUDBASE_ENV_ID: '{{env.CLOUDBASE_ENV_ID}}',
         CLOUDBASE_APIKEY: '{{env.CLOUDBASE_APIKEY}}',
         CLOUDBASE_MASTER_KEY: '{{env.CLOUDBASE_MASTER_KEY}}',
@@ -69,14 +73,14 @@ const functionDefaults = {
 const functionEnvAllowList = {
     health: ['CLOUDBASE_MASTER_KEY', 'CLOUDBASE_MASTER_KEY_NEXT'],
     cloudbase: [
-        'TENCENTCLOUD_REGION',
+        'CLOUDBASE_REGION',
         'CLOUDBASE_ENV_ID',
         'CLOUDBASE_APIKEY',
         'CLOUDBASE_MASTER_KEY',
         'CLOUDBASE_MASTER_KEY_NEXT',
     ],
     wechat: [
-        'TENCENTCLOUD_REGION',
+        'CLOUDBASE_REGION',
         'CLOUDBASE_ENV_ID',
         'CLOUDBASE_APIKEY',
         'CLOUDBASE_MASTER_KEY',
@@ -120,6 +124,25 @@ for (const functionName of functionNames) {
     mkdirSync(deployDir, { recursive: true })
     const bundlePath = path.join(deployDir, 'index.js')
 
+    // 配置展开必须完整：残留模板会把字面量带进产物，导致函数启动即配置非法。
+    const { values: expandedEnvVariables, unresolvedKeys } = buildFunctionEnvVariables(
+        functionDefaults.envVariables,
+        functionEnvAllowList[functionName],
+        expandEnv,
+    )
+    if (unresolvedKeys.length > 0) {
+        throw new Error(
+            `[build] ${functionName}/ 存在未展开的环境变量模板：${unresolvedKeys.join('、')}；请在 .env 中补齐后重试`,
+        )
+    }
+
+    // CLI 3.9.5 通过 cloudbaserc.json 的 envVariables 部署会触发平台「保留环境变量不可修改」错误，
+    // 故配置改由构建期以 process.env 赋值注入产物；cloudbaserc.json 不再声明 envVariables。
+    const envInjection = Object.entries(expandedEnvVariables)
+        .map(([key, value]) => `process.env[${JSON.stringify(key)}]=${JSON.stringify(value)};`)
+        .join('')
+    const bundleBanner = `/* runtime-manifest:${manifestHash} */\n${envInjection}\n`
+
     await build({
         absWorkingDir: path.join(functionsRoot, functionName),
         entryPoints: ['index.ts'],
@@ -134,7 +157,7 @@ for (const functionName of functionNames) {
         keepNames: true,
         legalComments: 'none',
         external: externalPackages,
-        banner: { js: `/* runtime-manifest:${manifestHash} */\n` },
+        banner: { js: bundleBanner },
         logLevel: 'info',
     })
     const indexGzip = measureGzip(bundlePath)
@@ -158,7 +181,7 @@ for (const functionName of functionNames) {
             keepNames: true,
             legalComments: 'none',
             external: externalPackages,
-            banner: { js: `/* runtime-manifest:${manifestHash} */\n` },
+            banner: { js: bundleBanner },
             logLevel: 'info',
         })
         const bootstrapPath = path.join(functionsRoot, functionName, 'scf_bootstrap')
@@ -185,18 +208,9 @@ for (const functionName of functionNames) {
         }
     }
 
-    // 配置展开必须完整：残留模板会把字面量写进云端环境变量，导致函数启动即配置非法
-    const { values: expandedEnvVariables, unresolvedKeys } = buildFunctionEnvVariables(
-        functionDefaults.envVariables,
-        functionEnvAllowList[functionName],
-        expandEnv,
+    const functionDefaultsForConfig = Object.fromEntries(
+        Object.entries(functionDefaults).filter(([key]) => key !== 'envVariables'),
     )
-    if (unresolvedKeys.length > 0) {
-        throw new Error(
-            `[build] ${functionName}/ 存在未展开的环境变量模板：${unresolvedKeys.join('、')}；请在 .env 中补齐后重试`,
-        )
-    }
-
     writeFileSync(path.join(deployDir, 'package.json'), manifestTextOf(`${functionName}-deploy`))
     writeFileSync(
         path.join(deployDir, 'cloudbaserc.json'),
@@ -206,8 +220,7 @@ for (const functionName of functionNames) {
             functions: [{
                 name: functionName,
                 handler: 'index.main',
-                ...functionDefaults,
-                envVariables: expandedEnvVariables,
+                ...functionDefaultsForConfig,
             }],
         }, null, 4)}\n`,
     )
@@ -219,11 +232,15 @@ for (const functionName of functionNames) {
     )
 }
 
-// 根目录 cloudbaserc.json：仅声明函数清单（供声明式部署与工具读取）。
-// Web 函数的访问路径由首次部署的 `--httpFn --path` 自动创建，这里不再重复声明路由：
-// 两套机制并存会把已建好的 WEB_SCF 路由改写成 SCF 并关闭路径透传，导致函数只能收到空事件。
+// 根目录 cloudbaserc.json：声明函数清单与统一函数的网关路由（供声明式部署与工具读取）。
+// Web 函数（health/wechat）的访问路径由首次部署的 `--httpFn --path` 自动创建，不在此重复声明；
+// 统一函数（cloudbase）是 Event 形态，其 /cloudbase 路由改由 gateway.routes 声明式创建，
+// 因为 CLI 3.9.5 的 routes add 已拒绝在通配域名 * 下手工新建路由。
 // 根配置不承载 envVariables：展开值会把真实主密钥带进版本库，模板又会被声明式部署当作字面量，
 // 环境变量统一由 dist/<函数名>/cloudbaserc.json（构建期展开、不入版本库）提供。
-const config = buildRootConfig({ envId: expandedEnvId, functionNames, functionDefaults })
+const gatewayRoutes = Object.entries(SCF_ROUTE_BINDINGS).flatMap(([name, paths]) =>
+    paths.map((routePath) => ({ path: routePath, target: `function:${name}` })),
+)
+const config = buildRootConfig({ envId: expandedEnvId, functionNames, functionDefaults, gatewayRoutes })
 writeFileSync(configPath, `${JSON.stringify(config, null, 4)}\n`, 'utf8')
 console.log(`[build] cloudbaserc.json 已生成，包含 ${functionNames.length} 个函数`)

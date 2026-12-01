@@ -116,9 +116,10 @@ function verifyOne(functionName, options) {
     const nodeModulesIgnored = ignoreRules.some((rule) => String(rule).includes('node_modules'))
     push('node_modules 未被 ignore', !nodeModulesIgnored, nodeModulesIgnored ? `ignore 含 ${ignoreRules.join('、')}` : `ignore=${ignoreRules.join('、') || '空'}`)
 
-    const envVariables = functionEntry?.['envVariables'] ?? {}
-    const unresolvedEnvKeys = Object.keys(envVariables).filter((key) => String(envVariables[key]).includes('{{env.'))
-    push('环境变量无模板残留', unresolvedEnvKeys.length === 0, unresolvedEnvKeys.length === 0 ? `${Object.keys(envVariables).length} 项均已展开` : `残留：${unresolvedEnvKeys.join('、')}`)
+    const hasConfigEnvVariables = functionEntry?.['envVariables'] !== undefined
+    push('配置未走 envVariables', !hasConfigEnvVariables, hasConfigEnvVariables ? 'cloudbaserc.json 含 envVariables，CLI 部署会报保留变量错误' : '配置已注入产物 banner')
+    const hasUnresolvedTemplate = bundleText.includes('{{env.')
+    push('环境变量无模板残留', !hasUnresolvedTemplate, hasUnresolvedTemplate ? '产物含未展开的 {{env.*}} 模板' : '产物配置均已展开')
 
     const envId = typeof cloudbaseConfig.envId === 'string' ? cloudbaseConfig.envId : ''
     const envIdReady = envId !== '' && !envId.startsWith('{{')

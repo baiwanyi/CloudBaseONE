@@ -97,7 +97,7 @@
 | `CLOUDBASE_MASTER_KEY` | 无 | 必填，32 字节 base64，加解密所有敏感字段 |
 | `CLOUDBASE_ENV_ID` | `null` | 运维模式必填；仓库层数据库访问时强制要求 |
 | `CLOUDBASE_APIKEY` | `null` | 服务端 API Key；缺失不触发启动错误，但实际数据库调用会失败 |
-| `TENCENTCLOUD_REGION` | `null` | 长驻进程无法从事件推断地域，需显式注入 |
+| `CLOUDBASE_REGION` | `null` | 长驻进程无法从事件推断地域，需显式注入（SCF 保留 `TENCENTCLOUD_*` 前缀，故不用该名） |
 | `CLOUDBASE_MASTER_KEY_NEXT` | `null` | 轮换期旧密钥，解密先新后旧 |
 | `CLOUDBASE_SIGNATURE_WINDOW` | `300` | 签名时间窗（秒） |
 | `CLOUDBASE_CLIENT_IP_FIELD` | `null` | 网关注入来源 IP 的字段名 |

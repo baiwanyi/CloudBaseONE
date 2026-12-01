@@ -61,7 +61,7 @@ export function getConfig(): CloudbaseFunctionConfig {
     }
     return {
         envId,
-        region: readString('TENCENTCLOUD_REGION'),
+        region: readString('CLOUDBASE_REGION'),
         apiKey: readString('CLOUDBASE_APIKEY'),
         masterKeys: readMasterKeys(),
         signatureWindowSeconds,

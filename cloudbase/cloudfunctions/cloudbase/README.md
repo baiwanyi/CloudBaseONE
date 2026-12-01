@@ -51,7 +51,7 @@ tcb -e <envId> fn invoke cloudbase --params '{"action":"pairingCode.issue","grou
 - `CLOUDBASE_APIKEY`：服务端 API Key，数据库访问凭证
 - `CLOUDBASE_MASTER_KEY`：主密钥，必填
 - `CLOUDBASE_MASTER_KEY_NEXT`：轮换期旧主密钥，可选
-- `TENCENTCLOUD_REGION`：地域，可选
+- `CLOUDBASE_REGION`：地域，可选（SCF 保留 `TENCENTCLOUD_*` 前缀，故不用该名）
 - `CLOUDBASE_SIGNATURE_WINDOW`：签名时间窗，默认 300 秒
 - `CLOUDBASE_CLIENT_IP_FIELD`：网关注入的来源 IP 字段，可选
 

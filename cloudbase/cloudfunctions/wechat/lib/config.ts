@@ -151,7 +151,7 @@ export function getConfig(): ProxyConfig {
     }
     cachedConfig = Object.freeze({
         envId,
-        region: readString('TENCENTCLOUD_REGION'),
+        region: readString('CLOUDBASE_REGION'),
         // 服务端 API Key：云函数内平台不注入临时凭据，数据库访问必须依赖它
         apiKey: readString('CLOUDBASE_APIKEY'),
         masterKeys: readMasterKeys(),

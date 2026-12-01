@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildSignatureCanonical, createDeviceAuthLifecycle, createDeviceAuthVerification, DEVICE_AUTH_COLLECTIONS, encryptSecret, resetFailureTable } from '../../../cloudbase/middleware/device'
 import type { ClientRecord, DeviceAuthStore } from '../../../cloudbase/middleware/device'
 import { hmacSha256Hex, randomHex, sha256Hex } from '../../../cloudbase/middleware/device/crypto'
+import { isActionAllowed } from '../../../cloudbase/middleware/device/authorization'
 
 const CLIENT_ID = 'dev-a1b2c3'
 const DEVICE_ID = 'device-a1b2c3'
@@ -215,5 +216,12 @@ describe('会话活跃时间', () => {
         })
         await Promise.resolve()
         expect(updateDoc).not.toHaveBeenCalled()
+    })
+})
+
+describe('动作授权命名', () => {
+    it('cloudbase.* 授权点分动作 cloudbase.info，但不授权斜杠路径 cloudbase/info', () => {
+        expect(isActionAllowed(['cloudbase.*'], 'cloudbase.info')).toBe(true)
+        expect(isActionAllowed(['cloudbase.*'], 'cloudbase/info')).toBe(false)
     })
 })

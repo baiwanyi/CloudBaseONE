@@ -47,7 +47,7 @@ function getService(): DatabaseService {
     if (config.envId === null) {
         throw new ConfigMissingError('CLOUDBASE_ENV_ID')
     }
-    // Web 函数进程内无法稳定推断地域，注入了 TENCENTCLOUD_REGION 时显式传入
+    // Web 函数进程内无法稳定推断地域，注入了 CLOUDBASE_REGION 时显式传入
     const app = CloudBaseApp.getInstance({
         env: config.envId,
         ...(config.region === null ? {} : { region: config.region }),
