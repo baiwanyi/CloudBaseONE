@@ -52,25 +52,12 @@ const functionDefaults = {
     // 只排除 sourcemap：node_modules 必须随包上传，不能再被 ignore 掉
     ignore: ['*.map'],
     envVariables: {
-        // Web 函数是长驻进程，SDK 无法从事件上下文推断地域，必须显式注入
+        // 只注入必须显式提供的参数；其它可选参数由代码默认值生效。
         TENCENTCLOUD_REGION: '{{env.TENCENTCLOUD_REGION}}',
         CLOUDBASE_ENV_ID: '{{env.CLOUDBASE_ENV_ID}}',
         CLOUDBASE_APIKEY: '{{env.CLOUDBASE_APIKEY}}',
         CLOUDBASE_MASTER_KEY: '{{env.CLOUDBASE_MASTER_KEY}}',
         CLOUDBASE_MASTER_KEY_NEXT: '{{env.CLOUDBASE_MASTER_KEY_NEXT}}',
-        CLOUDBASE_SIGNATURE_WINDOW: '{{env.CLOUDBASE_SIGNATURE_WINDOW}}',
-        CLOUDBASE_TIMEOUT_MS: '{{env.CLOUDBASE_TIMEOUT_MS}}',
-        WECHAT_UPLOAD_TIMEOUT_MS: '{{env.WECHAT_UPLOAD_TIMEOUT_MS}}',
-        CLOUDBASE_MAX_BODY_BYTES: '{{env.CLOUDBASE_MAX_BODY_BYTES}}',
-        WECHAT_MAX_MEDIA_BYTES: '{{env.WECHAT_MAX_MEDIA_BYTES}}',
-        WECHAT_TOKEN_EARLY_REFRESH_SECONDS: '{{env.WECHAT_TOKEN_EARLY_REFRESH_SECONDS}}',
-        WECHAT_TOKEN_MODE: '{{env.WECHAT_TOKEN_MODE}}',
-        CLOUDBASE_REFRESH_LOCK_TIMEOUT_MS: '{{env.CLOUDBASE_REFRESH_LOCK_TIMEOUT_MS}}',
-        CLOUDBASE_LOG_RETENTION_DAYS: '{{env.CLOUDBASE_LOG_RETENTION_DAYS}}',
-        CLOUDBASE_MAX_ATTEMPTS: '{{env.CLOUDBASE_MAX_ATTEMPTS}}',
-        WECHAT_API_ORIGIN: '{{env.WECHAT_API_ORIGIN}}',
-        CLOUDBASE_CORS_ORIGINS: '{{env.CLOUDBASE_CORS_ORIGINS}}',
-        CLOUDBASE_CLIENT_IP_FIELD: '{{env.CLOUDBASE_CLIENT_IP_FIELD}}',
     },
 }
 
@@ -80,7 +67,21 @@ const functionDefaults = {
  * 未列出的函数注入全部变量。
  */
 const functionEnvAllowList = {
-    health: ['CLOUDBASE_MASTER_KEY', 'CLOUDBASE_MASTER_KEY_NEXT', 'CLOUDBASE_SIGNATURE_WINDOW'],
+    health: ['CLOUDBASE_MASTER_KEY', 'CLOUDBASE_MASTER_KEY_NEXT'],
+    cloudbase: [
+        'TENCENTCLOUD_REGION',
+        'CLOUDBASE_ENV_ID',
+        'CLOUDBASE_APIKEY',
+        'CLOUDBASE_MASTER_KEY',
+        'CLOUDBASE_MASTER_KEY_NEXT',
+    ],
+    wechat: [
+        'TENCENTCLOUD_REGION',
+        'CLOUDBASE_ENV_ID',
+        'CLOUDBASE_APIKEY',
+        'CLOUDBASE_MASTER_KEY',
+        'CLOUDBASE_MASTER_KEY_NEXT',
+    ],
 }
 
 const functionDirs = readdirSync(functionsRoot, { withFileTypes: true })

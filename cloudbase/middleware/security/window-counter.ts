@@ -6,8 +6,7 @@
  * 表必须有容量上限，否则攻击者可用海量随机 key 撑爆实例内存。
  */
 
-/** 默认容量上限：超出后优先清理过期条目，再按最早插入淘汰 */
-const DEFAULT_MAX_ENTRIES = 10_000
+import { DEFAULT_MAX_ENTRIES, evictOldestEntry } from '../bounded-table'
 
 /** 单个键的窗口状态 */
 interface WindowEntry {
@@ -46,10 +45,7 @@ function touchEntry(table: Map<string, WindowEntry>, key: string, maxEntries: nu
             }
         }
         if (table.size >= maxEntries) {
-            const oldest = table.keys().next()
-            if (!oldest.done) {
-                table.delete(oldest.value)
-            }
+            evictOldestEntry(table)
         }
     }
     const created: WindowEntry = { count: 0, windowStart: now }

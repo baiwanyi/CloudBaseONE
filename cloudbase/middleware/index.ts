@@ -1,11 +1,10 @@
 /**
- * 云函数中间件汇总出口：入口工厂、请求解析、统一响应、来源 IP、守卫链与安全原语。
- * 复用约定：新增云函数只需 `import { createHttpFunction } from '<相对路径>/middleware'`，
- * 把业务作用域、守卫与分发入口注入工厂；密码学原语、TTL 缓存、窗口计数、副作用安全执行、
- * 日志脱敏、认证头解析与方法校验统一从这里取用，业务函数不得再各自实现一份。
- * 关键约束：本模块零第三方依赖（仅 node:crypto / Buffer），不得反向 import 任何云函数的
- * lib 或 types——一旦反向依赖，中间件就会把某个函数的业务代码带进其它函数的部署包；
- * 本模块也不读取 process.env，配置一律由业务注入。
+ * 云函数共享层汇总出口：HTTP 传输能力（入口工厂、请求解析、响应、守卫链、安全原语）与
+ * 设备鉴权域（配对、会话、验签、授权）统一从这里取用。
+ * 复用约定：业务函数按相对路径 import 顶层能力或 `middleware/device`；配置由调用方注入，
+ * 设备鉴权依赖的 shared/envelope 仅作类型契约，不读取任何环境变量。
+ * 关键约束：本模块零第三方运行时依赖（仅 node:crypto / Buffer），不引用任何云函数目录；
+ * 设备鉴权的实例级状态（失败计数、锁表）随函数实例隔离，不跨函数共享。
  */
 export { type CompletionInput, createHttpFunction, type HttpFunctionOptions, type ScopeSeed } from './app-factory'
 export { type CacheRead, createTtlCache, type TtlCache, type TtlCacheOptions } from './cache/ttl-cache'

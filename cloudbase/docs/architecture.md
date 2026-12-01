@@ -9,11 +9,14 @@
 cloudbase/
 ├── cloudfunctions/               # 各云函数（目录约定与新增步骤见下文「云函数规范」）
 │   ├── wechat/                   # 业务函数：index.ts + types.ts + lib/*.ts（17 个模块）
-│   └── health/                   # 健康检查：index.ts + server.ts + scf_bootstrap（HTTP 形态）
+│   ├── health/                   # 健康检查：index.ts + server.ts + scf_bootstrap（HTTP 形态）
+│   └── cloudbase/                # 统一函数：设备鉴权路由、配对码签发 Event、云开发信息路由（Event 形态 + 多 SCF 路由）
 ├── skills/cloudfunctions/         # 云函数模板技能：SKILL.md + templates/（registry.json 与模板本体）
 ├── shared/                       # 对外契约层：响应包络、错误归一、结构化请求日志
 ├── dist/                         # 部署产物：<函数名>/{index.js,package.json,cloudbaserc.json,node_modules}，不入版本库
-├── middleware/                   # 云函数共享 HTTP 中间件（源码模块，构建时内联进各函数）
+├── middleware/                   # 共享层（源码模块，构建时内联进各函数）
+│   ├── device/                   # 设备鉴权域：配对、会话、验签、动作授权
+│   └── ...                       # HTTP 传输能力与通用安全原语
 └── scripts/                      # 脚本按功能分组
     ├── build/                    # .env 准备、esbuild 打包、产物自检；内部模块在 build/lib/
     ├── deploy/                   # 逐函数部署（复用 build 的产物自检）
@@ -29,16 +32,17 @@ __tests__/cloudbase/              # 云函数测试统一放在根测试目录�
 
 ## 分层边界
 
-`middleware/` 只做 HTTP 传输（不感知业务包络、不读环境变量），`shared/` 只做跨函数共用能力
-（包络形状、错误归一、结构化日志、契约版本、平台配置探针，无 I/O），业务规则与配置解析留在各函数的
-`lib/`。函数之间不得相互引用，共用能力一律上收到 `shared/`。
+`middleware/` 承载共享 HTTP 传输能力与设备鉴权域（`middleware/device/`，只做配对、会话、
+验签与授权，不感知具体业务），`shared/` 只做跨函数共用能力（包络形状、错误归一、结构化日志、
+契约版本、平台配置探针，无 I/O）。两者都不读取环境变量，业务规则与配置解析留在各函数的 `lib/`。
+函数之间不得相互引用。
 
 > 测试放在根 `__tests__/` 是为了全仓只有一处测试入口；但云函数测试的运行环境与宿主不同
 > （需要 `@cloudbase/js-sdk` 的桩、集成测试需串行），因此仍由 `cloudbase/vitest*.config.mts`
 > 独立运行，根 `vitest.config.mts` 与根 `tsconfig.json` 都排除了 `__tests__/cloudbase/**`。
 
-`middleware/` 是云函数共用的 HTTP 层源码模块（入口工厂、请求解析、统一响应、守卫链、路由表），
-接入方式、选项与依赖说明见 [`../middleware/README.md`](../middleware/README.md)；安全能力的分层边界、
+`middleware/` 是云函数共用的源码模块（HTTP 层入口工厂、请求解析、统一响应、守卫链，以及子目录
+`device/` 的设备鉴权能力），接入方式、选项与依赖说明见 [`../middleware/README.md`](../middleware/README.md)；安全能力的分层边界、
 已落地项与待补强项见 [`middleware-security.md`](./middleware-security.md)。
 
 ## 云函数规范
@@ -50,8 +54,9 @@ __tests__/cloudbase/              # 云函数测试统一放在根测试目录�
 
 | 目录 | 形态 | 职责 | 依赖 |
 |------|------|------|------|
-| `wechat/` | HTTP（Web 函数） | 公众号 API 中转：12 个平台端点 + 57 个业务动作（`/v1/invoke` 单入口） | 数据库、微信上游 |
+| `wechat/` | HTTP（Web 函数） | 公众号 API 中转：12 个平台端点 + 57 个业务动作（`/v1/invoke` 单入口） | 数据库、微信上游、device-auth |
 | `health/` | HTTP（Web 函数） | 独立健康检查：`GET /health`，报存活、配置就绪与契约版本 | 无数据库，不引用其它函数 |
+| `cloudbase/` | Event（普通云函数，单条 SCF 网关路由 `/cloudbase`） | 统一入口：`/cloudbase/device/auth.*` 设备鉴权、`GET /cloudbase/info` 用量查询、`action: pairingCode.issue` 签发配对码 | 数据库、TCB 管理 API、device-auth |
 
 模板不在本目录：`skills/cloudfunctions/templates/<模板 id>/` 存放模板本体，`skills/cloudfunctions/templates/registry.json` 是注册表，
 统一由 `scripts/template/template.mjs` 生成与校验（见下文「模板管理」与 [`../skills/cloudfunctions/SKILL.md`](../skills/cloudfunctions/SKILL.md)）。
@@ -62,13 +67,15 @@ __tests__/cloudbase/              # 云函数测试统一放在根测试目录�
 
 | 层 | 位置 | 放什么 | 不放什么 |
 |----|------|--------|----------|
-| HTTP 传输层 | `middleware/` | 事件归一、请求解析、统一响应头、守卫链、安全原语 | 业务包络、业务错误码、任何 `process.env` 读取 |
+| 共享能力层 | `middleware/`（顶层） | 事件归一、请求解析、统一响应头、守卫链、安全原语 | 业务包络、业务错误码、任何 `process.env` 读取 |
 | 对外契约层 | `shared/` | 六字段包络、错误归一器、结构化日志、契约版本、平台配置探针、构建期动作数量快照 | 业务规则、I/O、配置解析 |
+| 设备鉴权层 | `middleware/device/` | 配对码、设备凭据、会话轮换、签名验签、会话授权 | 具体业务动作、环境变量读取、函数间引用 |
 | 函数自身 | `cloudfunctions/<函数名>/` | 配置解析（唯一读 env 的地方）、存储访问、业务规则、动作表 | 重复实现中间件已有的能力 |
 
 `middleware` 与 `shared` **不得反向 import 任何函数模块**；**函数之间不得相互引用**——需要跨函数
-共用的能力一律上收到 `shared/`（契约版本 `shared/contract.ts`、平台配置探针 `shared/config-probe.ts`）；
-确实无法共享的字段直接从响应里移除。该约束由 `check:standards` 的「函数间隔离」项自动校验。
+共用的传输与鉴权能力放进 `middleware/`，纯契约放进 `shared/`（契约版本 `shared/contract.ts`、
+平台配置探针 `shared/config-probe.ts`）；确实无法共享的字段直接从响应里移除。该约束由 `check:standards`
+的「函数间隔离」项自动校验。
 
 **跨函数共享用构建期快照**：需要其它函数的数据（如 `wechat` 的动作数量）不通过 import 共享，而是由
 `build-functions.mjs` 在构建期读取源表后生成 `shared/action-manifest.ts`，**只导出动作数量**（清单本身

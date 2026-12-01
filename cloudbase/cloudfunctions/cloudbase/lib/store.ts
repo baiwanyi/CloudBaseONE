@@ -1,0 +1,171 @@
+/**
+ * 统一云函数存储适配：为配对码、设备档案、会话、nonce 与用量快照提供唯一数据库访问面。
+ * 复用约定：数据库实例来自 cloudbase/sdk，客户端档案缓存来自 middleware，动作签名与共享域一致。
+ * 关键约束：环境变量只在 lib/config.ts 读取；文档不存在返回 null，连接失败上抛由入口归一；
+ * 用量快照集合名是对外缓存契约，变更须同步前端轮询口径。
+ */
+import type { CacheReadResult, ClientRecord, DeviceAuthStore, QueryOptions } from '../../../middleware/device'
+import type { CloudbaseFunctionConfig } from './config'
+import { createTtlCache, isRecord } from '../../../middleware'
+import { DEVICE_AUTH_COLLECTIONS } from '../../../middleware/device'
+import { CloudBaseApp, DatabaseService } from '../../../sdk'
+
+/** 用量快照集合 */
+export const USAGE_CACHE_COLLECTION = 'zhai_cloudbase_info'
+
+/** 客户端档案缓存 60 秒 */
+const CLIENT_CACHE_TTL_MS = 60_000
+
+/** 文档服务单例 */
+let databaseService: DatabaseService | null = null
+
+/** 取数据库服务：凭据由统一配置注入 */
+function getService(config: CloudbaseFunctionConfig): DatabaseService {
+    if (databaseService !== null) return databaseService
+    const app = CloudBaseApp.getInstance({
+        env: config.envId,
+        ...(config.region === null ? {} : { region: config.region }),
+        ...(config.apiKey === null ? {} : { accessKey: config.apiKey }),
+    })
+    databaseService = new DatabaseService(app)
+    return databaseService
+}
+
+/** 仅供测试重置数据库句柄 */
+export function resetDatabaseHandle(): void {
+    databaseService = null
+}
+
+/** 判断主键冲突 */
+function isDuplicateKeyError(error: unknown): boolean {
+    const message = error instanceof Error ? `${error.name} ${error.message}`.toUpperCase() : ''
+    return message.includes('DUPLICATE') || message.includes('ALREADY') || message.includes('PRIMARY KEY')
+}
+
+/** 判断文档不存在 */
+function isNotFoundError(error: unknown): boolean {
+    const message = error instanceof Error ? `${error.name} ${error.message}`.toUpperCase() : ''
+    return message.includes('NOT FOUND') || message.includes('NOT_FOUND') || message.includes('DOCUMENT_NOT_EXIST')
+}
+
+/** 收窄客户端档案 */
+function toClientRecord(raw: Record<string, unknown>): ClientRecord | null {
+    const id = raw['_id']
+    const secretCipher = raw['secretCipher']
+    const actions = raw['actions']
+    const accounts = raw['accounts']
+    const status = raw['status']
+    const role = raw['role']
+    if (
+        typeof id !== 'string' ||
+        typeof secretCipher !== 'string' ||
+        !Array.isArray(actions) ||
+        !actions.every((item) => typeof item === 'string') ||
+        !Array.isArray(accounts) ||
+        !accounts.every((item) => typeof item === 'string') ||
+        (status !== 'active' && status !== 'disabled') ||
+        (role !== 'owner' && role !== 'member')
+    ) {
+        return null
+    }
+    const dailyQuota = isRecord(raw['dailyQuota']) ? raw['dailyQuota'] : {}
+    return {
+        _id: id,
+        deviceId: typeof raw['deviceId'] === 'string' ? raw['deviceId'] : id,
+        group: typeof raw['group'] === 'string' ? raw['group'] : 'home',
+        role,
+        deviceName: typeof raw['deviceName'] === 'string' ? raw['deviceName'] : id,
+        status,
+        secretCipher,
+        secretCipherNext: typeof raw['secretCipherNext'] === 'string' ? raw['secretCipherNext'] : null,
+        actions,
+        accounts,
+        qps: typeof raw['qps'] === 'number' ? raw['qps'] : 5,
+        burst: typeof raw['burst'] === 'number' ? raw['burst'] : 10,
+        dailyQuota: {
+            read: typeof dailyQuota['read'] === 'number' ? dailyQuota['read'] : 0,
+            write: typeof dailyQuota['write'] === 'number' ? dailyQuota['write'] : 0,
+            upload: typeof dailyQuota['upload'] === 'number' ? dailyQuota['upload'] : 0,
+            publish: typeof dailyQuota['publish'] === 'number' ? dailyQuota['publish'] : 0,
+        },
+        createdAt: typeof raw['createdAt'] === 'number' ? raw['createdAt'] : 0,
+        lastSeenAt: typeof raw['lastSeenAt'] === 'number' ? raw['lastSeenAt'] : null,
+    }
+}
+
+/** 构造统一存储适配器 */
+export function createStore(config: CloudbaseFunctionConfig): DeviceAuthStore {
+    const clientCache = createTtlCache<ClientRecord>(CLIENT_CACHE_TTL_MS)
+    const service = (): DatabaseService => getService(config)
+
+    async function getDoc(collection: string, id: string): Promise<Record<string, unknown> | null> {
+        try {
+            const result = await service().collection(collection).doc(id).get()
+            return result.data[0] ?? null
+        } catch (error) {
+            if (isNotFoundError(error)) return null
+            throw error
+        }
+    }
+
+    async function queryDocs(collection: string, condition: Record<string, unknown>, options: QueryOptions): Promise<Record<string, unknown>[]> {
+        let query = service().collection(collection).where(condition)
+        if (options.orderByField !== undefined) query = query.orderBy(options.orderByField, options.orderDirection ?? 'desc')
+        if (options.skip !== undefined) query = query.skip(options.skip)
+        const page = await query.limit(options.limit).get()
+        return page.data
+    }
+
+    async function setDoc(collection: string, id: string, data: Record<string, unknown>): Promise<void> {
+        await service().collection(collection).doc(id).set(data)
+    }
+
+    async function insertDoc(collection: string, id: string, data: Record<string, unknown>): Promise<boolean> {
+        try {
+            await service().collection(collection).add({ ...data, _id: id })
+            return true
+        } catch (error) {
+            if (isDuplicateKeyError(error)) return false
+            throw error
+        }
+    }
+
+    async function updateDoc(collection: string, id: string, patch: Record<string, unknown>): Promise<number> {
+        const result = await service().collection(collection).doc(id).update({ $set: patch })
+        return result.updated
+    }
+
+    async function updateWhere(collection: string, condition: Record<string, unknown>, patch: Record<string, unknown>): Promise<number> {
+        const result = await service().collection(collection).where(condition).update({ $set: patch })
+        return result.updated
+    }
+
+    async function getClient(clientId: string): Promise<CacheReadResult<ClientRecord>> {
+        const cached = clientCache.read(clientId)
+        if (cached.fresh !== null) return { record: cached.fresh, isDegraded: false }
+        try {
+            const raw = await getDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId)
+            const record = raw === null ? null : toClientRecord(raw)
+            if (record === null) {
+                clientCache.invalidate(clientId)
+                return { record: null, isDegraded: false }
+            }
+            clientCache.set(clientId, record)
+            return { record, isDegraded: false }
+        } catch {
+            if (cached.stale !== null) return { record: cached.stale, isDegraded: true }
+            throw new Error('读取设备档案失败')
+        }
+    }
+
+    return {
+        getDoc,
+        queryDocs,
+        setDoc,
+        insertDoc,
+        updateDoc,
+        updateWhere,
+        getClient,
+        invalidateClientCache: (clientId: string): void => clientCache.invalidate(clientId),
+    }
+}

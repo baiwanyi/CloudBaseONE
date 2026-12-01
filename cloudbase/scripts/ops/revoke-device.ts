@@ -4,9 +4,9 @@
  * 关键约束：只影响目标设备，其它设备与会话不受影响；运行后写一条审计事件。
  * 运行方式：`pnpm --dir cloudbase exec tsx scripts/ops/revoke-device.ts <clientId>`
  */
+import { disableClient } from '../../cloudfunctions/cloudbase/lib/deviceAuth'
 import { createRequestId } from '../../cloudfunctions/wechat/lib/crypto'
 import { logEvent } from '../../cloudfunctions/wechat/lib/logger'
-import { disableClient } from '../../cloudfunctions/wechat/lib/session'
 
 const clientId = process.argv[2]
 

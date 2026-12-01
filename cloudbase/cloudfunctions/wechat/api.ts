@@ -1,18 +1,17 @@
 /**
- * API 接口契约层：声明平台对外端点的方法、鉴权、入参与响应的运行时可读元数据。
+ * API 接口契约层：声明公众号云函数对外端点的方法、鉴权、入参与响应的运行时可读元数据。
  * 复用约定：路径与前缀一律引用 endpoints.ts；运行期只消费 path / match / methods 三项（供入口方法
  * 白名单校验），auth / request / response / description 是人工维护的接口说明，运行时不读取。
- * 关键约束：契约表是只读元数据，新增端点须同步登记；改 path / methods 等同破坏性升级，改说明字段
- * 不影响行为但须随实现同步，否则会与实现漂移；前缀端点按 startsWith 匹配，未知路径返回空方法集
- * 由入口转 404，不得放宽为默认放行。
+ * 关键约束：契约表是只读元数据，新增端点须同步登记；改 path / methods 等同破坏性升级；设备鉴权端点
+ * 由统一 `cloudbase` 云函数承载，本表不得再登记配对、会话或设备管理路径。
  */
 import { ENDPOINTS } from './lib/endpoints'
 
 /** HTTP 方法：与入口 assertMethodAllowed 的口径一致 */
 export type ApiMethod = 'GET' | 'POST' | 'DELETE'
 
-/** 鉴权模式：none 为配对入口，signature 为 A 类签名，session 为 B 类会话，owner 追加角色校验 */
-export type ApiAuthMode = 'none' | 'signature' | 'session' | 'owner'
+/** 鉴权模式：公众号业务端点只使用 session 或 owner */
+export type ApiAuthMode = 'session' | 'owner'
 
 /** 参数所在位置 */
 export type ApiParamLocation = 'path' | 'query' | 'body' | 'file' | 'header'
@@ -39,79 +38,6 @@ export interface ApiEndpointContract {
 
 /** 全部对外端点契约：顺序为精确端点在前、前缀端点紧随其后 */
 export const API_CONTRACTS: readonly ApiEndpointContract[] = [
-    {
-        name: 'pair',
-        path: ENDPOINTS.pair,
-        match: 'exact',
-        methods: ['POST'],
-        auth: 'none',
-        request: [
-            { name: 'pairingCode', location: 'body', required: true, description: '一次性配对码' },
-            { name: 'deviceName', location: 'body', required: true, description: '设备显示名' },
-        ],
-        response: ['clientId', 'clientSecret', 'accountHints'],
-        description: '用配对码换取设备凭据，配对码一次性使用',
-    },
-    {
-        name: 'session',
-        path: ENDPOINTS.session,
-        match: 'exact',
-        methods: ['POST'],
-        auth: 'signature',
-        request: [
-            { name: 'x-wx-client-id', location: 'header', required: true, description: '设备标识' },
-            { name: 'x-wx-timestamp', location: 'header', required: true, description: '秒级时间戳' },
-            { name: 'x-wx-nonce', location: 'header', required: true, description: '一次性随机串' },
-            { name: 'x-wx-signature', location: 'header', required: true, description: '请求签名' },
-        ],
-        response: ['sessionToken', 'sessionExpiresIn', 'refreshToken', 'refreshExpiresIn'],
-        description: '签名验签通过后签发会话与刷新令牌',
-    },
-    {
-        name: 'refresh',
-        path: ENDPOINTS.refresh,
-        match: 'exact',
-        methods: ['POST'],
-        auth: 'signature',
-        request: [
-            { name: 'refreshToken', location: 'body', required: true, description: '刷新令牌，轮换后立即作废' },
-        ],
-        response: ['sessionToken', 'sessionExpiresIn', 'refreshToken', 'refreshExpiresIn'],
-        description: '轮换刷新令牌并签发新会话，重用旧值将吊销该设备全部会话',
-    },
-    {
-        name: 'logout',
-        path: ENDPOINTS.logout,
-        match: 'exact',
-        methods: ['POST'],
-        auth: 'session',
-        request: [{ name: 'authorization', location: 'header', required: true, description: 'Bearer 会话令牌' }],
-        response: ['revoked'],
-        description: '吊销当前会话，不影响其它窗口与设备',
-    },
-    {
-        name: 'devices',
-        path: ENDPOINTS.devices,
-        match: 'exact',
-        methods: ['GET'],
-        auth: 'session',
-        request: [
-            { name: 'limit', location: 'query', required: false, description: '每页条数' },
-            { name: 'cursor', location: 'query', required: false, description: 'lastSeenAt 游标' },
-        ],
-        response: ['devices', 'cursor'],
-        description: '列出本设备组内的客户端及在线会话数',
-    },
-    {
-        name: 'device',
-        path: ENDPOINTS.devicesPrefix,
-        match: 'prefix',
-        methods: ['DELETE'],
-        auth: 'session',
-        request: [{ name: 'clientId', location: 'path', required: true, description: '待吊销的客户端标识' }],
-        response: ['revokedClientId'],
-        description: '吊销同组内指定客户端并停用其全部会话',
-    },
     {
         name: 'accountsSync',
         path: ENDPOINTS.accountsSync,

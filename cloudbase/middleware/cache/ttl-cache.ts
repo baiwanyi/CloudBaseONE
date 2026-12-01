@@ -6,8 +6,7 @@
  * Map 必须有容量上限，否则攻击者可用海量随机键撑爆实例内存。
  */
 
-/** 默认容量上限：超出后按最久未使用（LRU）淘汰 */
-const DEFAULT_MAX_ENTRIES = 10_000
+import { DEFAULT_MAX_ENTRIES, evictOldestEntry } from '../bounded-table'
 
 /** 缓存读取结果：hit 表示命中且未过期，stale 是保留的最后一次值（即使已过期） */
 export interface CacheRead<T> {
@@ -55,10 +54,7 @@ export function createTtlCache<T>(ttlMs: number, options: TtlCacheOptions = {}):
         if (table.has(key) || table.size < maxEntries) {
             return
         }
-        const oldest = table.keys().next()
-        if (!oldest.done) {
-            table.delete(oldest.value)
-        }
+        evictOldestEntry(table)
     }
 
     return {
@@ -68,6 +64,9 @@ export function createTtlCache<T>(ttlMs: number, options: TtlCacheOptions = {}):
                 return { hit: false, fresh: null, stale: null }
             }
             if (entry.expiresAt > Date.now()) {
+                // 读命中即上移到 Map 末尾，使淘汰顺序反映真实使用频率
+                table.delete(key)
+                table.set(key, entry)
                 return { hit: true, fresh: entry.value, stale: entry.value }
             }
             return { hit: false, fresh: null, stale: entry.value }

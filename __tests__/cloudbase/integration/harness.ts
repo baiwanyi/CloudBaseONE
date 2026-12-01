@@ -6,7 +6,8 @@
  * 清理只针对本夹具生成的标识，不做全表扫描删除。
  */
 import type { AccountRecord, ClientRecord } from '../../../cloudbase/cloudfunctions/wechat/types'
-import { resetFailureTable } from '../../../cloudbase/cloudfunctions/wechat/lib/authentication'
+import { resetFailureTable } from '../../../cloudbase/middleware/device'
+import { resetDatabaseHandle as resetDeviceAuthDatabaseHandle } from '../../../cloudbase/cloudfunctions/cloudbase/lib/store'
 import { resetCircuitCache } from '../../../cloudbase/cloudfunctions/wechat/lib/circuit'
 import { getPrimaryMasterKey, resetConfigCache } from '../../../cloudbase/cloudfunctions/wechat/lib/config'
 import { encryptSecret, randomHex } from '../../../cloudbase/cloudfunctions/wechat/lib/crypto'
@@ -39,6 +40,7 @@ export function applyTestConfig(mockOrigin: string): void {
     process.env['WECHAT_TOKEN_MODE'] = 'standard'
     resetConfigCache()
     resetDatabaseHandle()
+    resetDeviceAuthDatabaseHandle()
 }
 
 /** 生成唯一后缀，避免用例之间相互覆盖 */
@@ -138,4 +140,5 @@ export function resetRuntimeState(): void {
     resetLogQueue()
     resetConfigCache()
     resetDatabaseHandle()
+    resetDeviceAuthDatabaseHandle()
 }

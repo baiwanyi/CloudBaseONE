@@ -6,6 +6,7 @@
  * IPv4-mapped 地址），解析失败返回 null，由调用方决定「未知来源」的处置策略。
  */
 
+import { isIP } from 'node:net'
 import { isRecord } from '../guards'
 
 /** 网关可能注入来源 IP 的候选字段，按优先级从高到低 */
@@ -45,7 +46,7 @@ export function normalizeIp(raw: string): string | null {
     const mapped = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i.exec(withoutZone)
     const candidate = mapped?.[1] ?? withoutZone
     if (candidate.includes(':')) {
-        return /^[0-9a-fA-F:.]+$/.test(candidate) ? candidate.toLowerCase() : null
+        return isIP(candidate) === 6 ? candidate.toLowerCase() : null
     }
     return normalizeIpv4(candidate)
 }

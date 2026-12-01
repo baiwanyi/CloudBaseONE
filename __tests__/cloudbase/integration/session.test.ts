@@ -13,16 +13,16 @@ import {
     trackForCleanup,
     uniqueSuffix,
 } from './harness'
-import { verifySessionRequest } from '../../../cloudbase/cloudfunctions/wechat/lib/authentication'
 import { sha256Hex } from '../../../cloudbase/cloudfunctions/wechat/lib/crypto'
+import { COLLECTIONS, getDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 import {
     createSession,
     disableClient,
     issuePairingCode,
     pairDevice,
     refreshSession,
-} from '../../../cloudbase/cloudfunctions/wechat/lib/session'
-import { COLLECTIONS, getDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
+    verifySessionRequest,
+} from '../../../cloudbase/cloudfunctions/cloudbase/lib/deviceAuth'
 
 describe.skipIf(!hasTestEnv)('会话生命周期', () => {
     beforeEach(() => {

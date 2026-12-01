@@ -5,6 +5,17 @@
     "functionRoot": "dist",
     "functions": [
         {
+            "name": "cloudbase",
+            "handler": "index.main",
+            "timeout": 60,
+            "memorySize": 1024,
+            "runtime": "Nodejs24.11",
+            "installDependency": false,
+            "ignore": [
+                "*.map"
+            ]
+        },
+        {
             "name": "health",
             "handler": "index.main",
             "timeout": 60,

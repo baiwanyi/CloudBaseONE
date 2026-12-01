@@ -1,0 +1,7 @@
+{
+    "name": "cloudbase",
+    "version": "1.0.0",
+    "private": true,
+    "description": "统一云函数：设备鉴权、配对码签发与云开发信息",
+    "main": "index.ts"
+}

@@ -85,6 +85,38 @@ function resolveScope<TScope extends RequestScopeBase>(
     }
 }
 
+/** 归一业务异常；归一自身抛错时返回 null，由 main 走兜底包络 */
+function normalizeFailure<TPayload, TScope extends RequestScopeBase>(
+    error: unknown,
+    scope: TScope,
+    normalizeError: HttpFunctionOptions<TScope, TPayload>['normalizeError'],
+): DispatchResult<TPayload> | null {
+    try {
+        return normalizeError(error, scope)
+    } catch {
+        return null
+    }
+}
+
+/** 收集 CORS 与钩子附加头；任一项解析失败时按「不加头」降级 */
+function collectResponseHeaders<TPayload, TScope extends RequestScopeBase>(
+    requestOrigin: string | undefined,
+    corsOrigins: readonly string[] | (() => readonly string[]),
+    resolveResponseHeaders: HttpFunctionOptions<TScope, TPayload>['resolveResponseHeaders'],
+    result: DispatchResult<TPayload>,
+    scope: TScope,
+): Readonly<Record<string, string>> {
+    const extraHeaders: Record<string, string> = {}
+    try {
+        const allowedOrigins = typeof corsOrigins === 'function' ? corsOrigins() : corsOrigins
+        Object.assign(extraHeaders, resolveCorsHeaders(requestOrigin, allowedOrigins))
+        Object.assign(extraHeaders, resolveResponseHeaders?.(result, scope) ?? {})
+    } catch {
+        // CORS / 附加头解析失败时按「不加头」处理，6 项安全头由 renderResponse 补齐
+    }
+    return extraHeaders
+}
+
 /**
  * 创建云函数入口。
  * 返回的函数符合平台「事件进、响应出」的调用约定，可直接作为 handler 导出。
@@ -108,7 +140,12 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
     } = options
 
     return async function main(event: unknown): Promise<HttpResponse> {
-        const requestId = createRequestId()
+        let requestId: string
+        try {
+            requestId = createRequestId()
+        } catch {
+            requestId = ''
+        }
         const startedAt = Date.now()
         const seed: ScopeSeed = { requestId, startedAt }
 
@@ -128,22 +165,21 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
             await runGuards(guards, request, scope)
             result = await dispatch(request, scope)
         } catch (error) {
-            result = normalizeError(error, scope)
+            const normalized = normalizeFailure<TPayload, TScope>(error, scope, normalizeError)
+            if (normalized === null) {
+                // 业务归一二次抛错时复用响应层的固定包络兜底，保证出口永不 reject
+                return renderResponse(500, undefined, {}, securityHeaders)
+            }
+            result = normalized
         }
 
         if (onCompleted !== undefined) {
             runSideEffectDetached('onCompleted', () => onCompleted({ scope, result }))
         }
 
-        // 响应头钩子与 onCompleted 同口径：异常只降级，不得让已生成的响应变成非包络 500
-        const extraHeaders: Record<string, string> = {}
-        try {
-            const allowedOrigins = typeof corsOrigins === 'function' ? corsOrigins() : corsOrigins
-            Object.assign(extraHeaders, resolveCorsHeaders(requestOrigin, allowedOrigins))
-            Object.assign(extraHeaders, resolveResponseHeaders?.(result, scope) ?? {})
-        } catch {
-            // CORS / 附加头解析失败时按「不加头」处理，6 项安全头由 renderResponse 补齐
-        }
+        const extraHeaders = collectResponseHeaders<TPayload, TScope>(
+            requestOrigin, corsOrigins, resolveResponseHeaders, result, scope,
+        )
         return renderResponse(result.status, result.payload, extraHeaders, securityHeaders)
     }
 }

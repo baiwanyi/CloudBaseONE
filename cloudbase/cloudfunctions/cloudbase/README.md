@@ -1,0 +1,64 @@
+# cloudbase 云函数
+
+统一云函数：以单一函数承载设备鉴权、配对码签发与云开发信息三类能力，各功能使用独立 API 入口。
+
+## API 接口
+
+统一网关别名 `/cloudbase`（单条 SCF 路由，路径透传），函数内按子路径区分能力：
+
+| 能力 | 入口 | 调用方式 |
+|------|------|----------|
+| 设备鉴权 | `/cloudbase/device/auth.*` | HTTP（网关 `SCF` 上游，路径透传） |
+| 云开发信息 | `/cloudbase/info` | HTTP（同上） |
+| 配对码签发 | `action: pairingCode.issue` | Event（`tcb fn invoke`） |
+
+设备鉴权端点：
+
+- `POST /cloudbase/device/auth.pair`：配对码换设备凭据
+- `POST /cloudbase/device/auth.session`：签名换会话
+- `POST /cloudbase/device/auth.refresh`：刷新令牌换会话
+- `POST /cloudbase/device/auth.logout`：撤销会话
+- `GET /cloudbase/device/auth.devices`：设备列表
+- `DELETE /cloudbase/device/auth.devices/<clientId>`：吊销设备
+
+云开发信息只接受 `GET /cloudbase/info`，需 Bearer 会话与宿主传入的 CLI 临时凭据头。
+
+## 配对码签发
+
+```bash
+tcb -e <envId> fn invoke cloudbase --params '{"action":"pairingCode.issue","group":"home"}' --json
+```
+
+成功返回六字段包络，`data` 中含：
+
+```json
+{
+    "ok": true,
+    "requestId": "xxxxxxxx",
+    "action": "pairingCode.issue",
+    "data": {
+        "code": "A1B2C3D4",
+        "expiresAt": 1764585600000
+    },
+    "error": null,
+    "meta": { "attempts": 0, "durationMs": 12 }
+}
+```
+
+## 配置
+
+- `CLOUDBASE_ENV_ID`：环境 ID，必填
+- `CLOUDBASE_APIKEY`：服务端 API Key，数据库访问凭证
+- `CLOUDBASE_MASTER_KEY`：主密钥，必填
+- `CLOUDBASE_MASTER_KEY_NEXT`：轮换期旧主密钥，可选
+- `TENCENTCLOUD_REGION`：地域，可选
+- `CLOUDBASE_SIGNATURE_WINDOW`：签名时间窗，默认 300 秒
+- `CLOUDBASE_CLIENT_IP_FIELD`：网关注入的来源 IP 字段，可选
+
+管理 API 临时凭据由宿主经请求头传入，不写入函数配置。
+
+## 安全边界
+
+- 设备鉴权与云开发信息按来源 IP 限流，会话令牌与刷新令牌只以摘要落库。
+- 配对码由腾讯云账号登录态与环境权限保护，不暴露 HTTP 网关，一次性使用且只以 sha256 摘要落库。
+- 所有响应经统一包络与 6 项安全响应头输出，不回显密钥、环境 ID、请求头、堆栈或客户端 IP 明文。

@@ -56,7 +56,7 @@ node cloudbase/scripts/build/verify-bundle.mjs --allow-empty-env-id
 
 ```
 cloudbase/
-├── cloudfunctions/        # wechat（业务中转）/ health（健康检查）
+├── cloudfunctions/        # wechat（公众号业务）/ cloudbase（统一入口：设备鉴权 + 配对码签发 + 云开发信息）/ health（健康检查）
 ├── skills/cloudfunctions/ # 云函数模板技能：SKILL.md + templates/
 ├── shared/                # 六字段包络、错误归一、结构化日志、契约版本
 ├── middleware/            # 共享 HTTP 中间件（构建时内联进各函数）

@@ -96,6 +96,7 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse,
         const event = await toHttpEvent(request)
         writeResponse(response, await entry(event))
     } catch (error) {
+        if (response.destroyed || response.writableEnded) return
         const message = error instanceof Error ? error.message : '适配层异常'
         response.statusCode = 500
         response.setHeader('Content-Type', 'application/json; charset=utf-8')

@@ -86,7 +86,7 @@ function sortValue(value: unknown): unknown {
         }
         return left > right ? 1 : 0
     })
-    const sorted: Record<string, unknown> = {}
+    const sorted: Record<string, unknown> = Object.create(null) as Record<string, unknown>
     for (const [key, item] of entries) {
         sorted[key] = sortValue(item)
     }

@@ -34,7 +34,7 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 5. 部署一个临时函数请求 `https://ifconfig.me`（或任意回显出口 IP 的服务），确认返回的是该 EIP；验证完成后立即删除该临时函数
 6. 公众号后台填入该 EIP，此后不再改动
 
-## 2. 集合与索引（11 个）
+## 2. 集合与索引（12 个）
 
 创建下列集合，字段口径以方案 5.4「关键字段定义」为准。所有集合权限设为「仅管理端可读写」，
 禁止客户端 SDK 直连。
@@ -52,14 +52,18 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 | `wx_ip_guard` | 主键 = sha256(`ip:v1:` + IP)；TTL `expireAt` |
 | `wx_circuits` | 主键 `account:动作范围`；无 TTL |
 | `wx_request_logs` | 主键；TTL 30 天；组合 `clientId + createdAt`；`eventType` |
+| `zhai_cloudbase_info` | 主键 `_id = current`；仅管理端读写；保存 15 分钟用量快照 |
 
 > 上线前先手工写入一条 `allow`（自家出口 IP），避免部署期误封。
+>
+> 旧设备需执行一次 `CLOUDBASE_OPS_MODE=1 pnpm --dir cloudbase exec tsx scripts/ops/backfill-device-actions.ts`，
+> 追加 `cloudbase.*` 动作权限；不执行则说明旧设备无法读取云开发信息。
 
 ## 3. 环境变量
 
-`CLOUDBASE_*` 为平台通用参数，`WECHAT_*` 为微信业务参数。云函数是长驻进程，无法从事件推断环境，
-SDK 的 `SYMBOL_CURRENT_ENV` 不可依赖，因此**部署模板会注入 `CLOUDBASE_ENV_ID`**；
-运维脚本在环境外运行时必须显式设置。
+`.env.example` 只保留必须注入云函数的参数；其它可选参数由代码默认值生效，不再写入部署模板。
+云函数是长驻进程，无法从事件推断环境，SDK 的 `SYMBOL_CURRENT_ENV` 不可依赖，
+因此**部署模板会注入 `CLOUDBASE_ENV_ID`**；运维脚本在环境外运行时必须显式设置。
 
 | 变量 | 必填 | 默认 | 说明 |
 |------|------|------|------|
@@ -68,23 +72,12 @@ SDK 的 `SYMBOL_CURRENT_ENV` 不可依赖，因此**部署模板会注入 `CLOUD
 | `TENCENTCLOUD_REGION` | 是 | — | 地域；Web 函数是长驻进程，SDK 无法从事件推断，必须显式注入 |
 | `CLOUDBASE_MASTER_KEY` | 是 | — | 32 字节 base64（`openssl rand -base64 32`） |
 | `CLOUDBASE_MASTER_KEY_NEXT` | 否 | — | 轮换期的新密钥，解密时按「当前 → 下一个」顺序尝试 |
-| `CLOUDBASE_SIGNATURE_WINDOW` | 否 | 300 | 签名时间窗（秒） |
-| `CLOUDBASE_TIMEOUT_MS` | 否 | 8000 | 默认上游超时 |
-| `WECHAT_UPLOAD_TIMEOUT_MS` | 否 | 45000 | 上传类超时 |
-| `CLOUDBASE_MAX_BODY_BYTES` | 否 | 5767168 | 整个请求体上限（5.5 MiB） |
-| `WECHAT_MAX_MEDIA_BYTES` | 否 | 4194304 | `file` 解码后的原始文件上限（4 MiB） |
-| `WECHAT_TOKEN_EARLY_REFRESH_SECONDS` | 否 | 300 | Token 提前刷新窗口（秒） |
-| `WECHAT_TOKEN_MODE` | 否 | `standard` | `standard` / `stable` |
-| `CLOUDBASE_REFRESH_LOCK_TIMEOUT_MS` | 否 | 15000 | 刷新权时效 |
-| `CLOUDBASE_LOG_RETENTION_DAYS` | 否 | 30 | 日志保留天数 |
-| `CLOUDBASE_MAX_ATTEMPTS` | 否 | 3 | 最大尝试次数 |
-| `WECHAT_API_ORIGIN` | 否 | `https://api.weixin.qq.com` | 上游基址（仅测试环境改动） |
-| `CLOUDBASE_CORS_ORIGINS` | 否 | 空 | 跨域来源白名单，逗号分隔的精确来源；留空关闭 CORS，禁止 `*` |
-| `CLOUDBASE_CLIENT_IP_FIELD` | 否 | — | **T-38 待定**：网关注入的来源 IP 字段名，留空时按内建候选探测 |
 | `CLOUDBASE_OPS_MODE` | 否 | false | **仅管理端脚本**：置 1 时才读取 `TENCENTCLOUD_SECRETID/SECRETKEY` 以在环境外直连数据库 |
 
-按函数裁剪：`wechat` 注入上表全部部署变量；`health` 只注入它实际读取的 3 项
-（`CLOUDBASE_MASTER_KEY`、`CLOUDBASE_MASTER_KEY_NEXT`、`CLOUDBASE_SIGNATURE_WINDOW`），
+按函数裁剪：`wechat` 注入公众号业务所需变量；`health` 只注入它实际读取的 3 项
+（CLOUDBASE_MASTER_KEY、CLOUDBASE_MASTER_KEY_NEXT、CLOUDBASE_SIGNATURE_WINDOW）；
+`cloudbase` 注入设备鉴权与云开发信息共用的地域、环境 ID、数据库 API Key、主密钥与签名窗口；
+管理 API 临时凭据由宿主经 CLI 登录态现取现传，不写入函数配置。
 白名单在 `scripts/build/build-functions.mjs` 的 `functionEnvAllowList`，新增读取项时须同步。
 
 ## 4. 云函数配置
@@ -106,7 +99,8 @@ SDK 的 `SYMBOL_CURRENT_ENV` 不可依赖，因此**部署模板会注入 `CLOUD
 | 函数 | 形态 | 入口 | 说明 |
 |------|------|------|------|
 | `health` | HTTP（Web 函数） | `server.js` + `scf_bootstrap` | 无数据库依赖，经 `https://<env>.service.tcloudbase.com/health` 直连，已实测 `200` |
-| `wechat` | HTTP（Web 函数） | `server.js` + `scf_bootstrap` | 经 `https://<env>.service.tcloudbase.com/wechat` 直连；数据库凭据用服务端 API Key（`accessKey`），与函数形态无关，已实测 401 与真实查库 |
+| `wechat` | HTTP（Web 函数） | `server.js` + `scf_bootstrap` | 经 `https://<env>.service.tcloudbase.com/wechat` 直连，只承载公众号业务端点 |
+| `cloudbase` | Event（普通云函数） | 仅 `index.js` | 单条 SCF 路由 `/cloudbase`（路径透传）承载 HTTP API：`/cloudbase/device/auth.*` 设备鉴权、`GET /cloudbase/info` 用量查询；`fn invoke cloudbase --params '{"action":"pairingCode.issue"}'` 签发配对码 |
 
 构建时若函数目录存在 `server.ts`，会额外产出 `server.js` 并强制要求 `scf_bootstrap`；
 部署脚本按「产物含 `scf_bootstrap` 且函数不存在」判定首次创建，只有首次才传 `--httpFn --path /<函数名>`，
@@ -116,6 +110,12 @@ SDK 的 `SYMBOL_CURRENT_ENV` 不可依赖，因此**部署模板会注入 `CLOUD
 接入 API Key 后确认两种形态都不注入临时凭据、问题与形态无关，已删除重建为 HTTP 型。
 另外，首次由 `--httpFn` 创建的路由可能被建成 `SCF` 类型，需用 `routes edit` 校正为
 `WEB_SCF + $LATEST + enablePathTransmission`（与 `health` 一致），否则存在按事件模式转发的隐患。
+
+`cloudbase` 刻意选择 Event 形态：Web 函数无法用 `fn invoke` 承载配对码签发，而 Event 函数可通过
+SCF 路由（开启路径透传）同时服务 HTTP API。部署脚本用 `SCF_ROUTE_BINDINGS` 维护单条 `/cloudbase` 路由；
+旧的 `/device-auth`、`/cloudbase-info` 路由不再由脚本接管，需按第 6 节手工删除。
+首次上线需删除云端旧的 `device-auth`、`cloudbase-info`、`pairing-code-issuer` 三个函数，
+否则它们仍占用配置与日志资源（路由已由部署脚本接管）。
 
 ## 6. 网关路由管理
 
@@ -137,7 +137,7 @@ tcb routes edit -e <envId> -d '{"domain":"*","routes":[{"path":"/wechat","enable
 | 路由 | 上游 | 版本 | 透传 | 状态 |
 |------|------|------|------|------|
 | `/health` | `health`（WEB_SCF） | `$LATEST` | Enable | 启用 |
-| `/wechat` | — | — | — | 已删除 |
+| `/cloudbase` | `cloudbase`（SCF） | `$LATEST` | Enable | 启用 |
 
 路由变更后若仍返回旧状态（如已删路由仍报 `GATEWAY_ROUTE_DISABLED`），是默认域名走 CDN
 （`AccessType: CDN`）的边缘缓存未过期，等待缓存过期或刷新 CDN 即可，配置层面已生效。

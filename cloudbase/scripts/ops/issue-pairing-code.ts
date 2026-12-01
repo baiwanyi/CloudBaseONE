@@ -4,9 +4,9 @@
  * 关键约束：配对码不落日志、不进审计详情；每次运行都写一条 eventType: 'audit' 的审计事件。
  * 运行方式：`pnpm --dir cloudbase exec tsx scripts/ops/issue-pairing-code.ts [group]`
  */
+import { issuePairingCode } from '../../cloudfunctions/cloudbase/lib/deviceAuth'
 import { createRequestId } from '../../cloudfunctions/wechat/lib/crypto'
 import { logEvent } from '../../cloudfunctions/wechat/lib/logger'
-import { issuePairingCode } from '../../cloudfunctions/wechat/lib/session'
 
 const group = process.argv[2] ?? 'home'
 const { code, expiresAt } = await issuePairingCode(group)

@@ -2,7 +2,7 @@
  * 云函数入口：业务路由分发、统一响应包络、IP 两阶段编排、业务动作链路与顶层异常兜底。
  * 复用约定：HTTP 适配、请求解析、安全响应头、请求方法校验、Bearer 解析与 UA 裁剪，以及
  * 「守卫 → 分发 → 错误归一 → 日志」时序统一由 `cloudbase/middleware` 承载，本文件只声明
- * 作用域、守卫与业务分发；11 个端点仍经同一 `renderResponse` 出口，六字段恒定；业务动作复用
+ * 作用域、守卫与业务分发；5 个端点契约仍经同一 `renderResponse` 出口，六字段恒定；业务动作复用
  * `/v1/invoke` 单入口，按「鉴权 → 幂等键 → 令牌桶 → 熔断 → 配额 → 占位 → 转发」顺序编排。
  * 关键约束：本文件不直接调上游、不直接读集合（只经 lib 模块）；`X-Wx-Action` 仅作日志标记，
  * 路由与授权一律以 body 的 `action` 为准；已认证请求不进入 IP 阶段二。
@@ -19,11 +19,11 @@ import {
     resolveQuotaTier,
     takeRateToken,
 } from './lib/admission'
-import { verifySessionRequest, verifySignatureRequest } from './lib/authentication'
 import { assertCircuitClosed, recordCircuitFailure, recordCircuitSuccess } from './lib/circuit'
 import { ConfigInvalidError, ConfigMissingError, getConfig } from './lib/config'
 import { ACCOUNT_PATTERN } from './lib/constants'
 import { CryptoFormatError, createRequestId, digestPrefix, sha256Hex } from './lib/crypto'
+import { verifySessionRequest } from './lib/deviceAuth'
 import { API_PREFIX, ENDPOINTS } from './lib/endpoints'
 import { ProxyError, authForbidden, badRequest, internalError, payloadTooLarge } from './lib/errors'
 import { forwardRequest } from './lib/forward'
@@ -38,9 +38,7 @@ import {
 import { flushLogs, logAlert, logEvent, logRequest } from './lib/logger'
 import { MSG } from './lib/messageTexts'
 import { StoreUnavailableError, getAccount, upsertAccountProfile } from './lib/repository'
-import { createSession, disableClient, listDevices, pairDevice, refreshSession, revokeSession } from './lib/session'
 import type {
-    AuthContext,
     ErrorCode,
     ProxyRequest,
     ProxyResponse,
@@ -58,9 +56,9 @@ import {
     parseJsonObject,
     parseLimitParam,
     parsePositiveIntParam,
-    readUserAgent,
     type ScopeSeed,
 } from '../../middleware'
+import { DeviceAuthError, type AuthContext } from '../../middleware/device'
 import { failEnvelope, okEnvelope } from '../../shared/envelope'
 
 /** 请求范围：贯穿本次调用的可变上下文，供日志与响应 meta 使用 */
@@ -95,6 +93,16 @@ function failResult(requestId: string, action: string | null, error: ProxyError,
 function toProxyError(error: unknown): ProxyError {
     if (error instanceof ProxyError) {
         return error
+    }
+    if (error instanceof DeviceAuthError) {
+        return new ProxyError({
+            code: error.code,
+            message: error.message,
+            status: error.status,
+            retryable: error.retryable,
+            ...(error.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: error.retryAfterSeconds }),
+            kind: error.kind,
+        })
     }
     if (error instanceof ConfigMissingError || error instanceof ConfigInvalidError) {
         return new ProxyError({ code: 'CONFIG_MISSING', message: MSG.common.configMissing })
@@ -256,100 +264,6 @@ async function dispatch(
     rawBody: string,
     scope: RequestScope,
 ): Promise<DispatchResult<ProxyResponse>> {
-    if (path === ENDPOINTS.pair) {
-        assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.pair), MSG.common.methodPost)
-        const body = parseJsonObject(rawBody)
-        const pairingCode = body['pairingCode']
-        const deviceName = body['deviceName']
-        if (typeof pairingCode !== 'string' || typeof deviceName !== 'string') {
-            throw badRequest(MSG.common.pairingFields)
-        }
-        let result
-        try {
-            result = await pairDevice(pairingCode, deviceName)
-        } catch (error) {
-            return applyAuthFailureGate(scope, error, true)
-        }
-        scope.clientId = result.clientId
-        return okResult(scope.requestId, null, {
-            clientId: result.clientId,
-            clientSecret: result.clientSecret,
-            accountHints: [...result.accountHints],
-        }, { attempts: 0, durationMs: Date.now() - scope.startedAt })
-    }
-
-    if (path === ENDPOINTS.session) {
-        assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.session), MSG.common.methodPost)
-        const auth = await verifySignature(scope, headers, rawBody)
-        scope.clientId = auth.client._id
-        const grant = await createSession(auth.client._id, auth.client.deviceId, readUserAgent(headers))
-        return okResult(scope.requestId, null, {
-            sessionToken: grant.sessionToken,
-            sessionExpiresIn: grant.sessionExpiresIn,
-            refreshToken: grant.refreshToken,
-            refreshExpiresIn: grant.refreshExpiresIn,
-        }, { attempts: 0, durationMs: Date.now() - scope.startedAt })
-    }
-
-    if (path === ENDPOINTS.refresh) {
-        assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.refresh), MSG.common.methodPost)
-        const auth = await verifySignature(scope, headers, rawBody)
-        scope.clientId = auth.client._id
-        const body = parseJsonObject(rawBody)
-        const refreshToken = body['refreshToken']
-        if (typeof refreshToken !== 'string' || refreshToken.length === 0) {
-            throw badRequest(MSG.common.missingRefreshToken)
-        }
-        const grant = await refreshSession(refreshToken, readUserAgent(headers))
-        return okResult(scope.requestId, null, {
-            sessionToken: grant.sessionToken,
-            sessionExpiresIn: grant.sessionExpiresIn,
-            refreshToken: grant.refreshToken,
-            refreshExpiresIn: grant.refreshExpiresIn,
-        }, { attempts: 0, durationMs: Date.now() - scope.startedAt })
-    }
-
-    if (path === ENDPOINTS.logout) {
-        assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.logout), MSG.common.methodPost)
-        const auth = await verifySession(scope, headers, null, null)
-        await revokeSession(auth.session._id)
-        return okResult(scope.requestId, null, { revoked: true }, { attempts: 0, durationMs: Date.now() - scope.startedAt })
-    }
-
-    if (path === ENDPOINTS.devices) {
-        assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.devices), MSG.common.methodGet)
-        const auth = await verifySession(scope, headers, null, null)
-        const limit = parseLimitParam(query['limit'], 20, 100)
-        const cursor = parsePositiveIntParam(query['cursor'], 'cursor')
-        const devices = await listDevices(auth.client.group, limit, cursor)
-        return okResult(scope.requestId, null, {
-            devices: devices.map((device) => ({
-                clientId: device.clientId,
-                deviceName: device.deviceName,
-                status: device.status,
-                lastSeenAt: device.lastSeenAt,
-                activeSessions: device.activeSessions,
-            })),
-            cursor: devices.length > 0 ? (devices[devices.length - 1]?.lastSeenAt ?? null) : null,
-        }, { attempts: 0, durationMs: Date.now() - scope.startedAt })
-    }
-
-    if (path.startsWith(ENDPOINTS.devicesPrefix)) {
-        assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.devicesPrefix), MSG.common.methodDelete)
-        const auth = await verifySession(scope, headers, null, null)
-        const targetId = decodeURIComponent(path.slice(ENDPOINTS.devicesPrefix.length))
-        if (targetId.length === 0) {
-            throw badRequest(MSG.common.missingClientId)
-        }
-        const devices = await listDevices(auth.client.group, 100, null)
-        const isSameGroup = devices.some((device) => device.clientId === targetId)
-        if (!isSameGroup) {
-            throw authForbidden(MSG.common.clientNotInGroup)
-        }
-        await disableClient(targetId)
-        return okResult(scope.requestId, null, { revokedClientId: targetId }, { attempts: 0, durationMs: Date.now() - scope.startedAt })
-    }
-
     if (path === ENDPOINTS.accountsSync) {
         assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.accountsSync), MSG.common.methodPost)
         const auth = await verifySession(scope, headers, null, null)
@@ -501,34 +415,6 @@ async function dispatch(
     }
 
     throw new ProxyError({ code: 'NOT_FOUND', message: MSG.common.pathNotFound })
-}
-
-/** A 类签名鉴权：失败时进入 IP 阶段二 */
-async function verifySignature(scope: RequestScope, headers: Record<string, string>, rawBody: string): Promise<AuthContext> {
-    const clientId = headers['x-wx-client-id'] ?? ''
-    const timestamp = headers['x-wx-timestamp'] ?? ''
-    const nonce = headers['x-wx-nonce'] ?? ''
-    const signature = headers['x-wx-signature'] ?? ''
-    try {
-        const auth = await verifySignatureRequest({
-            clientId,
-            timestamp,
-            nonce,
-            signature,
-            rawBody,
-            clientIp: scope.clientIp,
-        })
-        scope.clientId = auth.client._id
-        if (auth.isConfigIllegal) {
-            await logAlert(scope.requestId, MSG.alert.wildcard(auth.client._id), {
-                clientId: auth.client._id,
-                clientIp: scope.clientIp,
-            })
-        }
-        return auth
-    } catch (error) {
-        return applyAuthFailureGate(scope, error, false)
-    }
 }
 
 /** B 类会话鉴权：失败时进入 IP 阶段二 */
