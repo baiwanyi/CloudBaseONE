@@ -13,6 +13,7 @@ export const COLLECTIONS = {
     pairings: 'wx_pairings',
     sessions: 'wx_sessions',
     accounts: 'wx_accounts',
+    accountProfiles: 'wx_account_profiles',
     tokens: 'wx_tokens',
     nonces: 'wx_nonces',
     idempotency: 'wx_idempotency',

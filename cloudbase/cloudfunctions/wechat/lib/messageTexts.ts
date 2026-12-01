@@ -32,6 +32,15 @@ export const ERROR_MESSAGES: Readonly<Record<ErrorCode, string>> = {
 
 /** 平台文案集合：按模块分组，静态项直接引用，插值项以函数拼装 */
 export const MSG = {
+    /** 账号同步 */
+    accounts: {
+        badAlias: '账号别名不合法：须为公众号 AppID 形态的字母数字串',
+        badDisplayName: '账号显示名称不合法：不能为空且不超过 100 字',
+        badField: '账号资料字段不合法：类型、默认作者、备注或账号状态超长或类型错误',
+        notRegistered: (alias: string): string => `账号尚未在平台登记密钥：${alias}，请运维先完成账号登记`,
+        disabled: (alias: string): string => `账号已被平台停用：${alias}，请联系运维处理`,
+        synced: '账号资料已同步',
+    },
     /** 通用提示 */
     common: {
         configMissing: '平台配置缺失或非法，请联系运维检查环境变量',

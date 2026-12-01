@@ -10,7 +10,14 @@
 import { ConfigMissingError, getConfig } from './config'
 import { CACHE_TTL_MS, COLLECTIONS } from './constants'
 import { MSG } from './messageTexts'
-import type { AccountRecord, CacheReadResult, ClientRecord, DailyQuota, QueryOptions } from '../types'
+import type {
+    AccountProfileRecord,
+    AccountRecord,
+    CacheReadResult,
+    ClientRecord,
+    DailyQuota,
+    QueryOptions,
+} from '../types'
 import { createTtlCache, isRecord } from '../../../middleware'
 import { CloudBaseApp, CloudBaseSdkError, DatabaseService } from '../../../sdk'
 
@@ -396,6 +403,31 @@ export async function getClient(clientId: string): Promise<CacheReadResult<Clien
         }
         throw error
     }
+}
+
+/**
+ * 覆盖写账号资料：客户端每次上报都整体替换，避免旧字段残留。
+ * 关键约束：只写业务元数据，不触碰 wx_accounts 的密钥列；
+ * 动作范围以数组形式落库，读取方按需展开，不做字符串拼接。
+ */
+export async function upsertAccountProfile(
+    alias: string,
+    profile: Omit<AccountProfileRecord, '_id' | 'clientId' | 'syncedAt'>,
+    clientId: string,
+    syncedAt: number,
+): Promise<AccountProfileRecord> {
+    await setDoc(COLLECTIONS.accountProfiles, alias, {
+        displayName: profile.displayName,
+        accountType: profile.accountType,
+        verified: profile.verified,
+        defaultAuthor: profile.defaultAuthor,
+        remark: profile.remark,
+        accountStatus: profile.accountStatus,
+        actionScope: [...profile.actionScope],
+        clientId,
+        syncedAt,
+    })
+    return { _id: alias, ...profile, clientId, syncedAt }
 }
 
 /** 读账号记录，带 60 秒只读缓存；降级语义与 getClient 一致 */

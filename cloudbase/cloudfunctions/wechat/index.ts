@@ -2,7 +2,7 @@
  * 云函数入口：业务路由分发、统一响应包络、IP 两阶段编排、业务动作链路与顶层异常兜底。
  * 复用约定：HTTP 适配、请求解析、安全响应头、请求方法校验、Bearer 解析与 UA 裁剪，以及
  * 「守卫 → 分发 → 错误归一 → 日志」时序统一由 `cloudbase/middleware` 承载，本文件只声明
- * 作用域、守卫与业务分发；10 个端点仍经同一 `renderResponse` 出口，六字段恒定；业务动作复用
+ * 作用域、守卫与业务分发；11 个端点仍经同一 `renderResponse` 出口，六字段恒定；业务动作复用
  * `/v1/invoke` 单入口，按「鉴权 → 幂等键 → 令牌桶 → 熔断 → 配额 → 占位 → 转发」顺序编排。
  * 关键约束：本文件不直接调上游、不直接读集合（只经 lib 模块）；`X-Wx-Action` 仅作日志标记，
  * 路由与授权一律以 body 的 `action` 为准；已认证请求不进入 IP 阶段二。
@@ -37,7 +37,7 @@ import {
 } from './lib/ipPolicy'
 import { flushLogs, logAlert, logEvent, logRequest } from './lib/logger'
 import { MSG } from './lib/messageTexts'
-import { StoreUnavailableError, getAccount } from './lib/repository'
+import { StoreUnavailableError, getAccount, upsertAccountProfile } from './lib/repository'
 import { createSession, disableClient, listDevices, pairDevice, refreshSession, revokeSession } from './lib/session'
 import type {
     AuthContext,
@@ -207,6 +207,36 @@ function assertOwner(auth: AuthContext): void {
     }
 }
 
+/** 账号同步文案字段上限：与项目侧输入约束一致，超长即拒绝而不是静默截断 */
+const ACCOUNT_SYNC_TEXT_LIMIT = 100
+const ACCOUNT_SYNC_SHORT_LIMIT = 32
+
+/**
+ * 读取账号同步的文案字段：缺省与 null 一律归一为空串，非字符串或超长返回 null 由调用方拒绝。
+ * 关键约束：只做类型与长度收窄，不在这里做业务枚举校验，账号类型与状态的语义由项目侧维护。
+ */
+function readSyncText(value: unknown, limit: number): string | null {
+    if (value === undefined || value === null) {
+        return ''
+    }
+    if (typeof value !== 'string') {
+        return null
+    }
+    const trimmed = value.trim()
+    return trimmed.length > limit ? null : trimmed
+}
+
+/**
+ * 平台回写的可用动作范围：客户端授权与已登记动作表的交集。
+ * 关键约束：客户端 actions 含 '*' 表示全部放开；结果只含动作名，不带任何上游路径。
+ */
+function readClientActionScope(client: { readonly actions: readonly string[] }): string[] {
+    const isAllowAll = client.actions.includes('*')
+    return listActions()
+        .map((item) => item.name)
+        .filter((name) => isAllowAll || client.actions.includes(name))
+}
+
 /** 鉴权失败后调用 IP 阶段二：命中黑名单或触发硬封时抛 403，否则抛出原鉴权失败 */
 async function applyAuthFailureGate(scope: RequestScope, error: unknown, isPairing: boolean): Promise<never> {
     if (error instanceof ProxyError && error.kind !== 'auth' && error.kind !== 'authz') {
@@ -318,6 +348,65 @@ async function dispatch(
         }
         await disableClient(targetId)
         return okResult(scope.requestId, null, { revokedClientId: targetId }, { attempts: 0, durationMs: Date.now() - scope.startedAt })
+    }
+
+    if (path === ENDPOINTS.accountsSync) {
+        assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.accountsSync), MSG.common.methodPost)
+        const auth = await verifySession(scope, headers, null, null)
+        const body = parseJsonObject(rawBody)
+        const alias = body['alias']
+        if (typeof alias !== 'string' || !ACCOUNT_PATTERN.test(alias)) {
+            throw badRequest(MSG.accounts.badAlias)
+        }
+        const displayName = readSyncText(body['displayName'], ACCOUNT_SYNC_TEXT_LIMIT)
+        if (displayName === null || displayName.length === 0) {
+            throw badRequest(MSG.accounts.badDisplayName)
+        }
+        const accountType = readSyncText(body['accountType'], ACCOUNT_SYNC_SHORT_LIMIT)
+        const defaultAuthor = readSyncText(body['defaultAuthor'], ACCOUNT_SYNC_TEXT_LIMIT)
+        const remark = readSyncText(body['remark'], ACCOUNT_SYNC_TEXT_LIMIT)
+        const accountStatus = readSyncText(body['status'], ACCOUNT_SYNC_SHORT_LIMIT)
+        if (accountType === null || defaultAuthor === null || remark === null || accountStatus === null) {
+            throw badRequest(MSG.accounts.badField)
+        }
+        // 只有平台已登记且启用的账号才允许同步：未登记意味着密钥缺失，回写动作范围会造成「看似可用」
+        const accountRead = await getAccount(alias)
+        if (accountRead.record === null) {
+            throw badRequest(MSG.accounts.notRegistered(alias))
+        }
+        if (accountRead.record.status !== 'active') {
+            throw authForbidden(MSG.accounts.disabled(alias))
+        }
+        const actionScope = readClientActionScope(auth.client)
+        const profile = await upsertAccountProfile(
+            alias,
+            {
+                displayName,
+                accountType,
+                verified: body['verified'] === true,
+                defaultAuthor,
+                remark,
+                accountStatus,
+                actionScope,
+            },
+            auth.client._id,
+            Date.now(),
+        )
+        await logEvent({
+            eventType: 'audit',
+            requestId: scope.requestId,
+            clientId: auth.client._id,
+            account: alias,
+            action: MSG.accounts.synced,
+            clientIp: scope.clientIp,
+            detail: accountStatus,
+        })
+        return okResult(scope.requestId, null, {
+            alias: profile._id,
+            actionScope: [...profile.actionScope],
+            accountStatus: profile.accountStatus,
+            syncedAt: profile.syncedAt,
+        }, { attempts: 0, durationMs: Date.now() - scope.startedAt })
     }
 
     if (path === ENDPOINTS.actions) {

@@ -17,6 +17,7 @@ export const ENDPOINTS = {
     logout: '/v1/auth/logout',
     devices: '/v1/auth/devices',
     devicesPrefix: '/v1/auth/devices/',
+    accountsSync: '/v1/accounts/sync',
     actions: '/v1/actions',
     ips: '/v1/security/ips',
     ipsPrefix: '/v1/security/ips/',

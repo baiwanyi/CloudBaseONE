@@ -142,6 +142,27 @@ export interface AccountRecord {
     readonly createdAt: number
 }
 
+/**
+ * 账号资料（wx_account_profiles）：客户端上报的账号信息快照，主键为账号别名。
+ * 关键约束：只存业务元数据，不含任何密钥——secretCipher 始终留在 wx_accounts，
+ * 同步接口不得写入或回传密钥字段。
+ */
+export interface AccountProfileRecord {
+    readonly _id: string
+    readonly displayName: string
+    readonly accountType: string
+    readonly verified: boolean
+    readonly defaultAuthor: string
+    readonly remark: string
+    /** 客户端侧账号状态：会话有效性与同步状态分开维护，此处只做镜像 */
+    readonly accountStatus: string
+    /** 平台回写的可用动作范围：客户端授权与动作表的交集 */
+    readonly actionScope: readonly string[]
+    /** 最近一次上报该资料的设备 */
+    readonly clientId: string
+    readonly syncedAt: number
+}
+
 /** access_token（wx_tokens）：version 供抢刷新权 CAS */
 export interface TokenRecord {
     readonly _id: string
