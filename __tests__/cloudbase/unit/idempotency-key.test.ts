@@ -5,7 +5,7 @@
  * 关键约束：派生不得含随机数，否则每次重试都是新键，去重完全失效。
  */
 import { describe, expect, it } from 'vitest'
-import { canonicalJson, sha256Hex } from '../../../cloudbase/cloudfunctions/wechat/lib/crypto'
+import { canonicalJson, sha256Hex } from '../../../cloudbase/middleware/device/crypto'
 import { toIdempotencyRecordId } from '../../../cloudbase/cloudfunctions/wechat/lib/admission'
 import vectors from '../../vectors/idempotency.json'
 

@@ -8,11 +8,11 @@
  */
 import { getConfig } from './config'
 import { COLLECTIONS, FLUSH_BATCH_SIZE, FLUSH_INTERVAL_MS, MS_PER_DAY } from './constants'
-import { createRequestId } from './crypto'
 import { MSG } from './messageTexts'
 import { insertDoc } from './repository'
 import type { EventLogInput, LogEventType, LogRecord, RequestLogInput } from '../types'
 import { runSideEffectSafely, sanitizeText } from '../../../middleware'
+import { createRequestId } from '../../../middleware/device/crypto'
 
 /** 待刷出的请求日志 */
 const pendingLogs: LogRecord[] = []

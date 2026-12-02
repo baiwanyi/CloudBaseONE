@@ -3,13 +3,8 @@
  * 关键约束：只依赖纯函数（crypto），不触数据库与网络；规范化串必须与客户端逐字符一致。
  */
 import { describe, expect, it } from 'vitest'
-import {
-    buildSignatureCanonical,
-    hmacSha256Hex,
-    isEqualDigest,
-    randomHex,
-    sha256Hex,
-} from '../../../cloudbase/cloudfunctions/wechat/lib/crypto'
+import { hmacSha256Hex, isEqualDigest, randomHex, sha256Hex } from '../../../cloudbase/middleware/device/crypto'
+import { buildSignatureCanonical } from '../../../cloudbase/middleware/device/signature'
 
 const CLIENT_ID = 'dev-a1b2c3'
 const SECRET = 'f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff00'

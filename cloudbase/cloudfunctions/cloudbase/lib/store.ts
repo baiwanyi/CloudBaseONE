@@ -48,6 +48,11 @@ function isNotFoundError(error: unknown): boolean {
     return message.includes('NOT FOUND') || message.includes('NOT_FOUND') || message.includes('DOCUMENT_NOT_EXIST')
 }
 
+/** 读取非负有限数：非法值回退默认值，避免 NaN/负数进入限流与配额计算 */
+function readNonNegative(value: unknown, fallback: number): number {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback
+}
+
 /** 收窄客户端档案 */
 function toClientRecord(raw: Record<string, unknown>): ClientRecord | null {
     const id = raw['_id']
@@ -80,13 +85,13 @@ function toClientRecord(raw: Record<string, unknown>): ClientRecord | null {
         secretCipherNext: typeof raw['secretCipherNext'] === 'string' ? raw['secretCipherNext'] : null,
         actions,
         accounts,
-        qps: typeof raw['qps'] === 'number' ? raw['qps'] : 5,
-        burst: typeof raw['burst'] === 'number' ? raw['burst'] : 10,
+        qps: readNonNegative(raw['qps'], 5),
+        burst: readNonNegative(raw['burst'], 10),
         dailyQuota: {
-            read: typeof dailyQuota['read'] === 'number' ? dailyQuota['read'] : 0,
-            write: typeof dailyQuota['write'] === 'number' ? dailyQuota['write'] : 0,
-            upload: typeof dailyQuota['upload'] === 'number' ? dailyQuota['upload'] : 0,
-            publish: typeof dailyQuota['publish'] === 'number' ? dailyQuota['publish'] : 0,
+            read: readNonNegative(dailyQuota['read'], 0),
+            write: readNonNegative(dailyQuota['write'], 0),
+            upload: readNonNegative(dailyQuota['upload'], 0),
+            publish: readNonNegative(dailyQuota['publish'], 0),
         },
         createdAt: typeof raw['createdAt'] === 'number' ? raw['createdAt'] : 0,
         lastSeenAt: typeof raw['lastSeenAt'] === 'number' ? raw['lastSeenAt'] : null,

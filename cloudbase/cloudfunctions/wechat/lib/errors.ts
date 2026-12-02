@@ -5,6 +5,7 @@
  * 关键约束：`errcode` 为 null 表示网络层失败，需按 delivery 区分「未送达」与「不确定」；
  * 业务失败仍走 HTTP 200 + ok:false，只有传输与准入层的结果占据 4xx/5xx。
  */
+import { ConfigInvalidError, ConfigMissingError } from './config'
 import {
     NOT_DELIVERED_CODES,
     PERMISSION_CODES,
@@ -15,6 +16,7 @@ import {
     TOKEN_EXPIRED_CODES,
 } from './constants'
 import { ERROR_MESSAGES, MSG } from './messageTexts'
+import { StoreUnavailableError } from './repository'
 import { describeWechatErrorZh } from './upstreamErrorCodes'
 import type {
     DeliveryState,
@@ -24,6 +26,9 @@ import type {
     ProxyErrorInit,
     ProxyErrorPayload,
 } from '../types'
+import { HttpInputError } from '../../../middleware'
+import { DeviceAuthError } from '../../../middleware/device'
+import { CryptoFormatError } from '../../../middleware/device/crypto'
 
 /** 平台统一错误：所有失败分支都收敛到这一个类型，由入口的单一出口渲染 */
 export class ProxyError extends Error {
@@ -90,6 +95,42 @@ function defaultKind(code: ErrorCode): ErrorKind {
         default:
             return 'internal'
     }
+}
+
+/**
+ * 把任意异常归一到 ProxyError：配置、存储、鉴权与输入错误各有专属错误码，
+ * 其余未知异常统一为内部错误，避免原始堆栈或第三方错误文案外泄。
+ */
+export function toProxyError(error: unknown): ProxyError {
+    if (error instanceof ProxyError) {
+        return error
+    }
+    if (error instanceof DeviceAuthError) {
+        return new ProxyError({
+            code: error.code,
+            message: error.message,
+            status: error.status,
+            retryable: error.retryable,
+            ...(error.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: error.retryAfterSeconds }),
+            kind: error.kind,
+        })
+    }
+    if (error instanceof ConfigMissingError || error instanceof ConfigInvalidError) {
+        return new ProxyError({ code: 'CONFIG_MISSING', message: MSG.common.configMissing })
+    }
+    if (error instanceof CryptoFormatError) {
+        return new ProxyError({ code: 'CONFIG_MISSING', message: MSG.common.configFormat })
+    }
+    if (error instanceof StoreUnavailableError) {
+        return internalError(MSG.common.storeUnavailable)
+    }
+    if (error instanceof HttpInputError) {
+        if (error.status === 405) {
+            return new ProxyError({ code: 'METHOD_NOT_ALLOWED', message: error.message })
+        }
+        return error.status === 413 ? payloadTooLarge(error.message) : badRequest(error.message)
+    }
+    return internalError(MSG.common.internal)
 }
 
 /** 请求结构非法（400） */

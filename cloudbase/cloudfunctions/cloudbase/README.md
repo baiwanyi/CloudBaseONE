@@ -4,11 +4,11 @@
 
 ## API 接口
 
-统一网关别名 `/cloudbase`（单条 SCF 路由，路径透传），函数内按子路径区分能力：
+统一网关别名 `/cloudbase`（单条 WEB_SCF 路由，路径透传），函数内按子路径区分能力：
 
 | 能力 | 入口 | 调用方式 |
 |------|------|----------|
-| 设备鉴权 | `/cloudbase/device/auth.*` | HTTP（网关 `SCF` 上游，路径透传） |
+| 设备鉴权 | `/cloudbase/device/auth.*` | HTTP（网关 `WEB_SCF` 上游，路径透传） |
 | 云开发信息 | `/cloudbase/info` | HTTP（同上） |
 | 配对码签发 | `action: pairingCode.issue` | Event（`tcb fn invoke`） |
 

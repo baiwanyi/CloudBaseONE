@@ -7,7 +7,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addNameEntry, guardAfterAuthFailure, listNameEntries, resetIpGuard } from '../../../cloudbase/cloudfunctions/wechat/lib/ipPolicy'
-import { COLLECTIONS, getDoc, queryDocs, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
+import { COLLECTIONS } from '../../../cloudbase/cloudfunctions/wechat/lib/constants'
+import { getDoc, queryDocs, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 
 vi.mock('../../../cloudbase/cloudfunctions/wechat/lib/repository', () => ({
     COLLECTIONS: {

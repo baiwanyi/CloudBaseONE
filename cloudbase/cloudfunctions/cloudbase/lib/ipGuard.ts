@@ -20,6 +20,8 @@ const lockTable = new Map<string, number>()
 const MAX_FAILURES = 5
 const PAIRING_LIMIT = 20
 const WINDOW_MS = 10 * 60 * 1000
+/** 锁表容量上限：与窗口计数器的淘汰口径一致，避免大量来源撑爆实例内存 */
+const MAX_LOCK_ENTRIES = 10_000
 
 /** 解析网关来源 IP */
 export function resolveClientIp(event: unknown, config: CloudbaseFunctionConfig): string | null {
@@ -42,12 +44,21 @@ function assertNotLocked(key: string): void {
     throw rateLimited(Math.ceil((lockedUntil - Date.now()) / 1000), '请求失败次数过多，请稍后重试')
 }
 
+/** 记录锁定：超过容量时淘汰最早插入的键 */
+function setLock(key: string, lockedUntil: number): void {
+    if (!lockTable.has(key) && lockTable.size >= MAX_LOCK_ENTRIES) {
+        const oldest = lockTable.keys().next()
+        if (!oldest.done) lockTable.delete(oldest.value)
+    }
+    lockTable.set(key, lockedUntil)
+}
+
 /** 配对入口前置限频 */
 export function guardPairingAttempt(clientIp: string | null): void {
     const key = lockKey('pairing', clientIp)
     assertNotLocked(key)
     if (pairingAttempts.bump(key, WINDOW_MS) > PAIRING_LIMIT) {
-        lockTable.set(key, Date.now() + LOCK_DURATION_MS)
+        setLock(key, Date.now() + LOCK_DURATION_MS)
         throw rateLimited(Math.ceil(LOCK_DURATION_MS / 1000), '配对请求过于频繁，请稍后重试')
     }
 }
@@ -56,6 +67,6 @@ export function guardPairingAttempt(clientIp: string | null): void {
 export function guardAfterAuthFailure(clientIp: string | null): void {
     const key = lockKey('signature', clientIp)
     if (signatureFailures.bump(key, WINDOW_MS) >= MAX_FAILURES) {
-        lockTable.set(key, Date.now() + LOCK_DURATION_MS)
+        setLock(key, Date.now() + LOCK_DURATION_MS)
     }
 }

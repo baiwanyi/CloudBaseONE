@@ -12,17 +12,16 @@ import {
     IDEMPOTENCY_RETENTION_MS,
     IDEMPOTENCY_STUCK_MS,
     MAX_BUCKET_ENTRIES,
-    MS_PER_DAY,
     QUOTA_RETENTION_MS,
-    TIMEZONE_OFFSET_MS,
 } from './constants'
-import { sha256Hex } from './crypto'
 import { ProxyError, badRequest, internalError, rateLimited } from './errors'
 import { logAlert } from './logger'
 import { MSG } from './messageTexts'
-import { getDoc, incField, insertDoc, removeDoc, updateDoc } from './repository'
+import { nextDayExpiry, quotaId, secondsUntilNextDay } from './quotaWindow'
+import { getDoc, incField, incWhereLessThan, insertDoc, removeDoc, updateDoc, updateWhere } from './repository'
 import type { ActionRule, BucketState, ClientRecord, IdempotencyOutcome, QuotaTier } from '../types'
 import { runSideEffectSafely } from '../../../middleware'
+import { sha256Hex } from '../../../middleware/device/crypto'
 
 const buckets = new Map<string, BucketState>()
 
@@ -73,33 +72,6 @@ export function resolveQuotaTier(action: ActionRule): QuotaTier {
     return action.write ? 'write' : 'read'
 }
 
-/** 按东八区取日期键 YYYY-MM-DD */
-function dayKey(now: number): string {
-    const shifted = new Date(now + TIMEZONE_OFFSET_MS)
-    const year = shifted.getUTCFullYear()
-    const month = `${shifted.getUTCMonth() + 1}`.padStart(2, '0')
-    const day = `${shifted.getUTCDate()}`.padStart(2, '0')
-    return `${year}-${month}-${day}`
-}
-
-/** 次日 0 点（东八区）后 1 小时的时间戳：预留记录的 TTL，覆盖执行途中被终止的残留 */
-function nextDayExpiry(now: number): number {
-    const shifted = now + TIMEZONE_OFFSET_MS
-    const dayStart = Math.floor(shifted / MS_PER_DAY) * MS_PER_DAY
-    return dayStart + MS_PER_DAY + 3600_000 - TIMEZONE_OFFSET_MS
-}
-
-/** 距离次日 0 点的秒数：用于 429 的 retryAfterSeconds */
-function secondsUntilNextDay(now: number): number {
-    const remaining = nextDayExpiry(now) - 3600_000 - now
-    return Math.max(Math.ceil(remaining / 1000), 60)
-}
-
-/** 配额主计数键 */
-function quotaId(clientId: string, tier: QuotaTier, now: number): string {
-    return `${clientId}:${dayKey(now)}:${tier}`
-}
-
 /** 读主计数：缺失按 0 处理 */
 async function readQuotaCount(id: string): Promise<number> {
     const record = await getDoc(COLLECTIONS.quota, id)
@@ -140,8 +112,10 @@ export async function consumeQuota(
     if (idempotencyKey === null) {
         throw internalError(MSG.guard.scarceNeedsKey, 'idempotency')
     }
-    const current = await readQuotaCount(id)
-    if (current >= limit) {
+    // 先确保主计数文档存在（初值 0），再用原子条件自增完成判限与扣减
+    await insertDoc(COLLECTIONS.quota, id, { count: 0, expireAt: now + QUOTA_RETENTION_MS })
+    const isCounted = await incWhereLessThan(COLLECTIONS.quota, id, 'count', 1, limit)
+    if (isCounted !== 1) {
         throw rateLimited(secondsUntilNextDay(now), MSG.guard.quotaUsedUp(tier))
     }
     const reserveId = `${id}:reserve:${idempotencyKey}`
@@ -150,9 +124,10 @@ export async function consumeQuota(
         expireAt: nextDayExpiry(now),
     })
     if (!isReserved) {
+        // 同键并发：回滚刚才的原子扣减，避免重复占用额度
+        await incField(COLLECTIONS.quota, id, 'count', -1, { expireAt: now + QUOTA_RETENTION_MS })
         throw rateLimited(secondsUntilNextDay(now), MSG.guard.quotaOccupied(tier))
     }
-    await incField(COLLECTIONS.quota, id, 'count', 1, { expireAt: now + QUOTA_RETENTION_MS })
 }
 
 /** 回滚配额：稀缺档位执行失败后调用，同时删掉预留记录让同一幂等键可以重试 */
@@ -249,13 +224,17 @@ export async function claimIdempotency(
         }
     }
     if (status === 'failed') {
-        const isReclaimed = await updateDoc(COLLECTIONS.idempotency, recordId, {
-            status: 'pending',
-            errorCode: null,
-            createdAt: now,
-            completedAt: null,
-        })
-        if (isReclaimed > 0) {
+        const isReclaimed = await updateWhere(
+            COLLECTIONS.idempotency,
+            { _id: recordId, status: 'failed' },
+            {
+                status: 'pending',
+                errorCode: null,
+                createdAt: now,
+                completedAt: null,
+            },
+        )
+        if (isReclaimed === 1) {
             return { kind: 'execute', recordId, replayData: null, retryAfterSeconds: 0 }
         }
         return { kind: 'conflict', recordId, replayData: null, retryAfterSeconds: 5 }

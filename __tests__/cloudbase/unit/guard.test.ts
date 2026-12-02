@@ -8,7 +8,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveAction } from '../../../cloudbase/cloudfunctions/wechat/lib/actionRegistry'
 import { consumeQuota, releaseQuota, resolveQuotaTier } from '../../../cloudbase/cloudfunctions/wechat/lib/admission'
-import { COLLECTIONS, getDoc, incField, insertDoc, removeDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
+import { COLLECTIONS } from '../../../cloudbase/cloudfunctions/wechat/lib/constants'
+import { getDoc, incField, incWhereLessThan, insertDoc, removeDoc, updateWhere } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 import type { ClientRecord, DailyQuota } from '../../../cloudbase/cloudfunctions/wechat/types'
 
 vi.mock('../../../cloudbase/cloudfunctions/wechat/lib/repository', () => ({
@@ -27,15 +28,18 @@ vi.mock('../../../cloudbase/cloudfunctions/wechat/lib/repository', () => ({
     },
     getDoc: vi.fn(),
     incField: vi.fn(),
+    incWhereLessThan: vi.fn(),
     insertDoc: vi.fn(),
     removeDoc: vi.fn(),
     updateDoc: vi.fn(),
+    updateWhere: vi.fn(),
 }))
 
 const CLIENT_ID = 'dev-quota01'
 
 const mockedGetDoc = vi.mocked(getDoc)
 const mockedIncField = vi.mocked(incField)
+const mockedIncWhereLessThan = vi.mocked(incWhereLessThan)
 const mockedInsertDoc = vi.mocked(insertDoc)
 const mockedRemoveDoc = vi.mocked(removeDoc)
 
@@ -73,6 +77,7 @@ beforeEach(() => {
     vi.clearAllMocks()
     mockedGetDoc.mockResolvedValue({ count: 0 })
     mockedIncField.mockResolvedValue(undefined)
+    mockedIncWhereLessThan.mockResolvedValue(1)
     mockedInsertDoc.mockResolvedValue(true)
     mockedRemoveDoc.mockResolvedValue(1)
 })
@@ -98,24 +103,36 @@ describe('四档配额映射', () => {
 describe('稀缺档预留与回滚', () => {
     const fullQuota: DailyQuota = { read: 5000, write: 300, upload: 100, publish: 5 }
 
-    it('upload 首次消耗写预留记录并自增主计数', async () => {
+    it('upload 首次消耗写预留记录并原子扣减主计数', async () => {
         await consumeQuota(makeClient(fullQuota), 'upload', 'key-0001')
         expect(mockedInsertDoc).toHaveBeenCalledWith(
             COLLECTIONS.quota,
             expect.stringContaining(':reserve:key-0001'),
             expect.objectContaining({ count: 1, expireAt: expect.any(Number) }),
         )
-        expect(mockedIncField).toHaveBeenCalledWith(
+        expect(mockedIncWhereLessThan).toHaveBeenCalledWith(
             COLLECTIONS.quota,
             expect.stringContaining(':upload'),
             'count',
             1,
+            fullQuota.upload,
+        )
+    })
+
+    it('原子判限未通过时不写预留记录并返回 429', async () => {
+        mockedIncWhereLessThan.mockResolvedValueOnce(0)
+        await expect(consumeQuota(makeClient(fullQuota), 'upload', 'key-0002')).rejects.toMatchObject({
+            code: 'RATE_LIMITED',
+        })
+        expect(mockedInsertDoc).not.toHaveBeenCalledWith(
+            COLLECTIONS.quota,
+            expect.stringContaining(':reserve:'),
             expect.any(Object),
         )
     })
 
     it('同一幂等键重复预留被拒绝', async () => {
-        mockedInsertDoc.mockResolvedValueOnce(false)
+        mockedInsertDoc.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
         await expect(consumeQuota(makeClient(fullQuota), 'upload', 'key-0001')).rejects.toMatchObject({
             code: 'RATE_LIMITED',
         })
@@ -138,7 +155,7 @@ describe('稀缺档预留与回滚', () => {
         await releaseQuota(makeClient(fullQuota), 'upload', 'key-0001')
         mockedInsertDoc.mockClear()
         await expect(consumeQuota(makeClient(fullQuota), 'upload', 'key-0001')).resolves.toBeUndefined()
-        expect(mockedInsertDoc).toHaveBeenCalledTimes(1)
+        expect(mockedInsertDoc).toHaveBeenCalledTimes(2)
     })
 
     it('稀缺档缺幂等键直接拒绝且不写库', async () => {

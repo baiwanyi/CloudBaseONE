@@ -8,7 +8,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyTestConfig, cleanupTracked, createTestAccount, hasTestEnv, resetRuntimeState, uniqueSuffix } from './harness'
 import { MockWechat } from './mock-wechat'
-import { COLLECTIONS, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
+import { COLLECTIONS } from '../../../cloudbase/cloudfunctions/wechat/lib/constants'
+import { setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 
 describe.skipIf(!hasTestEnv)('access_token 抢刷新权', () => {
     const mock = new MockWechat()

@@ -9,7 +9,8 @@ import { MockWechat } from './mock-wechat'
 import { resolveAction } from '../../../cloudbase/cloudfunctions/wechat/lib/actionRegistry'
 import { forwardRequest } from '../../../cloudbase/cloudfunctions/wechat/lib/forward'
 import { claimIdempotency, completeIdempotency, consumeQuota, failIdempotency, normalizeIdempotencyKey, takeRateToken } from '../../../cloudbase/cloudfunctions/wechat/lib/admission'
-import { COLLECTIONS, getDoc, incField, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
+import { COLLECTIONS } from '../../../cloudbase/cloudfunctions/wechat/lib/constants'
+import { getDoc, incField, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 import type { ProxyRequest } from '../../../cloudbase/cloudfunctions/wechat/types'
 
 describe.skipIf(!hasTestEnv)('限流、配额与幂等', () => {

@@ -38,8 +38,8 @@
 
 - 只回显上述五项数据与请求标识，**不读取也不回显**密钥、环境 ID、数据库信息与请求体。
 - **不引用任何其它云函数模块**：契约版本取自 `shared/contract.ts`，配置判定取自
-  `shared/config-probe.ts`（只校验平台必需项：主密钥形状与签名窗口），动作数量取自
-  构建期生成的 `shared/action-manifest.ts` 快照。因此 `isConfigReady` 表达的是
+  `shared/config-probe.ts`（必填项仅主密钥形状；轮换密钥填写时一并校验，签名窗口可选、非法值按默认处理且不计入缺失），
+  动作数量取自构建期生成的 `shared/action-manifest.ts` 快照。因此 `isConfigReady` 表达的是
   「平台配置是否就绪」，不等同于业务参数的完整校验。
 - 配置读取收口在本目录 `lib/config.ts`，入口与其它模块不直接读 `process.env`。
 - 请求日志使用 `shared/request-log.ts` 的结构化单行输出，不落库。

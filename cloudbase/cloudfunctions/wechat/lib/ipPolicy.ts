@@ -30,14 +30,12 @@ import {
     SOFT_LONG_LIMIT,
     SOFT_SHORT_LIMIT,
 } from './constants'
-import { sha256Hex } from './crypto'
 import { ipBlocked, rateLimited } from './errors'
 import { MSG } from './messageTexts'
 import { getDoc, queryDocs, removeDoc, setDoc } from './repository'
 import type { AuthFailureKind, IpGuardRecord, NameEntryDescriptor } from '../types'
 import { createTtlCache, createWindowCounter, normalizeIp, resolveClientIp as resolveGatewayClientIp } from '../../../middleware'
-
-export { normalizeIp }
+import { sha256Hex } from '../../../middleware/device/crypto'
 
 /** 实例内滑动窗口：五套窗口各自独立计数，容量上限与淘汰由中间件统一承担 */
 const shortWindow = createWindowCounter()
@@ -109,6 +107,17 @@ export function invalidateNameCache(ipHash: string): void {
     nameCache.invalidate(ipHash)
 }
 
+/** 写入名单记录：保留既有 firstSeenAt，覆盖写后失效缓存 */
+async function writeNameEntry(
+    ipHash: string,
+    entry: Omit<IpGuardRecord, '_id' | 'firstSeenAt'>,
+): Promise<void> {
+    const existing = await getDoc(COLLECTIONS.ipGuard, ipHash)
+    const firstSeenAt = existing === null ? Date.now() : toIpGuardRecord(existing, ipHash).firstSeenAt
+    await setDoc(COLLECTIONS.ipGuard, ipHash, { ...entry, firstSeenAt })
+    invalidateNameCache(ipHash)
+}
+
 /** 该 IP 是否在 allow 白名单（长期有效，优先级最高） */
 export async function isAllowListed(ipHash: string): Promise<boolean> {
     const record = await readNameEntry(ipHash)
@@ -137,18 +146,14 @@ async function writeBlock(
     reason: string,
     strikeCount: number,
 ): Promise<void> {
-    const existing = await getDoc(COLLECTIONS.ipGuard, ipHash)
-    const firstSeenAt = existing === null ? Date.now() : toIpGuardRecord(existing, ipHash).firstSeenAt
-    await setDoc(COLLECTIONS.ipGuard, ipHash, {
+    await writeNameEntry(ipHash, {
         level: 'block',
         strikeCount,
         blockedUntil,
         reason,
-        firstSeenAt,
         lastSeenAt: Date.now(),
         expireAt: blockedUntil,
     })
-    invalidateNameCache(ipHash)
 }
 
 /**
@@ -250,22 +255,18 @@ export async function addNameEntry(
     }
     const ipHash = hashIp(ip)
     const now = Date.now()
-    const existing = await getDoc(COLLECTIONS.ipGuard, ipHash)
-    const firstSeenAt = existing === null ? now : toIpGuardRecord(existing, ipHash).firstSeenAt
     // 手动封禁默认 7 天，显式时长也压到 7 天上限防误操作；不适用自动封禁的 24 小时误封保护
     const durationMs =
         level === 'block' ? (durationSeconds === null ? MANUAL_BLOCK_MS : Math.min(durationSeconds * 1000, MANUAL_BLOCK_MS)) : null
-    await setDoc(COLLECTIONS.ipGuard, ipHash, {
+    await writeNameEntry(ipHash, {
         level,
         strikeCount: 0,
         blockedUntil: durationMs === null ? null : now + durationMs,
         reason,
-        firstSeenAt,
         lastSeenAt: now,
         // 手动封禁的 TTL 必须覆盖 blockedUntil，否则记录先被清掉，7 天封禁实际只维持到 TTL
         expireAt: durationMs === null ? null : now + durationMs,
     })
-    invalidateNameCache(ipHash)
 }
 
 /** 管理端移除名单：返回是否确实删除了记录 */

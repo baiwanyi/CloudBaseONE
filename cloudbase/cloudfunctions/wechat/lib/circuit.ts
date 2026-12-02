@@ -94,7 +94,7 @@ export async function assertCircuitClosed(account: string, actionName: string): 
         }
         const isProbeGranted = await updateWhere(
             COLLECTIONS.circuits,
-            { _id: id, state: record.state },
+            { _id: id, state: record.state, updatedAt: record.updatedAt },
             { state: 'probing', updatedAt: now },
         )
         invalidate(id)

@@ -8,13 +8,14 @@
  */
 import { getConfig } from './config'
 import { COLLECTIONS, WAIT_POLL_INTERVAL_MS, WAIT_TIMEOUT_MS } from './constants'
-import { decryptSecret, randomHex } from './crypto'
 import { UPSTREAM_ENDPOINTS } from './endpoints'
 import { ProxyError, internalError } from './errors'
 import { MSG } from './messageTexts'
 import { getDoc, insertDoc, setDoc, updateDoc, updateWhere } from './repository'
+import { readErrcode } from './upstream'
 import type { AccountRecord, CachedToken, TokenGrant, TokenRecord } from '../types'
 import { runSideEffectSafely } from '../../../middleware'
+import { decryptSecret, randomHex } from '../../../middleware/device/crypto'
 
 /** 实例标识：写入 refreshedBy，用于排查是谁持有的刷新权 */
 const INSTANCE_ID = randomHex(4)
@@ -113,9 +114,22 @@ async function loadToken(account: AccountRecord): Promise<string> {
 async function refreshWithLock(account: AccountRecord, initial: TokenRecord): Promise<string> {
     let record = initial
     for (let round = 0; round < 2; round += 1) {
+        const lockTimeout = getConfig().refreshLockTimeoutMs
+        // 已有请求持有未超时的刷新权时先等待，不在时效内重复抢锁
+        if (record.refreshTokenAt !== null && Date.now() - record.refreshTokenAt <= lockTimeout) {
+            const waited = await waitForRefresh(account.appid)
+            if (waited !== null) return waited
+            record = await readTokenRecord(account.appid)
+            if (isUsable(record)) {
+                tokenCache.set(account.appid, { accessToken: record.accessToken, expiresAt: record.expiresAt })
+                return record.accessToken
+            }
+            continue
+        }
+        // CAS 条件带上旧刷新权标记：锁在读取后发生变化即放弃，避免两个实例同时换取 Token
         const isClaimed = await updateWhere(
             COLLECTIONS.tokens,
-            { _id: account.appid, version: record.version },
+            { _id: account.appid, version: record.version, refreshTokenAt: record.refreshTokenAt },
             {
                 refreshTokenAt: Date.now(),
                 refreshedBy: INSTANCE_ID,
@@ -200,16 +214,8 @@ function parseTokenPayload(raw: unknown): TokenGrant | null {
     if (typeof accessToken !== 'string' || accessToken.length === 0) {
         return null
     }
-    return { accessToken, expiresIn: typeof expiresIn === 'number' ? expiresIn : 7200 }
-}
-
-/** 从响应体里取 errcode */
-function readErrcode(raw: unknown): number | null {
-    if (typeof raw !== 'object' || raw === null) {
-        return null
-    }
-    const errcode = (raw as { errcode?: unknown }).errcode
-    return typeof errcode === 'number' ? errcode : null
+    const safeExpiresIn = typeof expiresIn === 'number' && Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 7200
+    return { accessToken, expiresIn: safeExpiresIn }
 }
 
 /**
@@ -270,7 +276,7 @@ async function exchangeToken(account: AccountRecord): Promise<TokenGrant> {
     if (grant !== null) {
         return grant
     }
-    const errcode = readErrcode(payload)
+    const errcode = readErrcode(payload, null)
     if (errcode === 40164 || errcode === 40125 || errcode === 40013 || errcode === 40001) {
         throw new ProxyError({
             code: 'CREDENTIAL_INVALID',
@@ -293,10 +299,14 @@ async function exchangeToken(account: AccountRecord): Promise<TokenGrant> {
  * 同时把库内 expiresAt 置 0，让其它实例也重新取——本实例缓存清掉但库内仍有效的话，
  * 下一次读库会把刚被顶掉的旧值又回填进内存。
  */
-export async function invalidateToken(appId: string): Promise<void> {
+export async function invalidateToken(appId: string, failedToken: string): Promise<void> {
     tokenCache.delete(appId)
     await runSideEffectSafely(MSG.token.invalidateWriteback, async () => {
-        await updateDoc(COLLECTIONS.tokens, appId, { expiresAt: 0, updatedAt: Date.now() })
+        await updateWhere(
+            COLLECTIONS.tokens,
+            { _id: appId, accessToken: failedToken },
+            { expiresAt: 0, updatedAt: Date.now() },
+        )
     })
 }
 

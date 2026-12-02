@@ -13,8 +13,9 @@ import {
     trackForCleanup,
     uniqueSuffix,
 } from './harness'
-import { sha256Hex } from '../../../cloudbase/cloudfunctions/wechat/lib/crypto'
-import { COLLECTIONS, getDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
+import { sha256Hex } from '../../../cloudbase/middleware/device/crypto'
+import { COLLECTIONS } from '../../../cloudbase/cloudfunctions/wechat/lib/constants'
+import { getDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 import {
     createSession,
     disableClient,

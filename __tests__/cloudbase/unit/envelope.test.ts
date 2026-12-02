@@ -7,8 +7,10 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { main as healthMain } from '../../../cloudbase/cloudfunctions/health/index'
-import type { HttpResponse, ProxyResponse } from '../../../cloudbase/cloudfunctions/wechat/types'
-import { main, renderResponse } from '../../../cloudbase/cloudfunctions/wechat/index'
+import type { HttpResponse } from '../../../cloudbase/middleware'
+import { renderResponse } from '../../../cloudbase/middleware'
+import type { ProxyResponse } from '../../../cloudbase/cloudfunctions/wechat/types'
+import { main } from '../../../cloudbase/cloudfunctions/wechat/index'
 import { resetConfigCache } from '../../../cloudbase/cloudfunctions/wechat/lib/config'
 
 /** 包络的六个字段，任何分支都必须齐全 */

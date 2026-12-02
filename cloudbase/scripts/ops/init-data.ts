@@ -8,9 +8,10 @@
  * 运行方式：`pnpm --dir cloudbase exec tsx scripts/ops/init-data.ts <clientId> <deviceName> <accountAlias> <appid> [appSecret]`
  */
 import { getPrimaryMasterKey } from '../../cloudfunctions/wechat/lib/config'
-import { createRequestId, createToken, encryptSecret } from '../../cloudfunctions/wechat/lib/crypto'
+import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
 import { logEvent } from '../../cloudfunctions/wechat/lib/logger'
-import { COLLECTIONS, setDoc } from '../../cloudfunctions/wechat/lib/repository'
+import { setDoc } from '../../cloudfunctions/wechat/lib/repository'
+import { createRequestId, createToken, encryptSecret } from '../../middleware/device/crypto'
 
 const [clientId, deviceName, accountAlias, appid, appSecret] = process.argv.slice(2)
 

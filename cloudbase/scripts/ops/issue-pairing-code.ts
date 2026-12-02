@@ -5,8 +5,8 @@
  * 运行方式：`pnpm --dir cloudbase exec tsx scripts/ops/issue-pairing-code.ts [group]`
  */
 import { issuePairingCode } from '../../cloudfunctions/cloudbase/lib/deviceAuth'
-import { createRequestId } from '../../cloudfunctions/wechat/lib/crypto'
 import { logEvent } from '../../cloudfunctions/wechat/lib/logger'
+import { createRequestId } from '../../middleware/device/crypto'
 
 const group = process.argv[2] ?? 'home'
 const { code, expiresAt } = await issuePairingCode(group)

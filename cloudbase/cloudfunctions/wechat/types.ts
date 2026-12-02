@@ -463,6 +463,3 @@ export interface ActionDescriptor {
     readonly write: boolean
     readonly upload: boolean
 }
-
-/** HTTP 事件与响应形状由中间件声明，此处重导出以保持既有引用路径与测试入口不变 */
-export type { HttpEvent, HttpResponse } from '../../middleware'

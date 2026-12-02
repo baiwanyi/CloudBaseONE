@@ -168,7 +168,13 @@ function scaffold(name, templateId) {
     const template = findTemplate(registry, templateId)
     const sourceDir = path.join(projectRoot, template.source)
 
-    cpSync(sourceDir, target, { recursive: true })
+    cpSync(sourceDir, target, {
+        recursive: true,
+        filter: (source) => {
+            const base = path.basename(source)
+            return base !== 'node_modules' && base !== '.git'
+        },
+    })
 
     const manifestPath = path.join(target, 'package.json')
     if (existsSync(manifestPath)) {
@@ -353,7 +359,7 @@ function main(argv) {
     console.log('  scaffold <函数名> [--template <id>]  生成新函数目录')
     console.log('  add <id> [--from <目录>]     注册新模板')
     console.log('  remove <id> [--delete-files] 取消注册')
-    return command === undefined ? 0 : 1
+    return 1
 }
 
 const invokedDirectly = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)

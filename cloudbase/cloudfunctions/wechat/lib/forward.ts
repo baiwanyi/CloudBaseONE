@@ -17,6 +17,7 @@ import {
 } from './constants'
 import { classifyDelivery, classifyErrcode, badRequest, payloadTooLarge, upstreamError } from './errors'
 import { MSG } from './messageTexts'
+import { readErrcode } from './upstream'
 import type { AccountRecord, ActionRule, ForwardOutcome, ProxyRequest, UpstreamResult, UploadPayload } from '../types'
 
 /** 按魔数判定真实 MIME：不命中白名单返回 null */
@@ -106,12 +107,6 @@ function buildRequestInit(action: ActionRule, request: ProxyRequest, timeoutMs: 
     }
 }
 
-/** 从 JSON 响应里取 errcode，缺失视为 0（微信多数成功响应不带 errcode） */
-function readErrcode(raw: Record<string, unknown>): number {
-    const errcode = raw['errcode']
-    return typeof errcode === 'number' ? errcode : 0
-}
-
 /**
  * 调用一次上游。
  * 网络异常也归入返回值（带 delivery 标记），让重试状态机能统一处理；
@@ -170,7 +165,7 @@ async function callUpstream(
             }
         }
         const data = payload as Record<string, unknown>
-        const errcode = readErrcode(data)
+        const errcode = readErrcode(data, 0)
         return {
             ok: response.ok && errcode === 0,
             status: response.status,
@@ -182,12 +177,12 @@ async function callUpstream(
         }
     }
 
-    // 非 JSON：按二进制处理（二维码图片、图片素材），出错时上游也可能返回 HTML
+    // 非 JSON：仅二进制动作且确为图片响应才转 base64，避免 HTML 错误页被当成功返回
     let binaryBase64: string | null = null
-    if (response.ok) {
+    if (response.ok && action.binary && contentType.toLowerCase().startsWith('image/')) {
+        let buffer: Buffer
         try {
-            const buffer = Buffer.from(await response.arrayBuffer())
-            binaryBase64 = buffer.toString('base64')
+            buffer = Buffer.from(await response.arrayBuffer())
         } catch {
             return {
                 ok: false,
@@ -199,6 +194,11 @@ async function callUpstream(
                 binaryBase64: null,
             }
         }
+        const maxMediaBytes = getConfig().wechatMaxMediaBytes
+        if (buffer.length > maxMediaBytes) {
+            throw payloadTooLarge(MSG.forward.fileTooLarge(Math.floor(maxMediaBytes / 1024)))
+        }
+        binaryBase64 = buffer.toString('base64')
     }
     return {
         ok: response.ok && binaryBase64 !== null,
@@ -252,8 +252,8 @@ export async function forwardRequest(
         if (attempt === maxAttempts) {
             throw toUpstreamError(result, classification)
         }
-        if (classification.refreshToken) {
-            await invalidateToken(account.appid)
+        if (classification.refreshToken && token !== null) {
+            await invalidateToken(account.appid, token)
             token = await getToken(account)
             hasRefreshed = true
         }

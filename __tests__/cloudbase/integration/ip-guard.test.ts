@@ -6,17 +6,18 @@
  */
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { applyTestConfig, cleanupTracked, hasTestEnv, resetRuntimeState, trackForCleanup } from './harness'
-import type { HttpEvent } from '../../../cloudbase/cloudfunctions/wechat/types'
+import type { HttpEvent } from '../../../cloudbase/middleware'
+import { normalizeIp } from '../../../cloudbase/middleware'
 import {
     addNameEntry,
     guardAfterAuthFailure,
     guardBeforeAuth,
     hashIp,
     listNameEntries,
-    normalizeIp,
     resolveClientIp,
 } from '../../../cloudbase/cloudfunctions/wechat/lib/ipPolicy'
-import { COLLECTIONS, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
+import { COLLECTIONS } from '../../../cloudbase/cloudfunctions/wechat/lib/constants'
+import { setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 
 describe.skipIf(!hasTestEnv)('IP 两阶段闸门', () => {
     beforeEach(() => {

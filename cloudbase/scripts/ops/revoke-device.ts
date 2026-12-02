@@ -5,8 +5,8 @@
  * 运行方式：`pnpm --dir cloudbase exec tsx scripts/ops/revoke-device.ts <clientId>`
  */
 import { disableClient } from '../../cloudfunctions/cloudbase/lib/deviceAuth'
-import { createRequestId } from '../../cloudfunctions/wechat/lib/crypto'
 import { logEvent } from '../../cloudfunctions/wechat/lib/logger'
+import { createRequestId } from '../../middleware/device/crypto'
 
 const clientId = process.argv[2]
 

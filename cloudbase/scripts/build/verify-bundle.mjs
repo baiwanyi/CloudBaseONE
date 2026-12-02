@@ -43,7 +43,7 @@ function readJson(filePath) {
     }
 }
 
-/** 在隔离临时目录中加载产物，验证它能导出 main */
+/** 在隔离临时目录中加载 index.js，验证它导出 main */
 function probeLoadable(deployDirectory) {
     const tempDirectory = mkdtempSync(path.join(tmpdir(), 'zhai-fn-probe-'))
     try {
@@ -62,6 +62,19 @@ function probeLoadable(deployDirectory) {
     } finally {
         rmSync(tempDirectory, { recursive: true, force: true })
     }
+}
+
+/** 对 Web 入口做语法检查：server.js 加载即启动 HTTP 服务器，不能 require，只校验语法完整性 */
+function checkSyntax(filePath) {
+    const result = spawnSync(process.execPath, ['--check', filePath], {
+        encoding: 'utf8',
+        timeout: 30000,
+    })
+    if (result.status === 0) {
+        return { ok: true, detail: '语法检查通过' }
+    }
+    const stderr = (result.stderr ?? '').trim().split(/\r?\n/u).find((line) => line.length > 0) ?? '未知错误'
+    return { ok: false, detail: stderr }
 }
 
 /** 校验单个函数目录，返回逐项结果 */
@@ -121,6 +134,10 @@ function verifyOne(functionName, options) {
     const hasUnresolvedTemplate = bundleText.includes('{{env.')
     push('环境变量无模板残留', !hasUnresolvedTemplate, hasUnresolvedTemplate ? '产物含未展开的 {{env.*}} 模板' : '产物配置均已展开')
 
+    const requiredEnvKeys = ['CLOUDBASE_REGION', 'CLOUDBASE_ENV_ID', 'CLOUDBASE_APIKEY', 'CLOUDBASE_MASTER_KEY']
+    const emptyEnvKeys = requiredEnvKeys.filter((key) => new RegExp(`process\\.env\\["${key}"\\]="";`, 'u').test(bundleText))
+    push('必填环境变量非空', emptyEnvKeys.length === 0, emptyEnvKeys.length === 0 ? '注入值均非空' : `空值注入：${emptyEnvKeys.join('、')}`)
+
     const envId = typeof cloudbaseConfig.envId === 'string' ? cloudbaseConfig.envId : ''
     const envIdReady = envId !== '' && !envId.startsWith('{{')
     push(
@@ -137,8 +154,12 @@ function verifyOne(functionName, options) {
         push('外部依赖随包携带', true, '产物无外部依赖，无需 node_modules')
     }
 
-    const probe = probeLoadable(deployDirectory)
-    push('隔离目录可加载', probe.ok, probe.detail)
+    const indexProbe = probeLoadable(deployDirectory)
+    push('隔离目录可加载', indexProbe.ok, indexProbe.detail)
+    if (hasServerEntry) {
+        const serverSyntax = checkSyntax(path.join(deployDirectory, 'server.js'))
+        push('Web 入口语法完整', serverSyntax.ok, serverSyntax.detail)
+    }
 
     const bundlePath = path.join(deployDirectory, 'index.js')
     const bundleBytes = statSync(bundlePath).size

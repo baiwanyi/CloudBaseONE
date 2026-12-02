@@ -5,9 +5,10 @@
  * 改 `failed` 表示确认未产生实体（允许同键重跑），改 `done` 表示确认已成功（作废该键后续请求）。
  * 运行方式：`pnpm --dir cloudbase exec tsx scripts/ops/resolve-idempotency.ts <记录ID> --as failed|done [--result media_id=xxx]`
  */
-import { createRequestId } from '../../cloudfunctions/wechat/lib/crypto'
+import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
 import { logEvent } from '../../cloudfunctions/wechat/lib/logger'
-import { COLLECTIONS, getDoc, setDoc } from '../../cloudfunctions/wechat/lib/repository'
+import { getDoc, setDoc } from '../../cloudfunctions/wechat/lib/repository'
+import { createRequestId } from '../../middleware/device/crypto'
 
 const args = process.argv.slice(2)
 const recordId = args[0]

@@ -85,7 +85,7 @@
 ## 形态与部署
 
 - 部署为 **HTTP（Web 函数）**：`server.ts` 复用 `index.ts` 的 `main`，`scf_bootstrap` 固定监听 `0.0.0.0:9000`。
-- 网关路由 `/wechat` 须为 `WEB_SCF + $LATEST + 路径透传`；函数类型创建后锁定，Event ↔ HTTP 只能删除重建。Web 形态下 `tcb fn invoke` 不可用于业务调用，源码保留 `main` 供本地与测试使用。
+- 网关路由 `/wechat` 须为 `WEB_SCF + $LATEST + 路径透传`；函数类型创建后锁定，Event ↔ HTTP 只能删除重建。本函数的 `main` 由 `createHttpFunction` 构造，只接受 HTTP 事件，`tcb fn invoke` 传 plain object 不匹配端点契约，因此不可用于业务调用（仅供本地与单测直接调用）。`cloudbase` 函数不同：其入口专门从根路径 POST body 读取 `action=pairingCode.issue`，故配对码签发仍可经 `fn invoke` 完成。
 - 数据库经 `cloudbase/sdk` 访问，凭据由 `lib/config.ts` 注入；平台不向函数注入临时凭据，运维模式（`CLOUDBASE_OPS_MODE=1`）改用临时密钥 + sessionToken。
 
 ## 配置

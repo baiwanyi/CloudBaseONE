@@ -27,6 +27,7 @@ import {
     buildFunctionEnvVariables,
     buildRootConfig,
     createEnvExpander,
+    findMissingRequiredKeys,
     loadEnvFile,
 } from './lib/env-config.mjs'
 
@@ -68,7 +69,7 @@ const functionDefaults = {
 /**
  * 各函数实际读取的环境变量白名单：health 只经 shared/config-probe 读主密钥与签名窗口，
  * 其余微信业务参数对它无意义；按函数裁剪，避免无关配置扩散到不需要的函数。
- * 未列出的函数注入全部变量。
+ * 新增函数必须显式登记，未登记即构建失败，禁止默认注入全部变量。
  */
 const functionEnvAllowList = {
     health: ['CLOUDBASE_MASTER_KEY', 'CLOUDBASE_MASTER_KEY_NEXT'],
@@ -112,8 +113,9 @@ const manifestTextOf = (name) => `${JSON.stringify({ name, private: true, depend
 const manifestHash = createHash('sha256').update(manifestTextOf('runtime')).digest('hex').slice(0, 8)
 
 const expandedEnvId = expandEnv('{{env.CLOUDBASE_ENV_ID}}')
-if (expandedEnvId === '' || expandedEnvId.startsWith('{{')) {
-    console.warn('[build] 警告：CLOUDBASE_ENV_ID 未配置，产物可用于本地自检，但部署前自检会拒绝该产物')
+const missingRequiredKeys = findMissingRequiredKeys(envValues)
+if (missingRequiredKeys.length > 0) {
+    throw new Error(`[build] .env 必填项为空：${missingRequiredKeys.join('、')}；请补齐后重试`)
 }
 
 resetDistDirectory(projectRoot, distRoot)
@@ -124,10 +126,14 @@ for (const functionName of functionNames) {
     mkdirSync(deployDir, { recursive: true })
     const bundlePath = path.join(deployDir, 'index.js')
 
+    const allowList = functionEnvAllowList[functionName]
+    if (allowList === undefined) {
+        throw new Error(`[build] ${functionName}/ 未在 functionEnvAllowList 登记，拒绝以「注入全部变量」方式构建；请显式声明该函数需要的环境变量`)
+    }
     // 配置展开必须完整：残留模板会把字面量带进产物，导致函数启动即配置非法。
     const { values: expandedEnvVariables, unresolvedKeys } = buildFunctionEnvVariables(
         functionDefaults.envVariables,
-        functionEnvAllowList[functionName],
+        allowList,
         expandEnv,
     )
     if (unresolvedKeys.length > 0) {
@@ -201,11 +207,11 @@ for (const functionName of functionNames) {
     let dependencySummary = '无外部依赖'
     if (requiredExternals.length > 0) {
         const { resolved, skipped } = collectDependencyClosure(requiredExternals, rootRequire)
+        if (skipped.length > 0) {
+            throw new Error(`[build] ${functionName}/ 无法解析依赖：${skipped.join('、')}；缺包只会在运行时暴露，构建中止`)
+        }
         const { bytes, count } = materializeDependencies(resolved, path.join(deployDir, 'node_modules'))
         dependencySummary = `${count} 个包 / ${(bytes / 1024 / 1024).toFixed(2)} MiB`
-        if (skipped.length > 0) {
-            console.warn(`[build] ${functionName}/ 跳过无法解析的依赖：${skipped.join('、')}（若为运行时必需，隔离加载探针会失败）`)
-        }
     }
 
     const functionDefaultsForConfig = Object.fromEntries(

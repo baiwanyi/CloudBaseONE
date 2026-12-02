@@ -16,6 +16,7 @@ import { build } from 'esbuild'
 export async function generateActionManifest({ functionsRoot, projectRoot, rootRequire }) {
     const actionsEntry = path.join(functionsRoot, 'wechat', 'lib', 'actionRegistry.ts')
     if (!existsSync(actionsEntry)) {
+        console.warn('[build] 未找到 wechat/lib/actionRegistry.ts，跳过动作数量快照；shared/action-manifest.ts 若存在将保留旧值')
         return
     }
     const tempBundle = path.join(tmpdir(), `zhai-actions-${String(process.pid)}.cjs`)

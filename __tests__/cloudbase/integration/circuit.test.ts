@@ -6,7 +6,8 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { applyTestConfig, cleanupTracked, hasTestEnv, resetRuntimeState, trackForCleanup, uniqueSuffix } from './harness'
 import { assertCircuitClosed, recordCircuitFailure, toCircuitId } from '../../../cloudbase/cloudfunctions/wechat/lib/circuit'
-import { COLLECTIONS, getDoc, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
+import { COLLECTIONS } from '../../../cloudbase/cloudfunctions/wechat/lib/constants'
+import { getDoc, setDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 
 describe.skipIf(!hasTestEnv)('熔断与半开探测', () => {
     beforeEach(() => {

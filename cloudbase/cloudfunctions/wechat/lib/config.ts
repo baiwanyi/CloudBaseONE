@@ -19,9 +19,9 @@ import {
     DEFAULT_WECHAT_TOKEN_EARLY_REFRESH_SECONDS,
     LOCAL_MOCK_ORIGIN,
 } from './constants'
-import { CryptoFormatError, parseMasterKey } from './crypto'
 import { MSG } from './messageTexts'
 import type { ProxyConfig } from '../types'
+import { CryptoFormatError, parseMasterKey } from '../../../middleware/device/crypto'
 
 /** 必填配置缺失 */
 export class ConfigMissingError extends Error {

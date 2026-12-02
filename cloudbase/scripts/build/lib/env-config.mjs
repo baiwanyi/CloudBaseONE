@@ -35,9 +35,20 @@ export function loadEnvFile(envPath) {
     return values
 }
 
-/** 创建模板展开器：未配置的键保留原样，交由调用方判定是否为残留 */
+/** 创建模板展开器：未配置或空值保留原样，交由调用方判定是否为残留 */
 export function createEnvExpander(envValues) {
-    return (value) => value.replace(TEMPLATE_PATTERN, (full, key) => envValues[key] ?? full)
+    return (value) => value.replace(TEMPLATE_PATTERN, (full, key) => {
+        const configured = envValues[key]
+        return typeof configured === 'string' && configured.trim() !== '' ? configured : full
+    })
+}
+
+/** 必填环境变量键：任一为空即中止构建，避免空值覆盖云端注入后线上Credential缺失 */
+export const REQUIRED_ENV_KEYS = ['CLOUDBASE_REGION', 'CLOUDBASE_ENV_ID', 'CLOUDBASE_APIKEY', 'CLOUDBASE_MASTER_KEY']
+
+/** 校验展开后的环境变量：返回未配置或空白的必填键 */
+export function findMissingRequiredKeys(values) {
+    return REQUIRED_ENV_KEYS.filter((key) => typeof values[key] !== 'string' || values[key].trim() === '')
 }
 
 /**

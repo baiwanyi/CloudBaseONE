@@ -15,9 +15,9 @@ const CACHE_TTL_MS = 15 * 60 * 1000
 /** 模块中文名 */
 const MODULE_LABELS: Readonly<Record<string, string>> = {
     SCF: '云函数',
-    FLEXDB: '文档数据库',
+    FLEXDB: 'NoSQL',
     TDSQL: 'MySQL',
-    PostgreSQL: 'PostgreSQL 数据库',
+    PostgreSQL: 'PostgreSQL',
     AI: '大模型',
     EKS: '云托管',
     COS: '云存储',
@@ -213,13 +213,15 @@ export class CloudbaseInfoService {
         this.store = createStore(config)
     }
 
-    /** 获取云开发信息：缓存优先，缓存失效时实时查询 */
-    public async getInfo(): Promise<CloudbaseInfoData> {
-        try {
-            const cached = await this.readCache()
-            if (cached !== null) return cached
-        } catch {
-            // 缓存读取失败视为未命中
+    /** 获取云开发信息：缓存优先，强制刷新或缓存失效时实时查询 */
+    public async getInfo(options?: { readonly force?: boolean }): Promise<CloudbaseInfoData> {
+        if (options?.force !== true) {
+            try {
+                const cached = await this.readCache()
+                if (cached !== null) return cached
+            } catch {
+                // 缓存读取失败视为未命中
+            }
         }
         if (!canQueryManagementApi(this.config)) return fallbackData(this.config)
         try {
@@ -261,18 +263,22 @@ export class CloudbaseInfoService {
         const fallbackStart = formatDate(new Date(now.getFullYear(), now.getMonth(), 1))
         const fallbackEnd = formatDate(now)
 
-        const [circleResult, envsResult, billingResult, usageResult, detailResult] = await Promise.allSettled([
-            callTcbApi<Record<string, unknown>>(config, 'DescribeEnvAccountCircle', {}),
+        // 用量查询必须与计费周期对齐，先取周期再查汇总与明细
+        const circle = await callTcbApi<Record<string, unknown>>(config, 'DescribeEnvAccountCircle', {})
+        const periodStart = toDateString(circle['StartTime'], fallbackStart)
+        const periodEnd = toDateString(circle['EndTime'], fallbackEnd)
+
+        const [envsResult, billingResult, usageResult, detailResult] = await Promise.allSettled([
             callTcbApi<Record<string, unknown>>(config, 'DescribeEnvs', {}),
             callTcbApi<Record<string, unknown>>(config, 'DescribeBillingInfo', {}),
             callTcbApi<Record<string, unknown>>(config, 'DescribeCreditsUsage', {
-                StartDate: fallbackStart,
-                EndDate: fallbackEnd,
+                StartDate: periodStart,
+                EndDate: periodEnd,
             }),
             callTcbApi<Record<string, unknown>>(config, 'DescribeCreditsUsageDetail', {
                 Modules: CREDITS_MODULES,
-                StartDate: fallbackStart,
-                EndDate: fallbackEnd,
+                StartDate: periodStart,
+                EndDate: periodEnd,
                 NeedUsageDetails: false,
             }),
         ])
@@ -280,9 +286,6 @@ export class CloudbaseInfoService {
             throw new Error('查询环境或资源点失败')
         }
 
-        const circle = circleResult.status === 'fulfilled' ? circleResult.value : {}
-        const periodStart = toDateString(circle['StartTime'], fallbackStart)
-        const periodEnd = toDateString(circle['EndTime'], fallbackEnd)
         const envList = readRecordArray(envsResult.value['EnvList'])
         const env = envList.find((item) => item['EnvId'] === config.envId) ?? envList[0] ?? {}
         const packageId = typeof env['PackageId'] === 'string' ? env['PackageId'] : ''
@@ -292,7 +295,9 @@ export class CloudbaseInfoService {
 
         let quota = PACKAGE_CREDITS[packageId] ?? 0
         try {
-            const plans = await callTcbApi<Record<string, unknown>>(config, 'DescribeEnvPlans', { PackageId: packageId })
+            const plans = await callTcbApi<Record<string, unknown>>(config, 'DescribeEnvPlans', {
+                PackageId: packageId,
+            })
             const planCredits = readRecordArray(plans['PlanList'])
                 .map((item) => readPlanCredits(item))
                 .find((value): value is number => value !== null)
@@ -301,25 +306,32 @@ export class CloudbaseInfoService {
             // 套餐计划查询失败时保留本地额度映射
         }
 
-        const billingList = billingResult.status === 'fulfilled' ? readRecordArray(billingResult.value['EnvBillingInfoList']) : []
+        const billingList =
+            billingResult.status === 'fulfilled' ? readRecordArray(billingResult.value['EnvBillingInfoList']) : []
         const billing = billingList[0] ?? {}
         const usage = usageResult.value
         const packageUsed = readNumber(usage['DeductValue'])
         const packageResourceUsed = readNumber(usage['PackageDeductValue'])
         const overage = readNumber(usage['ReportValue'])
         const historyUsed = readNumber(usage['HistoryDeducted'])
-        const modules = detailResult.status === 'fulfilled'
-            ? readRecordArray(detailResult.value['Usages'])
-                  .filter((item) => readNumber(item['CreditsValue']) > 0)
-                  .map((item) => {
-                      const module = typeof item['Module'] === 'string' ? item['Module'] : ''
-                      return {
-                          module,
-                          label: MODULE_LABELS[module] ?? (module || '其他'),
-                          credits: readNumber(item['CreditsValue']),
-                      }
-                  })
-            : []
+        const modules =
+            detailResult.status === 'fulfilled'
+                ? readRecordArray(detailResult.value['Usages'])
+                      .filter(
+                          (item) =>
+                              readNumber(item['CreditsValue']) > 0 &&
+                              typeof item['Module'] === 'string' &&
+                              item['Module'].length > 0,
+                      )
+                      .map((item) => {
+                          const module = typeof item['Module'] === 'string' ? item['Module'] : ''
+                          return {
+                              module,
+                              label: MODULE_LABELS[module] ?? (module || '其他'),
+                              credits: readNumber(item['CreditsValue']),
+                          }
+                      })
+                : []
 
         return {
             env: {

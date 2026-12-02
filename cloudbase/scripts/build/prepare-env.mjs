@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto'
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseEnvValue } from './lib/env-config.mjs'
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
 const projectRoot = path.resolve(scriptsDir, '../..')
@@ -47,14 +48,14 @@ function findKeyLine(lines, key) {
     return lines.findIndex((line) => pattern.test(line))
 }
 
-/** 读取 key 的值；未设置或空串返回 null */
+/** 读取 key 的值：复用 env-config 的解析口径；未设置、空串或纯注释返回 null */
 function readEnvValue(lines, key) {
     const index = findKeyLine(lines, key)
     if (index < 0) {
         return null
     }
     const line = lines[index]
-    const value = line.slice(line.indexOf('=') + 1).trim()
+    const value = parseEnvValue(line.slice(line.indexOf('=') + 1))
     return value === '' ? null : value
 }
 

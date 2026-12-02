@@ -18,10 +18,8 @@ import type {
     DailyQuota,
     QueryOptions,
 } from '../types'
-import { createTtlCache, isRecord } from '../../../middleware'
+import { createTtlCache, isRecord, type TtlCache } from '../../../middleware'
 import { CloudBaseApp, CloudBaseSdkError, DatabaseService } from '../../../sdk'
-
-export { COLLECTIONS }
 
 /** 数据集合不可用：连接失败或返回结构不可解析，由入口决定降级或 500 */
 export class StoreUnavailableError extends Error {
@@ -236,6 +234,29 @@ export async function updateWhere(
 }
 
 /**
+ * 条件原子自增：仅当字段小于上限时执行 inc，返回受影响条数。
+ * 用于配额等「判定与扣减必须原子」的场景，0 表示已达上限。
+ */
+export async function incWhereLessThan(
+    collection: string,
+    id: string,
+    field: string,
+    delta: number,
+    limit: number,
+): Promise<number> {
+    try {
+        const service = getService()
+        const condition = { _id: id, [field]: service.compare('lt', limit) }
+        const increment = service.fieldUpdate('inc', delta)
+        const result = await service.collection(collection).where(condition).update({ [field]: increment })
+        return result.updated
+    } catch (error) {
+        if (isInvalidWriteError(error)) throw error
+        throw new StoreUnavailableError(MSG.store.updateWhereFailed(collection))
+    }
+}
+
+/**
  * 原子自增：先一次性插入带初值的文档，主键冲突时改走 SDK 的原子 inc 指令。
  * 不能「先读 → 建零值 → 自增」：并发首次写入会互相覆盖，导致配额计数丢失。
  * 返回值仅为首次插入的初值或更新影响条数，不表示当前计数，需要计数请另读 getDoc。
@@ -274,6 +295,35 @@ export async function removeDoc(collection: string, id: string): Promise<number>
 
 const clientCache = createTtlCache<ClientRecord>(CACHE_TTL_MS)
 const accountCache = createTtlCache<AccountRecord>(CACHE_TTL_MS)
+
+/**
+ * 带 stale 降级的只读缓存读取：统一「命中 → 回源 → 写缓存 → 失败时用旧值兜底」时序。
+ * 记录不存在时主动失效旧条目，避免删除后仍从缓存读到已失效档案。
+ */
+async function readWithCache<T>(
+    cache: TtlCache<T>,
+    key: string,
+    load: () => Promise<T | null>,
+): Promise<CacheReadResult<T>> {
+    const cached = cache.read(key)
+    if (cached.fresh !== null) {
+        return { record: cached.fresh, isDegraded: false }
+    }
+    try {
+        const record = await load()
+        if (record === null) {
+            cache.invalidate(key)
+            return { record: null, isDegraded: false }
+        }
+        cache.set(key, record)
+        return { record, isDegraded: false }
+    } catch (error) {
+        if (cached.stale !== null) {
+            return { record: cached.stale, isDegraded: true }
+        }
+        throw error
+    }
+}
 
 /** 收窄配额四档：缺项按 0 处理，避免未配置的档位变成无限额 */
 function toDailyQuota(raw: unknown): DailyQuota {
@@ -381,28 +431,10 @@ function toAccountRecord(raw: Record<string, unknown>): AccountRecord | null {
  * 拒绝非幂等写动作；没有缓存的客户端返回 record = null 且不降级，由入口给 500。
  */
 export async function getClient(clientId: string): Promise<CacheReadResult<ClientRecord>> {
-    const cached = clientCache.read(clientId)
-    if (cached.fresh !== null) {
-        return { record: cached.fresh, isDegraded: false }
-    }
-    try {
+    return readWithCache(clientCache, clientId, async () => {
         const raw = await getDoc(COLLECTIONS.clients, clientId)
-        if (raw === null) {
-            clientCache.invalidate(clientId)
-            return { record: null, isDegraded: false }
-        }
-        const record = toClientRecord(raw)
-        if (record === null) {
-            return { record: null, isDegraded: false }
-        }
-        clientCache.set(clientId, record)
-        return { record, isDegraded: false }
-    } catch (error) {
-        if (cached.stale !== null) {
-            return { record: cached.stale, isDegraded: true }
-        }
-        throw error
-    }
+        return raw === null ? null : toClientRecord(raw)
+    })
 }
 
 /**
@@ -432,28 +464,10 @@ export async function upsertAccountProfile(
 
 /** 读账号记录，带 60 秒只读缓存；降级语义与 getClient 一致 */
 export async function getAccount(alias: string): Promise<CacheReadResult<AccountRecord>> {
-    const cached = accountCache.read(alias)
-    if (cached.fresh !== null) {
-        return { record: cached.fresh, isDegraded: false }
-    }
-    try {
+    return readWithCache(accountCache, alias, async () => {
         const raw = await getDoc(COLLECTIONS.accounts, alias)
-        if (raw === null) {
-            accountCache.invalidate(alias)
-            return { record: null, isDegraded: false }
-        }
-        const record = toAccountRecord(raw)
-        if (record === null) {
-            return { record: null, isDegraded: false }
-        }
-        accountCache.set(alias, record)
-        return { record, isDegraded: false }
-    } catch (error) {
-        if (cached.stale !== null) {
-            return { record: cached.stale, isDegraded: true }
-        }
-        throw error
-    }
+        return raw === null ? null : toAccountRecord(raw)
+    })
 }
 
 /** 主动失效单个客户端档案：设备停用后必须立即生效，不能等 60 秒 TTL */
