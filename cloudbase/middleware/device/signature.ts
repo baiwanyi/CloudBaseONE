@@ -5,8 +5,8 @@
  * 关键约束：形状与时间窗失败用粗粒度文案，不区分密钥错与签名错；无可用凭据一律按内部故障处理。
  */
 import { CLIENT_ID_PATTERN, NONCE_LENGTH, SIGNATURE_LENGTH, TIMESTAMP_PATTERN } from './constants'
-import { decryptSecret } from './crypto'
-import { DeviceAuthError, authInvalid, badRequest } from './errors'
+import { CryptoFormatError, SecretDecryptError, decryptSecret } from './crypto'
+import { DeviceAuthError, authInvalid, badRequest, internalError } from './errors'
 import { AUTH_MESSAGES, SIGNATURE_MESSAGES } from './messages'
 import type { ClientRecord, SignatureRequestInput } from './types'
 import { hmacSha256Hex, isEqualDigest } from '..'
@@ -36,7 +36,10 @@ export function readClientSecrets(client: ClientRecord, masterKeys: readonly Buf
     try {
         secrets.push(decryptSecret(client.secretCipher, masterKeys))
     } catch (error) {
-        if (error instanceof DeviceAuthError) throw error
+        // 当前槽解密失败属配置错误，转为域错误上抛；CryptoFormatError/SecretDecryptError 并非 DeviceAuthError 子类
+        if (error instanceof CryptoFormatError || error instanceof SecretDecryptError) {
+            throw internalError(AUTH_MESSAGES.credentialUndecryptable)
+        }
     }
     if (client.secretCipherNext !== null) {
         try {

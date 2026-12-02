@@ -6,14 +6,15 @@
  * 关键约束：requestId 与 startedAt 在解析之前生成，任何失败分支都能带上请求标识；守卫必须
  * 先于分发串行执行；onCompleted 的异常一律吞掉（仅降级到 console），不得影响已生成的响应。
  */
-import { resolveCorsHeaders } from './http/cors'
 import { resolveClientIp as resolveDefaultClientIp } from './http/ip'
 import { buildCloudFunctionRequest } from './http/request'
 import { DEFAULT_SECURITY_HEADERS, renderResponse } from './http/response'
+import { collectResponseHeaders, readEventOrigin } from './http/response-headers'
 import { type HttpGuard, runGuards } from './middleware-chain'
 import { createRequestId as defaultRequestId } from './security/crypto'
 import { runSideEffectDetached } from './security/fail-safe'
 import type { CloudFunctionRequest, DispatchResult, HttpResponse, RequestScopeBase } from './http/types'
+import { failEnvelope } from '../shared/envelope'
 
 /** 作用域种子：解析之前即可确定的请求级元信息 */
 export interface ScopeSeed {
@@ -55,8 +56,8 @@ export interface HttpFunctionOptions<TScope extends RequestScopeBase, TPayload> 
     readonly onCompleted?: (input: CompletionInput<TScope, TPayload>) => void | Promise<void>
 }
 
-/** 作用域构造失败时的最小兜底：满足 RequestScopeBase，保证错误归一仍可携带请求标识 */
-function buildFallbackScope(seed: ScopeSeed): RequestScopeBase {
+/** 构造满足 RequestScopeBase 的基础作用域；各云函数可直接复用，构造失败时也用作兜底 */
+export function createBaseScope(seed: ScopeSeed): RequestScopeBase {
     return {
         requestId: seed.requestId,
         startedAt: seed.startedAt,
@@ -81,7 +82,7 @@ function resolveScope<TScope extends RequestScopeBase>(
     try {
         return { scope: createScope(seed), failure: undefined, hasFailure: false }
     } catch (error) {
-        return { scope: buildFallbackScope(seed) as TScope, failure: error, hasFailure: true }
+        return { scope: createBaseScope(seed) as TScope, failure: error, hasFailure: true }
     }
 }
 
@@ -96,25 +97,6 @@ function normalizeFailure<TPayload, TScope extends RequestScopeBase>(
     } catch {
         return null
     }
-}
-
-/** 收集 CORS 与钩子附加头；任一项解析失败时按「不加头」降级 */
-function collectResponseHeaders<TPayload, TScope extends RequestScopeBase>(
-    requestOrigin: string | undefined,
-    corsOrigins: readonly string[] | (() => readonly string[]),
-    resolveResponseHeaders: HttpFunctionOptions<TScope, TPayload>['resolveResponseHeaders'],
-    result: DispatchResult<TPayload>,
-    scope: TScope,
-): Readonly<Record<string, string>> {
-    const extraHeaders: Record<string, string> = {}
-    try {
-        const allowedOrigins = typeof corsOrigins === 'function' ? corsOrigins() : corsOrigins
-        Object.assign(extraHeaders, resolveCorsHeaders(requestOrigin, allowedOrigins))
-        Object.assign(extraHeaders, resolveResponseHeaders?.(result, scope) ?? {})
-    } catch {
-        // CORS / 附加头解析失败时按「不加头」处理，6 项安全头由 renderResponse 补齐
-    }
-    return extraHeaders
 }
 
 /**
@@ -151,7 +133,8 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
 
         const { scope, failure: scopeFailure, hasFailure: hasScopeFailure } = resolveScope(createScope, seed)
 
-        let requestOrigin: string | undefined
+        // 解析前先取 Origin，失败分支也能带上 CORS 头；解析成功后由归一化请求覆盖
+        let requestOrigin = readEventOrigin(event)
         let result: DispatchResult<TPayload>
         try {
             if (hasScopeFailure) {
@@ -167,8 +150,20 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
         } catch (error) {
             const normalized = normalizeFailure<TPayload, TScope>(error, scope, normalizeError)
             if (normalized === null) {
-                // 业务归一二次抛错时复用响应层的固定包络兜底，保证出口永不 reject
-                return renderResponse(500, undefined, {}, securityHeaders)
+                // 归一二次抛错时仍返回带 requestId 的六字段包络，并保留 CORS 与附加头收集
+                const fallbackResult: DispatchResult<TPayload> = {
+                    status: 500,
+                    payload: failEnvelope(scope.requestId, null, {
+                        code: 'INTERNAL_ERROR',
+                        errcode: null,
+                        message: '请求处理失败',
+                        retryable: false,
+                    }, { attempts: 0, durationMs: Date.now() - scope.startedAt }) as TPayload,
+                }
+                const fallbackHeaders = collectResponseHeaders<TPayload, TScope>(
+                    requestOrigin, corsOrigins, resolveResponseHeaders, fallbackResult, scope,
+                )
+                return renderResponse(500, fallbackResult.payload, fallbackHeaders, securityHeaders)
             }
             result = normalized
         }

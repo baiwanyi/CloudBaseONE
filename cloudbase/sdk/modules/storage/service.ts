@@ -34,7 +34,11 @@ import { CloudBaseSdkError, isRecord, readNumber, readString } from '../../core'
 type SdkStorage = CloudBaseApp['raw']['storage']
 
 /** 归一临时链接请求项：兼容 string 与官方 { fileID, maxAge } 两种写法 */
-function toTempUrlRequest(item: string | TempUrlRequestItem, defaultExpiry: number): Record<string, unknown> {
+function toTempUrlRequest(
+    item: string | TempUrlRequestItem,
+    defaultExpiry: number,
+    maxExpiry?: number,
+): Record<string, unknown> {
     if (typeof item === 'string') {
         if (item.trim().length === 0) {
             throw new CloudBaseSdkError('STORAGE_INVALID_PATH', 'storage', 'fileID 不能为空')
@@ -44,7 +48,7 @@ function toTempUrlRequest(item: string | TempUrlRequestItem, defaultExpiry: numb
     if (item.fileID.trim().length === 0) {
         throw new CloudBaseSdkError('STORAGE_INVALID_PATH', 'storage', 'fileID 不能为空')
     }
-    return { fileID: item.fileID, maxAge: item.maxAge ?? defaultExpiry }
+    return { fileID: item.fileID, maxAge: sanitizePresignExpiry(item.maxAge, maxExpiry) }
 }
 
 /** 归一临时链接条目：兼容 tempFileURL 与官方 download_url */
@@ -178,7 +182,7 @@ export class StorageService {
         if (fileList.length === 0) return { fileList: [] }
         const seconds = sanitizePresignExpiry(expires, this.security?.maxSignedExpiry)
         const result: unknown = await this.invoke<unknown>('getTempFileURL', [{
-            fileList: fileList.map((item) => toTempUrlRequest(item, seconds)),
+            fileList: fileList.map((item) => toTempUrlRequest(item, seconds, this.security?.maxSignedExpiry)),
         }], { retry: true })
         if (isRecord(result) && Array.isArray(result['fileList'])) {
             const items: TempUrlItem[] = []

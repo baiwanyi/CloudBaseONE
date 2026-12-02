@@ -237,8 +237,8 @@ export class PgSdkError extends Error {
             category: this.category,
             message: this.message,
             ...(this.sqlState === undefined ? {} : { sqlState: this.sqlState }),
-            ...(this.table === undefined ? {} : { table: this.table }),
-            ...(this.constraint === undefined ? {} : { constraint: this.constraint }),
+            ...(this.isProduction || this.table === undefined ? {} : { table: this.table }),
+            ...(this.isProduction || this.constraint === undefined ? {} : { constraint: this.constraint }),
             ...(this.isProduction || this.stack === undefined ? {} : { stack: this.stack }),
         }
     }

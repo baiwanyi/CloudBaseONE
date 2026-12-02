@@ -4,8 +4,8 @@
  * 避免两处各自维护一份「isRecord 收窄 + invokeMethod + unwrapResponse」。
  * 关键约束：写操作必须传 retry=false——重复发码/注册会产生副作用；读操作可安全重试。
  */
-import { withRetry } from './errors'
 import { invokeMethod, unwrapResponse } from './invoke'
+import { withRetry } from './retry'
 import type { SdkAuth } from './app'
 
 /** 调用选项 */

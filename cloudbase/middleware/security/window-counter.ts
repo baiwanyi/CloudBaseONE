@@ -8,10 +8,9 @@
 
 import { DEFAULT_MAX_ENTRIES, evictOldestEntry } from '../bounded-table'
 
-/** 单个键的窗口状态 */
+/** 单个键的窗口状态：保留窗口内的命中时间戳，每次打点裁剪旧值 */
 interface WindowEntry {
-    count: number
-    windowStart: number
+    timestamps: number[]
 }
 
 /** 窗口计数器选项 */
@@ -40,7 +39,8 @@ function touchEntry(table: Map<string, WindowEntry>, key: string, maxEntries: nu
     if (table.size >= maxEntries) {
         // 过期条目已不参与计数，先清理它们，避免死数据挤掉正在累计的键
         for (const [entryKey, entry] of table) {
-            if (now - entry.windowStart > windowMs) {
+            const lastSeen = entry.timestamps[entry.timestamps.length - 1] ?? 0
+            if (now - lastSeen > windowMs) {
                 table.delete(entryKey)
             }
         }
@@ -48,7 +48,7 @@ function touchEntry(table: Map<string, WindowEntry>, key: string, maxEntries: nu
             evictOldestEntry(table)
         }
     }
-    const created: WindowEntry = { count: 0, windowStart: now }
+    const created: WindowEntry = { timestamps: [] }
     table.set(key, created)
     return created
 }
@@ -62,13 +62,10 @@ export function createWindowCounter(options: WindowCounterOptions = {}): WindowC
         bump(key: string, windowMs: number): number {
             const entry = touchEntry(table, key, maxEntries, windowMs)
             const now = Date.now()
-            if (now - entry.windowStart > windowMs) {
-                entry.count = 1
-                entry.windowStart = now
-                return 1
-            }
-            entry.count += 1
-            return entry.count
+            const cutoff = now - windowMs
+            entry.timestamps = entry.timestamps.filter((timestamp) => timestamp > cutoff)
+            entry.timestamps.push(now)
+            return entry.timestamps.length
         },
         reset(key: string): void {
             table.delete(key)

@@ -107,6 +107,21 @@ export function createSessionManager(store: DeviceAuthStore): SessionManager {
         }
         const { session, grant } = buildSessionDocs(clientId, deviceId, ua)
         await writeSession(session)
+        // 并发建会话时各请求读到的旧列表可能相同，写入后按最旧优先复核并原子撤销超额者
+        const after = await listActiveSessions(clientId, 'asc')
+        const extra = after.length - MAX_SESSIONS_PER_DEVICE
+        if (extra > 0) {
+            for (const row of after.slice(0, extra)) {
+                const id = row['_id']
+                if (typeof id === 'string') {
+                    await store.updateWhere(
+                        DEVICE_AUTH_COLLECTIONS.sessions,
+                        { _id: id, status: 'active' },
+                        { status: 'revoked' },
+                    )
+                }
+            }
+        }
         await touchClient(clientId)
         return grant
     }

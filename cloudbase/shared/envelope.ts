@@ -34,6 +34,18 @@ export interface Envelope<TData = Record<string, unknown> | null, TCode extends 
     readonly meta: EnvelopeMeta
 }
 
+/** 六字段包络的唯一构造出口：字段集合在此收口，三个公开函数只决定各字段取值 */
+function buildEnvelope<TData, TCode extends string>(
+    ok: boolean,
+    requestId: string,
+    action: string | null,
+    data: TData,
+    error: EnvelopeError<TCode> | null,
+    meta: EnvelopeMeta,
+): Envelope<TData, TCode> {
+    return { ok, requestId, action, data, error, meta }
+}
+
 /** 构造成功包络：error 恒为 null */
 export function okEnvelope<TData, TCode extends string = string>(
     requestId: string,
@@ -41,7 +53,7 @@ export function okEnvelope<TData, TCode extends string = string>(
     meta: EnvelopeMeta,
     action: string | null = null,
 ): Envelope<TData, TCode> {
-    return { ok: true, requestId, action, data, error: null, meta }
+    return buildEnvelope<TData, TCode>(true, requestId, action, data, null, meta)
 }
 
 /** 构造业务失败包络：data 恒为 null */
@@ -51,7 +63,7 @@ export function failEnvelope<TData = Record<string, unknown>, TCode extends stri
     error: EnvelopeError<TCode>,
     meta: EnvelopeMeta,
 ): Envelope<TData | null, TCode> {
-    return { ok: false, requestId, action, data: null, error, meta }
+    return buildEnvelope<TData | null, TCode>(false, requestId, action, null, error, meta)
 }
 
 /** 构造顶层异常兜底包络：错误码固定 INTERNAL_ERROR，不携带任何内部细节 */
@@ -61,12 +73,10 @@ export function internalEnvelope<TData = Record<string, unknown>>(
     meta: EnvelopeMeta,
     action: string | null = null,
 ): Envelope<TData | null, 'INTERNAL_ERROR'> {
-    return {
-        ok: false,
-        requestId,
-        action,
-        data: null,
-        error: { code: 'INTERNAL_ERROR', errcode: null, message, retryable: false },
-        meta,
-    }
+    return buildEnvelope<TData | null, 'INTERNAL_ERROR'>(false, requestId, action, null, {
+        code: 'INTERNAL_ERROR',
+        errcode: null,
+        message,
+        retryable: false,
+    }, meta)
 }

@@ -7,20 +7,13 @@ export { CloudBaseApp } from './app'
 export type { SdkApp, SdkAuth, SdkDatabase } from './app'
 export { invokeAuthMethod } from './auth-invoke'
 export type { AuthInvokeOptions } from './auth-invoke'
-export {
-    CloudBaseSdkError,
-    getSafeErrorMessage,
-    isNotFoundErrorCode,
-    sanitizeHeaders,
-    sanitizeSecret,
-    unwrapData,
-    validateUrl,
-    withRetry,
-} from './errors'
-export type { RetryOptions } from './errors'
+export { CloudBaseSdkError, getSafeErrorMessage, isNotFoundErrorCode } from './errors'
+export { isRetryable, withRetry } from './retry'
+export type { RetryOptions } from './retry'
+export { sanitizeHeaders, sanitizeSecret, validateUrl } from './security'
 export { isFunction, isRecord, readDataArray, readNumber, readRecordArray, readString, toRecord } from './guards'
 export { invokeMethod, invokeWithRetry, unwrapResponse } from './invoke'
 export type { InvokeOptions } from './invoke'
-export { toPaginatedList } from './response'
+export { toPaginatedList, unwrapData } from './response'
 export { buildInitOptions } from './init-options'
 export type { MemoryStorage } from './init-options'

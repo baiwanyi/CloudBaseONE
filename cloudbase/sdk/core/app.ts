@@ -3,10 +3,10 @@
  * 复用约定：所有能力模块通过 CloudBaseApp.getInstance 获取同一底层 app，禁止各自 init。
  * 关键约束：secretId/secretKey 仅由配置注入不落盘；auth 实例必须同步获取，禁止 await。
  */
-import { createHash } from 'crypto'
 import cloudbase from '@cloudbase/js-sdk'
 import { isRecord } from './guards'
 import { buildInitOptions } from './init-options'
+import { createInstanceCache, type InstanceCache } from './instance-cache'
 import type { CloudBaseConfig, ParseContextResult } from '../types'
 
 /** 底层 SDK 应用实例类型（由 SDK 返回值推导，避免依赖其内部命名空间声明） */
@@ -15,12 +15,6 @@ export type SdkApp = ReturnType<typeof cloudbase.init>
 export type SdkAuth = SdkApp['auth']
 /** 底层数据库实例类型 */
 export type SdkDatabase = ReturnType<SdkApp['database']>
-
-/** LRU 缓存上限 */
-const MAX_INSTANCES = 10
-
-/** 实例缓存：Map 保持插入顺序，访问时 delete+set 刷新到末尾 */
-const instances = new Map<string, CloudBaseApp>()
 
 /** 凭证内存存储：同步/异步双形态共用同一 Map，避免 token 写入 localStorage */
 const memoryStore = new Map<string, string>()
@@ -45,18 +39,15 @@ const memoryStorage = {
     },
 }
 
-/** 缓存键：对完整凭证取 SHA-256 指纹，既避免碰撞又不泄露原文 */
-function buildCacheKey(config: CloudBaseConfig): string {
-    const fingerprint = createHash('sha256')
-        .update([
-            config.env,
-            config.secretId ?? '',
-            config.secretKey ?? '',
-            config.sessionToken ?? '',
-            config.accessKey ?? '',
-        ].join('\u0000'))
-        .digest('hex')
-    return `env:${config.env}:${fingerprint}`
+/** 延迟创建实例缓存：淘汰回调需要引用 CloudBaseApp.destroy，不能在模块顶层初始化 */
+let instanceCache: InstanceCache<CloudBaseApp> | null = null
+function getCache(): InstanceCache<CloudBaseApp> {
+    if (instanceCache === null) {
+        instanceCache = createInstanceCache(10, (instance): void => {
+            void instance.destroy()
+        })
+    }
+    return instanceCache
 }
 
 /**
@@ -70,7 +61,7 @@ export class CloudBaseApp {
 
     private constructor(config: CloudBaseConfig) {
         this.config = config
-        this.cacheKey = buildCacheKey(config)
+        this.cacheKey = getCache().buildKey(config)
     }
 
     /**
@@ -83,31 +74,19 @@ export class CloudBaseApp {
         if (!config.env) {
             throw new Error('CloudBase 环境 ID (env) 不能为空')
         }
-        const key = buildCacheKey(config)
-        const cached = instances.get(key)
-        if (cached) {
-            instances.delete(key)
-            instances.set(key, cached)
-            return cached
-        }
-        if (instances.size >= MAX_INSTANCES) {
-            const firstKey = instances.keys().next().value
-            if (firstKey !== undefined) {
-                void instances.get(firstKey)?.destroy()
-                instances.delete(firstKey)
-            }
-        }
+        const cache = getCache()
+        const key = cache.buildKey(config)
+        const cached = cache.get(key)
+        if (cached) return cached
         const app = new CloudBaseApp(config)
         app.initApp()
-        instances.set(key, app)
+        cache.set(key, app)
         return app
     }
 
     /** 取最近访问/创建的实例，未初始化时返回 null（用于脱离显式配置的场景） */
     static getMostRecentInstance(): CloudBaseApp | null {
-        const keys = [...instances.keys()]
-        const last = keys[keys.length - 1]
-        return last === undefined ? null : instances.get(last) ?? null
+        return getCache().mostRecent() ?? null
     }
 
     /** 初始化底层 V3 SDK（同步） */
@@ -174,12 +153,13 @@ export class CloudBaseApp {
     }
 
     /** 获取不含密钥与私钥的配置快照 */
-    getConfig(): Omit<CloudBaseConfig, 'secretId' | 'secretKey' | 'sessionToken' | 'credentials'> {
-        const { secretId, secretKey, sessionToken, credentials, ...rest } = this.config
+    getConfig(): Omit<CloudBaseConfig, 'secretId' | 'secretKey' | 'sessionToken' | 'credentials' | 'accessKey'> {
+        const { secretId, secretKey, sessionToken, credentials, accessKey, ...rest } = this.config
         void secretId
         void secretKey
         void sessionToken
         void credentials
+        void accessKey
         return rest
     }
 
@@ -197,14 +177,15 @@ export class CloudBaseApp {
             }
         }
         this.app = null
-        instances.delete(this.cacheKey)
+        getCache().delete(this.cacheKey)
         return signOutPromise
     }
 
     /** 清空所有实例缓存并等待全部会话清理完成 */
     static clearAll(): Promise<void> {
-        const snapshot = [...instances.values()]
-        instances.clear()
+        const cache = getCache()
+        const snapshot = cache.values()
+        cache.clear()
         return Promise.all(snapshot.map((app) => app.destroy())).then(() => undefined)
     }
 }

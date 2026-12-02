@@ -215,8 +215,9 @@ export class AuthClient {
     async getSession(): Promise<AuthSessionState> {
         const raw = await this.invokeRead<unknown>('getSession')
         const record = isRecord(raw) ? raw : {}
-        // 兼容 { session } 包裹与直接返回 session 两种形态
-        return { session: 'session' in record ? toAuthSession(record['session']) : toAuthSession(raw) }
+        // 无 session 键时一律视为未登录，避免空对象被收窄为有效会话
+        if (!('session' in record)) return { session: null }
+        return { session: toAuthSession(record['session']) }
     }
 
     /**

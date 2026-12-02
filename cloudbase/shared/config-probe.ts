@@ -5,6 +5,7 @@
  * 关键约束：只返回就绪标志、窗口秒数与缺失项名称，绝不回显任何配置取值；
  * 判定口径仅覆盖平台必需项，不等同于业务函数的完整参数校验。
  */
+import { isStrictPositiveInt } from './number'
 
 /** 探针结果：ready 为 false 时 missingKeys 指出缺项名称（不含取值） */
 export interface PlatformConfigProbe {
@@ -34,14 +35,16 @@ function isValidMasterKey(value: string): boolean {
     return Buffer.from(value, 'base64').length === MASTER_KEY_BYTES
 }
 
-/** 读取正整数配置：非法时回退默认值，不抛错（探针只做判定，不阻断） */
+/** 读取正整数配置：仅接受纯数字串，非法时回退默认值，不抛错（探针只做判定，不阻断） */
 function readPositiveInt(env: Record<string, string | undefined>, name: string, fallback: number): number {
     const raw = readNonEmpty(env, name)
     if (raw === null) {
         return fallback
     }
-    const parsed = Number.parseInt(raw, 10)
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
+    if (!isStrictPositiveInt(raw)) {
+        return fallback
+    }
+    return Number(raw)
 }
 
 /**

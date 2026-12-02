@@ -1,9 +1,12 @@
 /**
- * 通用列表响应归一化：从未知响应中提取记录数组与数值元信息。
- * 复用约定：数据模型与聚合等返回列表的能力统一复用本函数，避免各自重复实现。
- * 关键约束：数组元素逐项收窄为记录；仅透传声明的数值字段且必须为正整数语义外的有限数。
+ * 通用响应归一化：列表结果提取与 { data, error } 包络解包。
+ * 复用约定：数据模型、聚合及动态调用统一复用本模块，避免各自重复实现「校验结构 → 抛 error → 取 data」；
+ * 错误对象统一交给 errors.ts 的 CloudBaseSdkError.from 归一。
+ * 关键约束：数组元素逐项收窄为记录；解包要求 data 键确实存在，不能把缺失键断言为调用方声明的类型。
  */
-import { readDataArray, readNumber } from './guards'
+import { CloudBaseSdkError } from './errors'
+import { readDataArray, readNumber, isRecord } from './guards'
+import type { ErrorCategory } from '../types'
 
 /**
  * 归一化分页列表结果。
@@ -23,4 +26,16 @@ export function toPaginatedList<T extends { data: Array<Record<string, unknown>>
         }
     }
     return output as T
+}
+
+/** 将 SDK 的 { data, error } 响应解包为 data；结构无效或含 error 时抛出 */
+export function unwrapData<T>(response: unknown, category: ErrorCategory = 'unknown'): T {
+    if (!isRecord(response) || !('data' in response)) {
+        throw new CloudBaseSdkError('INVALID_RESPONSE', category, 'SDK 返回结构无效')
+    }
+    const error = response['error']
+    if (isRecord(error)) {
+        throw CloudBaseSdkError.from(error)
+    }
+    return response['data'] as T
 }

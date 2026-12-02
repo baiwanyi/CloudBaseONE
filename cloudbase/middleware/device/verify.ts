@@ -12,7 +12,7 @@ import { createSignatureLockout, resetSignatureLockout } from './lockout'
 import { SIGNATURE_MESSAGES, SESSION_MESSAGES } from './messages'
 import { assertSignatureShape, isSignatureValid, readClientSecrets } from './signature'
 import type { DeviceAuthLifecycle } from './service'
-import type { DeviceAuthConfig, DeviceAuthStore, SignatureRequestInput, SessionRequestInput, AuthContext, SessionAuthContext } from './types'
+import type { ClientRecord, DeviceAuthConfig, DeviceAuthStore, SignatureRequestInput, SessionRequestInput, AuthContext, SessionAuthContext, SessionRecord } from './types'
 import { sha256Hex } from '..'
 
 /** 设备鉴权校验接口 */
@@ -23,6 +23,44 @@ export interface DeviceAuthVerification {
     readonly isActionAllowed: (patterns: readonly string[], action: string) => boolean
     readonly hasIllegalWildcard: (client: { readonly actions: readonly string[] }) => boolean
     readonly resetFailureTable: () => void
+}
+
+/** 收口设备可用性与动作/账号授权判定，签名与会话两个校验通道共用同一口径 */
+function assertClientUsable(client: ClientRecord, action: string | null, account: string | null): void {
+    if (client.status !== 'active') throw authForbidden(SIGNATURE_MESSAGES.deviceDisabled)
+    if (action !== null && !isActionAllowed(client.actions, action)) {
+        throw authForbidden(SESSION_MESSAGES.actionForbidden(action))
+    }
+    if (account !== null && !isAccountAllowed(client.accounts, account)) {
+        throw authForbidden(SESSION_MESSAGES.accountForbidden(account))
+    }
+}
+
+/** 把会话原始文档收窄为 SessionRecord，已校验的 clientId 与 expiresAt 由调用方传入 */
+function toSessionRecord(
+    raw: Record<string, unknown>,
+    sessionId: string,
+    clientId: string,
+    expiresAt: number,
+): SessionRecord {
+    const deviceId = raw['deviceId']
+    const refreshHash = raw['refreshHash']
+    const refreshExpiresAt = raw['refreshExpiresAt']
+    const lastSeenAt = raw['lastSeenAt']
+    const ua = raw['ua']
+    const createdAt = raw['createdAt']
+    return {
+        _id: sessionId,
+        clientId,
+        deviceId: typeof deviceId === 'string' ? deviceId : '',
+        status: 'active',
+        refreshHash: typeof refreshHash === 'string' ? refreshHash : '',
+        expiresAt,
+        refreshExpiresAt: typeof refreshExpiresAt === 'number' ? refreshExpiresAt : expiresAt,
+        lastSeenAt: typeof lastSeenAt === 'number' ? lastSeenAt : 0,
+        ua: typeof ua === 'string' ? ua : '',
+        createdAt: typeof createdAt === 'number' ? createdAt : 0,
+    }
 }
 
 /** 重置失败计数与锁定状态：仅测试使用 */
@@ -58,7 +96,7 @@ export function createDeviceAuthVerification(
                 throw authInvalid(SIGNATURE_MESSAGES.signatureMismatch)
             }
 
-            if (client.status !== 'active') throw authForbidden(SIGNATURE_MESSAGES.deviceDisabled)
+            assertClientUsable(client, null, null)
             if (lockout.isLocked(key)) throw rateLimited(Math.ceil(LOCK_DURATION_MS / 1000), SIGNATURE_MESSAGES.signatureLocked)
             const expireAt = Date.now() + 2 * config.signatureWindowSeconds * 1000 + 60_000
             const isNonceFresh = await store.insertDoc(DEVICE_AUTH_COLLECTIONS.nonces, `${clientId}:${nonce}`, {
@@ -101,37 +139,14 @@ export function createDeviceAuthVerification(
             const clientRead = await store.getClient(sessionClientId)
             if (clientRead.record === null) throw authInvalid(SESSION_MESSAGES.deviceMissing)
             const client = clientRead.record
-            if (client.status !== 'active') throw authForbidden(SIGNATURE_MESSAGES.deviceDisabled)
-            if (action !== null && !isActionAllowed(client.actions, action)) {
-                throw authForbidden(SESSION_MESSAGES.actionForbidden(action))
-            }
-            if (account !== null && !isAccountAllowed(client.accounts, account)) {
-                throw authForbidden(SESSION_MESSAGES.accountForbidden(account))
-            }
+            assertClientUsable(client, action, account)
 
-            const deviceId = rawSession['deviceId']
-            const refreshHash = rawSession['refreshHash']
-            const refreshExpiresAt = rawSession['refreshExpiresAt']
-            const lastSeenAt = rawSession['lastSeenAt']
-            const ua = rawSession['ua']
-            const createdAt = rawSession['createdAt']
-            const storedLastSeenAt = typeof lastSeenAt === 'number' ? lastSeenAt : 0
-            void lifecycle.touchSession(sessionId, storedLastSeenAt)
+            const session = toSessionRecord(rawSession, sessionId, sessionClientId, sessionExpiresAt)
+            void lifecycle.touchSession(sessionId, session.lastSeenAt).catch(() => {})
             return {
                 kind: 'session',
                 client,
-                session: {
-                    _id: sessionId,
-                    clientId: sessionClientId,
-                    deviceId: typeof deviceId === 'string' ? deviceId : '',
-                    status: 'active',
-                    refreshHash: typeof refreshHash === 'string' ? refreshHash : '',
-                    expiresAt: sessionExpiresAt,
-                    refreshExpiresAt: typeof refreshExpiresAt === 'number' ? refreshExpiresAt : sessionExpiresAt,
-                    lastSeenAt: storedLastSeenAt,
-                    ua: typeof ua === 'string' ? ua : '',
-                    createdAt: typeof createdAt === 'number' ? createdAt : 0,
-                },
+                session,
                 bodyDigest: '',
                 isConfigIllegal: hasIllegalWildcard(client.actions),
                 isDegraded: clientRead.isDegraded,

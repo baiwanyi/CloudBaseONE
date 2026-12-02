@@ -6,7 +6,7 @@
  * 关键约束：本模块零第三方运行时依赖（仅 node:crypto / Buffer），不引用任何云函数目录；
  * 设备鉴权的实例级状态（失败计数、锁表）随函数实例隔离，不跨函数共享。
  */
-export { type CompletionInput, createHttpFunction, type HttpFunctionOptions, type ScopeSeed } from './app-factory'
+export { type CompletionInput, createBaseScope, createHttpFunction, type HttpFunctionOptions, type ScopeSeed } from './app-factory'
 export { type CacheRead, createTtlCache, type TtlCache, type TtlCacheOptions } from './cache/ttl-cache'
 export { HttpInputError } from './errors'
 export { isRecord } from './guards'
@@ -16,17 +16,18 @@ export { resolveCorsHeaders } from './http/cors'
 export { normalizeIp, resolveClientIp } from './http/ip'
 export { assertMethodAllowed } from './http/method'
 export {
-    buildCloudFunctionRequest,
     DEFAULT_MAX_JSON_DEPTH,
     DEFAULT_MAX_JSON_KEYS,
     inspectJsonShape,
     type JsonShapeLimits,
+    parseJsonObject,
+} from './http/json'
+export { parseLimitParam, parsePositiveIntParam } from './http/params'
+export {
+    buildCloudFunctionRequest,
     normalizeHeaders,
     normalizePath,
     normalizeQuery,
-    parseJsonObject,
-    parseLimitParam,
-    parsePositiveIntParam,
     readRawBody,
     type RequestBuildOptions,
     stripPathPrefix,

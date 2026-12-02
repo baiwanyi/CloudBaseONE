@@ -23,21 +23,29 @@ function readRequestBody(request: IncomingMessage): Promise<Buffer> {
     return new Promise((resolve, reject) => {
         const chunks: Buffer[] = []
         let total = 0
+        let isSettled = false
+        const fail = (error: Error): void => {
+            if (isSettled) return
+            isSettled = true
+            reject(error)
+        }
         request.on('data', (chunk: Buffer) => {
+            if (isSettled) return
             total += chunk.length
             if (total > MAX_REQUEST_BYTES) {
+                fail(new Error('请求体超过适配层上限'))
                 request.destroy()
-                reject(new Error('请求体超过适配层上限'))
                 return
             }
             chunks.push(chunk)
         })
         request.on('end', () => {
+            if (isSettled) return
+            isSettled = true
             resolve(Buffer.concat(chunks))
         })
-        request.on('error', (error: Error) => {
-            reject(error)
-        })
+        request.on('error', fail)
+        request.on('close', () => fail(new Error('请求连接提前关闭')))
     })
 }
 
@@ -56,7 +64,9 @@ function normalizeRequestHeaders(request: IncomingMessage): Record<string, strin
 
 /** 拆解 URL：path 与 query 分开填充，与平台事件的字段语义对齐 */
 function splitRequestUrl(url: string): { path: string; query: Record<string, string> } {
-    const [rawPath = '/', rawQuery = ''] = url.split('?')
+    const separator = url.indexOf('?')
+    const rawPath = separator < 0 ? url : url.slice(0, separator)
+    const rawQuery = separator < 0 ? '' : url.slice(separator + 1)
     const query: Record<string, string> = {}
     if (rawQuery.length > 0) {
         for (const [key, value] of new URLSearchParams(rawQuery)) {
@@ -112,6 +122,8 @@ export function startHttpServer(entry: HttpEntry, port = DEFAULT_PORT): Server {
     const server = createServer((request, response) => {
         void handleRequest(request, response, entry)
     })
+    // 慢速连接超时：避免只发零星字节的请求长期占用 socket 与请求体缓冲
+    server.setTimeout(30_000, (socket) => socket.destroy())
     server.listen(port, '0.0.0.0', () => {
         console.log(`[server] listening on 0.0.0.0:${String(port)}`)
     })

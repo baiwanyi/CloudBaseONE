@@ -53,4 +53,5 @@ export const LIFECYCLE_MESSAGES = {
     touchClient: '更新设备活跃时间失败',
     touchSession: '更新会话活跃时间失败',
     missingMasterKey: '主密钥配置为空',
+    clientIdConflict: '设备标识生成冲突，请重试配对',
 } as const

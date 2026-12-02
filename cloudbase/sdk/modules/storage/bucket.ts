@@ -5,7 +5,7 @@
  * 关键约束：桶必须预先存在（否则 STORAGE_BUCKET_NOT_FOUND）；签名结果同时兼容
  * signedUrl 与 fullSignedURL 两种官方字段，返回值统一为 { signedUrl }。
  */
-import { resolveUploadMeta, validateUploadParams } from './guard'
+import { resolveUploadMeta, sanitizePresignExpiry, validateUploadParams } from './guard'
 import { invokeStorageMethod } from './invoke'
 import type { CloudBaseApp } from '../../core'
 import type {
@@ -93,7 +93,8 @@ export class StorageBucket {
      * @param expiresIn 有效期秒数，默认 300
      */
     async createSignedUrl(path: string, expiresIn = 300): Promise<SignedUrlResult> {
-        const data = await this.invoke<unknown>('createSignedUrl', [path, expiresIn], { retry: true })
+        const seconds = sanitizePresignExpiry(expiresIn, this.security?.maxSignedExpiry)
+        const data = await this.invoke<unknown>('createSignedUrl', [path, seconds], { retry: true })
         if (isRecord(data)) {
             const url = readString(data, 'fullSignedURL') ?? readString(data, 'signedUrl')
             if (url !== undefined) {

@@ -5,7 +5,7 @@
  * 关键约束：必须显式给出连接串或 host+user+database，不隐式读取 PG* 环境变量；
  * 连接串与密码仅用于建连与缓存键指纹，快照与日志一律脱敏。
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createConfigError } from './errors'
 import type { PgConfig, PgSettingsSnapshot, ResolvedPgConfig } from './types'
 import type { PoolConfig } from 'pg'
@@ -150,14 +150,27 @@ export function toPoolConfig(config: ResolvedPgConfig): PoolConfig {
  */
 export function buildPoolKey(config: ResolvedPgConfig): string {
     const sslFlag = config.ssl === undefined || config.ssl === false ? 'off' : 'on'
+    // 密码与证书都影响连接身份，必须进入指纹；函数型密码无法预知取值，禁用跨实例共享
+    const passwordFingerprint = typeof config.password === 'function'
+        ? `fn-${randomUUID()}`
+        : typeof config.password === 'string'
+            ? createHash('sha256').update(config.password).digest('hex')
+            : ''
+    const sslMaterial = typeof config.ssl === 'object'
+        ? [config.ssl.ca, config.ssl.cert, config.ssl.key]
+            .map((value) => typeof value === 'string' ? createHash('sha256').update(value).digest('hex') : '')
+            .join('|')
+        : ''
     const fingerprint = createHash('sha256')
         .update([
             config.connectionString ?? '',
             config.host ?? '',
             String(config.port),
             config.user ?? '',
+            passwordFingerprint,
             config.database ?? '',
             sslFlag,
+            sslMaterial,
             String(config.max),
             String(config.min),
             String(config.statementTimeoutMs),

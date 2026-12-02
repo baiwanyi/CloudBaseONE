@@ -3,8 +3,10 @@
  * 复用约定：所有服务类经本模块调用底层方法，错误码前缀由各模块通过 options 注入。
  * 关键约束：Reflect.apply 显式绑定接收者，避免解构调用丢失 this；error 字段一律归一为 CloudBaseSdkError。
  */
-import { CloudBaseSdkError, withRetry } from './errors'
+import { CloudBaseSdkError } from './errors'
 import { isFunction, isRecord, toRecord } from './guards'
+import { unwrapData as unwrapDataFromResponse } from './response'
+import { withRetry } from './retry'
 import type { ErrorCategory } from '../types'
 
 /** 动态调用选项：错误码前缀与分类 */
@@ -33,14 +35,11 @@ export function invokeMethod(
 
 /** 从响应中解包 error 字段；unwrapData 为 true 时同时返回 data */
 export function unwrapResponse<T = unknown>(response: unknown, category: ErrorCategory, unwrapData = false): T {
+    if (unwrapData) return unwrapDataFromResponse<T>(response, category)
     const record = toRecord(response)
     const error = record['error']
     if (isRecord(error)) throw CloudBaseSdkError.from(error)
-    if (!unwrapData) return response as T
-    if (!isRecord(response)) {
-        throw new CloudBaseSdkError('INVALID_RESPONSE', category, 'SDK 返回结构无效')
-    }
-    return record['data'] as T
+    return response as T
 }
 
 /** 带重试的动态调用：网络/系统类错误自动退避 */

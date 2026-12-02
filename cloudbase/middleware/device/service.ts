@@ -68,7 +68,7 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
 
             const [masterKey] = config.masterKeys
             if (masterKey === undefined) throw internalError(LIFECYCLE_MESSAGES.missingMasterKey)
-            const clientId = `dev-${randomHex(3)}`
+            let clientId = `dev-${randomHex(3)}`
             const clientSecret = createToken()
             const group = typeof pairing['group'] === 'string' ? pairing['group'] : 'home'
             const isClaimed = await store.updateWhere(
@@ -79,7 +79,7 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
             if (isClaimed !== 1) throw authInvalid(LIFECYCLE_MESSAGES.pairingUsed)
 
             const now = Date.now()
-            await store.setDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId, {
+            const clientDoc: Record<string, unknown> = {
                 deviceId: `device-${randomHex(6)}`,
                 group,
                 role: 'member',
@@ -94,7 +94,21 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
                 dailyQuota: { read: 5000, write: 300, upload: 100, publish: 5 },
                 createdAt: now,
                 lastSeenAt: null,
-            })
+            }
+            // clientId 只有 24 位熵：原子占位，碰撞时换 ID 并同步配对记录，避免覆盖既有设备
+            let isCreated = false
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+                isCreated = await store.insertDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId, clientDoc)
+                if (isCreated) break
+                const nextClientId = `dev-${randomHex(3)}`
+                await store.updateWhere(
+                    DEVICE_AUTH_COLLECTIONS.pairings,
+                    { _id: pairingId, usedByClientId: clientId },
+                    { usedByClientId: nextClientId },
+                )
+                clientId = nextClientId
+            }
+            if (!isCreated) throw internalError(LIFECYCLE_MESSAGES.clientIdConflict)
             return { clientId, clientSecret, accountHints: await listAccountHints(group) }
         },
 
@@ -140,19 +154,29 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
         async ensureActions(clientId, actions): Promise<boolean> {
             const clientRead = await store.getClient(clientId)
             if (clientRead.record === null) return false
-            // 绕过 60 秒档案缓存直读最新动作，缩小并发写入的丢失窗口
-            const fresh = await store.getDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId)
-            const rawActions = fresh?.['actions']
-            const currentActions = Array.isArray(rawActions) && rawActions.every((item): item is string => typeof item === 'string')
-                ? rawActions
-                : clientRead.record.actions
-            const missing = actions.filter((action) => !currentActions.includes(action))
-            if (missing.length === 0) return true
-            const updated = await store.updateDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId, {
-                actions: [...currentActions, ...missing],
-            })
-            if (updated === 1) store.invalidateClientCache(clientId)
-            return updated === 1
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+                // 绕过 60 秒档案缓存直读最新动作
+                const fresh = await store.getDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId)
+                const rawActions = fresh?.['actions']
+                const currentActions = Array.isArray(rawActions) && rawActions.every((item): item is string => typeof item === 'string')
+                    ? rawActions
+                    : clientRead.record.actions
+                const missing = actions.filter((action) => !currentActions.includes(action))
+                if (missing.length === 0) return true
+                const updated = await store.updateDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId, {
+                    actions: [...currentActions, ...missing],
+                })
+                if (updated !== 1) return false
+                store.invalidateClientCache(clientId)
+                // 回读校验：并发写入可能覆盖本次追加，未全部落库则重试一轮
+                const check = await store.getDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId)
+                const checkRaw = check?.['actions']
+                const checkActions = Array.isArray(checkRaw) && checkRaw.every((item): item is string => typeof item === 'string')
+                    ? checkRaw
+                    : []
+                if (actions.every((action) => checkActions.includes(action))) return true
+            }
+            return false
         },
     }
 }

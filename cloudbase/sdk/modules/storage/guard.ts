@@ -104,6 +104,9 @@ export function validateExtension(path: string, config?: StorageSecurityConfig):
  * @throws CloudBaseSdkError 超限时抛出 STORAGE_FILE_TOO_LARGE
  */
 export function validateFileSize(size: number, config?: StorageSecurityConfig): void {
+    if (!Number.isFinite(size)) {
+        throw new CloudBaseSdkError('STORAGE_FILE_SIZE_INVALID', 'storage', '文件大小必须是有限数值')
+    }
     const max = config?.maxFileSize
     if (max !== undefined && size > max) {
         throw new CloudBaseSdkError('STORAGE_FILE_TOO_LARGE', 'storage', `文件大小 ${size} 超过上限 ${max}`)

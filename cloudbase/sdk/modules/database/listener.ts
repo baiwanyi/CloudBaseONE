@@ -3,7 +3,7 @@
  * 复用约定：QueryBuilder 与 DocumentHandle 的 watch 统一复用本模块，保持回调语义一致。
  * 关键约束：close 必须显式绑定底层句柄的 this；onError 缺省时以空实现兜底。
  */
-import type { RealtimeListener, RealtimeWatchOptions } from '../../types'
+import type { RealtimeChange, RealtimeListener, RealtimeWatchOptions } from '../../types'
 import { invokeMethod, isFunction, isRecord } from '../../core'
 
 /** 底层链式对象形态 */
@@ -18,7 +18,11 @@ function toWatchOptions<T>(options: RealtimeWatchOptions<T>): {
         onChange: (change: unknown): void => {
             if (!isRecord(change)) return
             const docs = Array.isArray(change['docs']) ? change['docs'].filter(isRecord) : []
-            options.onChange({ docs: docs as T[] })
+            const docChanges = change['docChanges']
+            options.onChange({
+                docs: docs as T[],
+                ...(docChanges === undefined ? {} : { docChanges: docChanges as RealtimeChange<T>['docChanges'] }),
+            })
         },
         onError: (error: unknown): void => {
             if (options.onError) options.onError(error)
