@@ -78,7 +78,9 @@ cloudbase/
 | 校验 | `template validate` | 注册表与磁盘一致性，失败非零退出 |
 
 `scaffold` 会自动改写三处：`package.json` 的 `name`、`index.ts` 的 `PATH_PREFIX`、
-日志 scope 的 `createConsoleRequestLogger('<name>')`。
+日志 scope 的 `createConsoleRequestLogger('<name>')`。生成后须在
+`scripts/build/build-functions.mjs` 的 `functionEnvAllowList` 登记该函数的环境变量白名单
+（无环境变量填 `[]`），否则构建失败。
 
 ## 调用示例
 
@@ -91,7 +93,8 @@ pnpm run template scaffold image-proxy --template event-function
 
 # 1. 改 index.ts 的 dispatch 分支与数据形状，业务代码放 lib/
 # 2. 在 cloudbase/tsconfig.json 的 include 增加 cloudfunctions/image-proxy/**/*.ts
-# 3. 改写 cloudfunctions/image-proxy/README.md
+# 3. 在 scripts/build/build-functions.mjs 的 functionEnvAllowList 登记 image-proxy 的白名单（无则填 []）
+# 4. 改写 cloudfunctions/image-proxy/README.md
 pnpm run check:standards && pnpm run typecheck && pnpm run build
 node scripts/build/verify-bundle.mjs --allow-empty-env-id
 ```
