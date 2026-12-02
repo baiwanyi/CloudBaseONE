@@ -10,7 +10,7 @@ cloudbase/
 ├── cloudfunctions/               # 各云函数（目录约定与新增步骤见下文「云函数规范」）
 │   ├── wechat/                   # 业务函数：index.ts + types.ts + lib/*.ts（17 个模块）
 │   ├── health/                   # 健康检查：index.ts + server.ts + scf_bootstrap（HTTP 形态）
-│   └── cloudbase/                # 统一函数：设备鉴权路由、配对码签发 Event、云开发信息路由（Event 形态 + 多 SCF 路由）
+│   └── cloudbase/                # 统一函数：设备鉴权、配对码签发、云开发信息（Web 形态 + 单条 WEB_SCF 路由）
 ├── skills/cloudfunctions/         # 云函数模板技能：SKILL.md + templates/（registry.json 与模板本体）
 ├── shared/                       # 对外契约层：响应包络、错误归一、结构化请求日志
 ├── dist/                         # 部署产物：<函数名>/{index.js,package.json,cloudbaserc.json,node_modules}，不入版本库
@@ -56,7 +56,7 @@ __tests__/cloudbase/              # 云函数测试统一放在根测试目录�
 |------|------|------|------|
 | `wechat/` | HTTP（Web 函数） | 公众号 API 中转：12 个平台端点 + 57 个业务动作（`/v1/invoke` 单入口） | 数据库、微信上游、device-auth |
 | `health/` | HTTP（Web 函数） | 独立健康检查：`GET /health`，报存活、配置就绪与契约版本 | 无数据库，不引用其它函数 |
-| `cloudbase/` | Event（普通云函数，单条 SCF 网关路由 `/cloudbase`） | 统一入口：`/cloudbase/device/auth.*` 设备鉴权、`GET /cloudbase/info` 用量查询、`action: pairingCode.issue` 签发配对码 | 数据库、TCB 管理 API、device-auth |
+| `cloudbase/` | HTTP（Web 函数，`/cloudbase` 单条 WEB_SCF 路由、路径透传；配对码签发由 CLI 经根路径 POST body 提交 `action=pairingCode.issue`） | 统一入口：`/cloudbase/device/auth.*` 设备鉴权、`GET /cloudbase/info` 用量查询、`action: pairingCode.issue` 签发配对码 | 数据库、TCB 管理 API、device-auth |
 
 模板不在本目录：`skills/cloudfunctions/templates/<模板 id>/` 存放模板本体，`skills/cloudfunctions/templates/registry.json` 是注册表，
 统一由 `scripts/template/template.mjs` 生成与校验（见下文「模板管理」与 [`../skills/cloudfunctions/SKILL.md`](../skills/cloudfunctions/SKILL.md)）。
@@ -79,8 +79,8 @@ __tests__/cloudbase/              # 云函数测试统一放在根测试目录�
 
 **跨函数共享用构建期快照**：需要其它函数的数据（如 `wechat` 的动作数量）不通过 import 共享，而是由
 `build-functions.mjs` 在构建期读取源表后生成 `shared/action-manifest.ts`，**只导出动作数量**（清单本身
-由 `wechat` 的 `/v1/actions` 在运行期提供，不进快照）；快照随每次构建重写，提交前须确认生成结果已入库
-（当前无 CI 自动校验，需人工比对 `git diff`）。
+由 `wechat` 的 `/v1/actions` 在运行期提供，不进快照）；快照随每次构建重写，动作表源表缺失时跳过生成并输出警告、
+保留旧快照值；提交前须确认生成结果已入库（当前无 CI 自动校验，需人工比对 `git diff`）。
 
 ### 命名规范
 
@@ -132,6 +132,7 @@ interface Envelope<TData, TCode extends string> {
 - [ ] `pnpm --dir cloudbase run template scaffold <函数名>` 生成目录（自动改写 `name`、`PATH_PREFIX` 与日志 scope）
 - [ ] 在 `cloudbase/tsconfig.json` 的 `include` 加入新函数目录
 - [ ] 配置读取收敛到 `lib/config.ts`，入口不直接读 `process.env`
+- [ ] 在 `scripts/build/build-functions.mjs` 的 `functionEnvAllowList` 登记该函数所需环境变量白名单（无则填 `[]`），否则构建失败
 - [ ] 响应全部经 `okEnvelope` / `failEnvelope` / `internalEnvelope` 构造
 - [ ] `normalizeError` 用 `createEnvelopeNormalizer` 包装并确认不会抛
 - [ ] 在 `onCompleted` 记录请求日志（轻量用 console，重型用批量落库）

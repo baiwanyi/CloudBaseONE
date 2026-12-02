@@ -1,4 +1,4 @@
-﻿# 微信公众号 API 中转平台（cloudbase）
+﻿# 微信公众号 API 云开发服务器（cloudbase）
 
 把 VSCode 插件对微信开放平台的直连改为「云端统一中转」：固定出口 IP、access_token 云端唯一持有、
 AppSecret 只存云端密文。对外形态是 **12 个平台端点 + 57 个业务动作**，业务动作通过 `/v1/invoke` 单入口复用。

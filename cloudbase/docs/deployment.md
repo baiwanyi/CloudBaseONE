@@ -27,7 +27,7 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 
 云函数绑定 VPC 后默认无法访问公网，必须经 NAT 网关出网（这是最常见的配置遗漏，表现为全部超时）。
 
-1. 创建 VPC 与子网（与云函数同地域，固定华南）
+1. 创建 VPC 与子网（与云函数同地域，固定华东上海 `ap-shanghai`）
 2. 购买 NAT 网关（小型规格），绑定子网
 3. 申请 EIP，绑定 NAT 网关
 4. 云函数配置「网络访问 → 私有网络」，选择该 VPC/子网
@@ -74,18 +74,18 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 | `CLOUDBASE_MASTER_KEY_NEXT` | 否 | — | 轮换期的新密钥，解密时按「当前 → 下一个」顺序尝试 |
 | `CLOUDBASE_OPS_MODE` | 否 | false | **仅管理端脚本**：置 1 时才读取 `TENCENTCLOUD_SECRETID/SECRETKEY` 以在环境外直连数据库 |
 
-按函数裁剪：`wechat` 注入公众号业务所需变量；`health` 只注入它实际读取的 3 项
-（CLOUDBASE_MASTER_KEY、CLOUDBASE_MASTER_KEY_NEXT、CLOUDBASE_SIGNATURE_WINDOW）；
-`cloudbase` 注入设备鉴权与云开发信息共用的地域、环境 ID、数据库 API Key、主密钥与签名窗口；
+按函数裁剪：`wechat` 注入公众号业务所需变量；`health` 只注入它实际读取的主密钥与其轮换值；
+`cloudbase` 注入设备鉴权与云开发信息共用的地域、环境 ID、数据库 API Key 与主密钥；
 管理 API 临时凭据由宿主经 CLI 登录态现取现传，不写入函数配置。
-白名单在 `scripts/build/build-functions.mjs` 的 `functionEnvAllowList`，新增读取项时须同步。
+签名窗口 `CLOUDBASE_SIGNATURE_WINDOW` 不注入，由 `shared/config-probe` 使用代码默认值。
+白名单在 `scripts/build/build-functions.mjs` 的 `functionEnvAllowList`，新增函数或读取项必须显式登记，否则构建失败。
 
 ## 4. 云函数配置
 
 | 项 | 值 |
 |----|-----|
 | 名称 | `wechat` |
-| 地域 | 华南（广州），与微信服务器同区域；VPC/NAT/EIP 必须同地域 |
+| 地域 | 华东（上海，`ap-shanghai`）；VPC/NAT/EIP 必须同地域 |
 | 运行时 | Node.js 24.11（CJS 加载） |
 | 内存 / 超时 | 1024 MB / 60 s |
 | 最小实例数 | 建议先设 0，观察一周冷启动频率后再定 |
@@ -100,22 +100,21 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 |------|------|------|------|
 | `health` | HTTP（Web 函数） | `server.js` + `scf_bootstrap` | 无数据库依赖，经 `https://<env>.service.tcloudbase.com/health` 直连，已实测 `200` |
 | `wechat` | HTTP（Web 函数） | `server.js` + `scf_bootstrap` | 经 `https://<env>.service.tcloudbase.com/wechat` 直连，只承载公众号业务端点 |
-| `cloudbase` | Event（普通云函数） | 仅 `index.js` | 单条 SCF 路由 `/cloudbase`（路径透传）承载 HTTP API：`/cloudbase/device/auth.*` 设备鉴权、`GET /cloudbase/info` 用量查询；`fn invoke cloudbase --params '{"action":"pairingCode.issue"}'` 签发配对码 |
+| `cloudbase` | HTTP（Web 函数） | `server.js` + `scf_bootstrap` | 经 `/cloudbase` 路由承载全部 HTTP API：`/cloudbase/device/auth.*` 设备鉴权、`GET /cloudbase/info` 用量查询；配对码签发由 CLI 登录态经根路径 POST body 提交 `action=pairingCode.issue`，不对外暴露独立路径 |
 
 构建时若函数目录存在 `server.ts`，会额外产出 `server.js` 并强制要求 `scf_bootstrap`；
-部署脚本按「产物含 `scf_bootstrap` 且函数不存在」判定首次创建，只有首次才传 `--httpFn --path /<函数名>`，
-后续更新不带该参数（重复传会因路径已被占用而报错，此时代码其实已更新）。
+部署脚本按「产物含 `scf_bootstrap`」判定 Web 形态。`--httpFn` 只在函数首次创建时传（形态创建后锁定），
+`--path` 只在路由未占用时传，两者独立判定：函数被删但路由残留时不会因重复建路径而失败。
 
-函数类型在创建时锁定，Event ↔ HTTP 只能删除重建。`wechat` 曾因「Web 形态缺凭据」误判回退为 Event，
-接入 API Key 后确认两种形态都不注入临时凭据、问题与形态无关，已删除重建为 HTTP 型。
-另外，首次由 `--httpFn` 创建的路由可能被建成 `SCF` 类型，需用 `routes edit` 校正为
-`WEB_SCF + $LATEST + enablePathTransmission`（与 `health` 一致），否则存在按事件模式转发的隐患。
+函数类型在创建时锁定，Event ↔ HTTP 只能删除重建。首次由 `--httpFn` 创建的路由可能被建成 `SCF` 类型，
+部署脚本在每次部署后校验 Web 路由为 `WEB_SCF + enablePathTransmission` 且上游指向同名函数，
+缺失则补建、类型漂移则校正，避免按事件模式转发的隐患。路由版本接受 `$LATEST` 或平台默认（`$DEFAULT`）：
+`routes edit` 无法补写原本缺失的版本字段，单版本函数两者等价。
 
-`cloudbase` 刻意选择 Event 形态：Web 函数无法用 `fn invoke` 承载配对码签发，而 Event 函数可通过
-SCF 路由（开启路径透传）同时服务 HTTP API。部署脚本用 `SCF_ROUTE_BINDINGS` 维护单条 `/cloudbase` 路由；
-旧的 `/device-auth`、`/cloudbase-info` 路由不再由脚本接管，需按第 6 节手工删除。
-首次上线需删除云端旧的 `device-auth`、`cloudbase-info`、`pairing-code-issuer` 三个函数，
-否则它们仍占用配置与日志资源（路由已由部署脚本接管）。
+函数目录的 `server.ts` 复用 `index.ts` 的 `main`，Web 入口与 `fn invoke` 的事件入口共用同一份业务逻辑；
+配对码签发只由 CLI 登录态保护。旧的 `/device-auth`、`/cloudbase-info` 路由不再由脚本接管，
+需按第 6 节手工删除。首次上线需删除云端旧的 `device-auth`、`cloudbase-info`、`pairing-code-issuer`
+三个函数，否则它们仍占用配置与日志资源。
 
 ## 6. 网关路由管理
 
@@ -137,7 +136,10 @@ tcb routes edit -e <envId> -d '{"domain":"*","routes":[{"path":"/wechat","enable
 | 路由 | 上游 | 版本 | 透传 | 状态 |
 |------|------|------|------|------|
 | `/health` | `health`（WEB_SCF） | `$LATEST` | Enable | 启用 |
-| `/cloudbase` | `cloudbase`（SCF） | `$LATEST` | Enable | 启用 |
+| `/wechat` | `wechat`（WEB_SCF） | `$LATEST` | Enable | 启用 |
+| `/cloudbase` | `cloudbase`（WEB_SCF） | `$LATEST` | Enable | 启用 |
+
+三个 Web 路由的形态、版本与透传由部署脚本在每次部署后校验并自动校正，不需要手工 `routes edit`。
 
 路由变更后若仍返回旧状态（如已删路由仍报 `GATEWAY_ROUTE_DISABLED`），是默认域名走 CDN
 （`AccessType: CDN`）的边缘缓存未过期，等待缓存过期或刷新 CDN 即可，配置层面已生效。

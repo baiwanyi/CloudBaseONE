@@ -64,9 +64,10 @@ gzip 数字只在构建日志与包自检里做体积报告，**不生成 `.js.g
 - `cloudbase/package.json` 的 `dependencies` 是唯一运行时依赖源，函数目录不声明依赖、不安装依赖
 - `scripts/build/build-functions.mjs` 遍历 `cloudfunctions/*`，为每个函数产出 `dist/<函数名>/`：
   `index.js`（CJS）+ 最小 `package.json` + 单函数 `cloudbaserc.json`（`installDependency: false`）
-- 产物中 `require` 到的外部包（当前为 `@cloudbase/js-sdk` 与 `pg`）由构建期按真实依赖树 dereference
-  复制到 `dist/<函数名>/node_modules`；类型包（`@types/*`）与 Node 内置模块不参与复制；同名依赖解析到
-  不同真实路径时构建直接失败，不做有损扁平化
+- 产物中 `require` 到的外部包（当前仅 `@cloudbase/js-sdk`）由构建期按真实依赖树 dereference
+  复制到 `dist/<函数名>/node_modules`；`pg` 等非 external 包由 esbuild 内联进 `index.js`，不进 `node_modules`。
+  类型包（`@types/*`）与 Node 内置模块不参与复制；同名依赖解析到不同真实路径或无法解析时构建直接失败，
+  不做有损扁平化
 - 复制时剔除运行时不会加载的内容：`*.d.ts`、`*.md`、`*.txt`、`*.map` 与 `test/`、`tests/`、
   `__tests__/`、`examples/`、`docs/` 目录（当前从 16.06 MiB 降到 15.09 MiB）；
   **不删除任何依赖包**——SDK 存在动态 `require`（曾因缺 `@cloudbase/signature-nodejs` 在运行期报错），
@@ -75,5 +76,6 @@ gzip 数字只在构建日志与包自检里做体积报告，**不生成 `.js.g
   手工改动会在下次 `build` 时被覆盖。`envVariables` 中若残留 `{{env.*}}` 模板，构建直接失败。
   根配置只含函数清单与 `handler`（固定 `index.main`），**不写 `envVariables`**——环境变量由
   `dist/<函数名>/cloudbaserc.json`（构建期展开、不入版本库）提供，避免真实主密钥进入版本库
-- 新增函数零配置：只需建目录并写 `index.ts`，部署清单自动同步
+- 新增函数须在 `scripts/build/build-functions.mjs` 的 `functionEnvAllowList` 登记环境变量白名单
+  （无环境变量的函数填 `[]`），否则构建失败；部署清单自动同步
 - 源码 `cloudfunctions/*/src` 不进入部署包

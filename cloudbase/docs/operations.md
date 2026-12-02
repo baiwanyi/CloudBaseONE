@@ -91,4 +91,5 @@ integration（`vitest.integration.config.mts` + `--coverage`，真实 SDK）两�
 - 平台**不向函数注入临时凭据**（Event 与 Web 形态均如此，实测 `TENCENTCLOUD_SECRETID/SECRETKEY/SESSIONTOKEN`
   均不存在）；数据库访问必须依赖服务端 API Key（`CLOUDBASE_APIKEY`），该密钥需人工创建与定期轮换。
 - 函数类型创建后锁定，Event ↔ HTTP 只能删除重建；首次由 `--httpFn` 建出的路由可能被建成 `SCF` 类型，
-  需用 `routes edit` 校正为 `WEB_SCF + $LATEST + 透传`。
+  部署脚本在每次部署后自动校验 Web 路由为 `WEB_SCF + enablePathTransmission` 且上游指向同名函数，
+  缺失自动补建、类型漂移自动校正，无需手工 `routes edit`（版本接受 `$LATEST` 或平台默认）。
