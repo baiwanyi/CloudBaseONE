@@ -4,6 +4,7 @@ node_modules/
 # 构建产物
 dist/
 dist.stale-*/
+.cloudbase/
 coverage/
 coverage-unit/
 coverage-integration/
