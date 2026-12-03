@@ -11,7 +11,7 @@ import { getPrimaryMasterKey } from '../../cloudfunctions/wechat/lib/config'
 import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
 import { logEvent } from '../../cloudfunctions/wechat/lib/logger'
 import { setDoc } from '../../cloudfunctions/wechat/lib/repository'
-import { createRequestId, createToken, encryptSecret } from '../../middleware/device/crypto'
+import { createRequestId, createToken, encryptSecret } from '../../packages/wechat-auth/src/crypto'
 
 const [clientId, deviceName, accountAlias, appid, appSecret] = process.argv.slice(2)
 

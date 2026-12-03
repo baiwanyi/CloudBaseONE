@@ -1,5 +1,5 @@
 /**
- * 动作数量快照生成：把 wechat 的动作表规模固化为 shared/action-manifest.ts 的单个常量。
+ * 动作数量快照生成：把 wechat 的动作表规模固化为 packages/wechat-auth/src/action-manifest.ts 的单个常量。
  * 复用约定：其它函数需要动作数量时读快照，而不是 import wechat 模块，避免跨函数依赖。
  * 关键约束：只导出数量，不扩散动作名、上游路径与规则细节；快照随每次构建重写，
  * 因此不会与源表漂移；临时 bundle 无论成功失败都要清理。
@@ -13,10 +13,10 @@ import { build } from 'esbuild'
  * 生成动作数量快照；动作表不存在时直接跳过（例如裁剪后的最小部署）。
  * @param {{ functionsRoot: string, projectRoot: string, rootRequire: NodeRequire }} input
  */
-export async function generateActionManifest({ functionsRoot, projectRoot, rootRequire }) {
+export async function generateActionManifest({ functionsRoot, projectRoot, rootRequire, log = console.log }) {
     const actionsEntry = path.join(functionsRoot, 'wechat', 'lib', 'actionRegistry.ts')
     if (!existsSync(actionsEntry)) {
-        console.warn('[build] 未找到 wechat/lib/actionRegistry.ts，跳过动作数量快照；shared/action-manifest.ts 若存在将保留旧值')
+        console.warn('[build] 未找到 wechat/lib/actionRegistry.ts，跳过动作数量快照；packages/wechat-auth/src/action-manifest.ts 若存在将保留旧值')
         return
     }
     const tempBundle = path.join(tmpdir(), `zhai-actions-${String(process.pid)}.cjs`)
@@ -46,6 +46,6 @@ export async function generateActionManifest({ functionsRoot, projectRoot, rootR
 /** 已登记动作总数 */
 export const ACTION_COUNT = ${count}
 `
-    writeFileSync(path.join(projectRoot, 'shared', 'action-manifest.ts'), content)
-    console.log(`[build] 已生成动作数量快照：${count} 个动作`)
+    writeFileSync(path.join(projectRoot, 'packages', 'wechat-auth', 'src', 'action-manifest.ts'), content)
+    log(`[build] 已生成动作数量快照：${count} 个动作`)
 }

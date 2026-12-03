@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+/**
+ * cbf 命令入口：解析子命令、构建上下文、统一错误与退出码。
+ * 复用约定：命令表集中在文件底部，新增命令只需注册 summary 与 run；参数解析与输出通道走 lib/。
+ * 关键约束：任何失败都必须落到 CliError 的稳定退出码；`--json` 下 stdout 只输出一个结果对象，
+ * 诊断信息一律走 stderr。
+ */
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from './lib/args.mjs'
+import { createContext, emit, logError } from './lib/context.mjs'
+import { CliError, EXIT } from './lib/errors.mjs'
+import { dev, invoke } from './commands/dev.mjs'
+import { build, check, deploy, verify } from './commands/pipeline.mjs'
+import { env, functionCommand, template } from './commands/resources.mjs'
+import { types } from './commands/types.mjs'
+
+const HELP = `cbf <命令> [选项]
+
+命令
+  dev [--only <fn>] [--port <n>] [-w] 本地多函数网关（按 function.config.ts 的 http 触发转发，-w 热重载）
+  invoke <fn> --event <json>   本地调用单个函数（Event 形态调试，event 可写 @文件）
+  types                        生成端点契约（types/endpoints.json + endpoints.d.ts）
+  build                        准备 .env 并构建全部云函数产物
+  verify                       校验产物结构、依赖与可加载性
+  check                        规范门禁（目录 / 配置收口 / 包络 / 边界 / 模板）
+  deploy                       构建后逐函数部署（需先 tcb login）
+  env list                     环境变量清单（只显示是否已填写）
+  function list                函数清单
+  function add <name>          按模板生成函数（--template <id> 指定模板）
+  function remove <name> --yes 删除函数
+  template <子命令>            转发模板注册表（list / show / scaffold / validate）
+
+全局选项
+  --json       结构化输出（stdout 只输出一个对象）
+  --dry-run    只打印将要执行的动作
+  --verbose    输出更详细的日志
+  -h, --help   显示帮助
+  -v, --version 显示版本
+
+退出码
+  0 成功 / 1 未分类失败 / 2 用法错误 / 3 配置缺失 / 4 门禁失败 / 5 构建或自检失败
+  6 认证失败 / 7 网络或超时`
+
+/** 读取 CLI 版本号 */
+function readVersion() {
+    const manifestPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../package.json')
+    return JSON.parse(readFileSync(manifestPath, 'utf8')).version
+}
+
+/** 命令表：名称即对外命令，run 返回退出码 */
+const COMMANDS = {
+    dev,
+    invoke,
+    types,
+    build,
+    verify,
+    check,
+    deploy,
+    env,
+    function: functionCommand,
+    template,
+}
+
+/**
+ * 执行一次 CLI 调用。
+ * @param {readonly string[]} argv 进程参数（已去掉 node 与脚本名）
+ * @returns {Promise<number>} 退出码
+ */
+async function main(argv) {
+    const { positionals, flags } = parseArgs(argv)
+    if (flags['version'] !== undefined || flags['v'] !== undefined) {
+        process.stdout.write(`${readVersion()}\n`)
+        return EXIT.OK
+    }
+    if (flags['help'] !== undefined || flags['h'] !== undefined || positionals.length === 0) {
+        process.stdout.write(`${HELP}\n`)
+        return EXIT.OK
+    }
+    const name = positionals[0]
+    const command = COMMANDS[name]
+    if (command === undefined) {
+        throw new CliError(`未知命令：${name}（可用 cbf --help 查看）`, EXIT.USAGE, 'E_USAGE')
+    }
+    const ctx = createContext(flags)
+    return await command.run(ctx, { positionals: positionals.slice(1), flags })
+}
+
+const parsed = parseArgs(process.argv.slice(2))
+const context = createContext(parsed.flags)
+const activeCommand = parsed.positionals[0] ?? null
+
+try {
+    process.exitCode = await main(process.argv.slice(2))
+} catch (error) {
+    const cliError = error instanceof CliError
+        ? error
+        : new CliError(error instanceof Error ? error.message : String(error), EXIT.FAILURE, 'E_INTERNAL')
+    logError(`${cliError.code}: ${cliError.message}`)
+    emit(context, {
+        command: activeCommand,
+        ok: false,
+        exitCode: cliError.exitCode,
+        error: { code: cliError.code, message: cliError.message },
+    })
+    process.exitCode = cliError.exitCode
+}

@@ -26,40 +26,26 @@ pnpm --dir cloudbase run template scaffold <函数名> --template event-function
 
 ```
 cloudfunctions/<函数名>/
-├── index.ts          # 事件入口（必需）：createHttpFunction + 业务分发
-├── server.ts         # HTTP 直连入口（可选，见下）
-├── scf_bootstrap     # Web 函数启动脚本（可选，与 server.ts 成对出现）
-├── lib/              # 业务模块（可选）：config / store / 业务规则，入口不得直接读 env
-├── package.json      # name 与目录名一致；main 指向 index.ts（不指向 dist 产物）
-├── tsconfig.json     # 与其它函数保持一致，勿单独改口径
-└── README.md         # 本函数的接口、配置项与限制说明
+├── index.ts           # 入口（必需）：createHttpFunction / defineFunction + 业务分发
+├── function.config.ts # 部署参数与环境变量唯一来源（name / timeout / memorySize / runtime / triggers / envKeys）
+├── lib/               # 业务模块（可选）：config / store / 业务规则，入口不得直接读 env
+├── package.json       # name 与目录名一致；main 指向 index.ts（不指向 dist 产物）
+├── tsconfig.json      # 与其它函数保持一致，勿单独改口径
+└── README.md          # 本函数的接口、配置项与限制说明
 ```
 
 ## 是否需要 HTTP 直连
 
 默认只提供事件调用（`tcb fn invoke` / 客户端 SDK `callFunction`），部署为 **Event** 形态。
-需要被 `https://<env>.service.tcloudbase.com/<函数名>` 直接访问时，才补下面两个文件：
+需要被 `https://<env>.service.tcloudbase.com/<函数名>` 直接访问时，把 `function.config.ts` 的 `triggers`
+改为声明 http 触发即可，**构建期自动生成** `server.js` 与 `scf_bootstrap`，无需手写任何入口文件：
 
 ```ts
-// server.ts：复用 index.ts 的同一个 main
-import { main } from './index'
-import { startHttpServer } from '../../middleware/http/server'
-
-startHttpServer(main)
+triggers: [{ type: 'http', path: '/<函数名>' }],
 ```
 
-```bash
-# scf_bootstrap
-#!/bin/bash
-# 必须监听 9000（平台约定）；set -euo pipefail 让启动失败可见，exec 让 SIGTERM 直达 node
-set -euo pipefail
-
-export PORT=9000
-export NODE_ENV=production
-
-cd "$(dirname "$0")"
-exec node server.js
-```
+生成的 Web 入口复用 `index.ts` 的同一个 `main`；启动脚本固定 `set -euo pipefail` + `export PORT=9000`
++ `cd "$(dirname "$0")"` + `exec node server.js`（`exec` 让 SIGTERM 直达 node，日志批量刷出才有机会完成）。
 
 注意：平台**不向函数注入临时凭据**（Event 与 Web 形态均如此，实测 `TENCENTCLOUD_SECRETID/SECRETKEY/SESSIONTOKEN`
 均不存在），访问数据库必须显式提供身份——用服务端 API Key（`CLOUDBASE_APIKEY` 经 `accessKey` 传入

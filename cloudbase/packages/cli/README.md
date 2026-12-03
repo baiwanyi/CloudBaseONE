@@ -1,0 +1,66 @@
+# `@cbf/cli` — 云函数开发命令行
+
+单一入口 `cbf`，把构建、自检、门禁、部署、本地调试与资源管理收敛为一套命令。
+`build` 已**内联**（直接调用 `scripts/build/build-functions.mjs` 导出的 `buildAll`，少一层进程）；
+`verify` / `check` / `deploy` 仍**转发**既有脚本（行为零差异）；
+`dev` / `invoke` / `types` 为自研实现，其中 `dev` 复用 runtime 的 event 归一，保证本地与云端同源。
+后续阶段补 `init` / `route`，并把其余转发实现内联。
+
+## 命令
+
+| 命令 | 作用 |
+|---|---|
+| `cbf dev [--only <fn>] [--port <n>] [-w]` | 本地多函数网关：按 `function.config.ts` 的 http 触发转发；端口占用自动顺延；`-w` 监听变更并热重载 |
+| `cbf invoke <fn> --event <json\|@文件>` | 本地单次调用（Event 形态调试）；响应状态码 ≥400 时退出码为 1 |
+| `cbf types` | 生成端点契约 `types/endpoints.json` 与 `types/endpoints.d.ts`（幂等，可入 CI 比对） |
+| `cbf build` | 准备 `.env` 并构建全部函数产物 |
+| `cbf verify [--allow-empty-env-id]` | 产物结构、依赖与可加载性自检 |
+| `cbf check` | 规范门禁（目录 / 配置收口 / 包络 / 边界 / 运行时纯净 / 模板） |
+| `cbf deploy [--dry-run]` | 构建后逐函数部署（需先 `tcb login`）；`--dry-run` 只打印命令清单，不做云端查询与上传 |
+| `cbf env list` | 环境变量清单（只显示是否填写） |
+| `cbf function list` | 函数清单与结构性标记 |
+| `cbf function add <name> [--template <id>]` | 按模板生成函数 |
+| `cbf function remove <name> --yes` | 删除函数 |
+| `cbf template <子命令>` | 转发模板注册表 |
+
+## 全局选项
+
+| 选项 | 说明 |
+|---|---|
+| `--json` | stdout 只输出一个结果对象 `{ command, ok, exitCode, data?, error? }` |
+| `--dry-run` | 只打印将要执行的动作（当前仅 `function remove` 支持） |
+| `--verbose` | 输出更详细日志 |
+| `-h, --help` / `-v, --version` | 帮助与版本 |
+
+## 退出码
+
+| 码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 1 | 未分类失败 |
+| 2 | `E_USAGE` 用法错误 |
+| 3 | `E_CONFIG` 配置缺失或非法 |
+| 4 | `E_CHECK` 门禁失败 |
+| 5 | `E_BUILD` 构建 / 产物自检失败 |
+| 6 | `E_AUTH` 认证或权限失败 |
+| 7 | `E_NETWORK` 网络或超时 |
+
+## 约定
+
+- **不接收凭据参数**：envId、API Key、主密钥只从 `.env` 或进程环境读取，禁止 `--token` 类参数。
+- **不打印取值**：`env list` 只输出键名与是否填写。
+- **未实现的能力显式拒绝**：如 `deploy --dry-run` 返回 `E_USAGE`，不静默忽略。
+- **与 `pnpm run` 并存**：`cloudbase/package.json` 的 `build` / `verify:bundle` / `check:standards` /
+  `deploy` 已指向 CLI，命令与脚本两套入口行为一致。
+
+## 目录
+
+```
+packages/cli/
+├── package.json          # bin: cbf
+└── src/
+    ├── index.mjs         # 命令表、帮助、版本、统一退出码
+    ├── config.ts         # function.config.ts 的类型与 defineFunctionConfig（仅类型 + 恒等函数）
+    ├── lib/              # args / context / errors / exec / bundle / env-inject
+    └── commands/         # dev（dev/invoke）、types、pipeline（build/verify/check/deploy）、resources（env/function/template）
+```

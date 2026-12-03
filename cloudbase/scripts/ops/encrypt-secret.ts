@@ -5,7 +5,7 @@
  * 运行方式：`pnpm --dir cloudbase exec tsx scripts/ops/encrypt-secret.ts <明文>`
  */
 import { getPrimaryMasterKey } from '../../cloudfunctions/wechat/lib/config'
-import { encryptSecret } from '../../middleware/device/crypto'
+import { encryptSecret } from '../../packages/wechat-auth/src/crypto'
 
 const plaintext = process.argv[2]
 

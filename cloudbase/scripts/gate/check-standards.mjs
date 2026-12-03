@@ -8,16 +8,21 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { collectFunctionContracts } from '../build/lib/function-contract.mjs'
+import { loadFunctionConfig } from '../build/lib/function-config.mjs'
 import { validateTemplates } from '../template/template.mjs'
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
 const projectRoot = path.resolve(scriptsDir, '../..')
 const functionsRoot = path.join(projectRoot, 'cloudfunctions')
-const sharedRoot = path.join(projectRoot, 'shared')
+const sharedRoot = path.join(projectRoot, 'packages', 'runtime', 'src', 'shared')
 const templatesRoot = path.join(projectRoot, 'skills', 'cloudfunctions', 'templates')
 
-/** 函数目录必需文件：README 用于写清接口与限制，缺失视为未接入完成 */
-const REQUIRED_FILES = ['index.ts', 'package.json', 'tsconfig.json', 'README.md']
+/**
+ * 函数目录必需文件：配置写部署参数与环境变量，README 写清接口与限制，
+ * 两者缺失都会让「新增函数只需改 cloudfunctions/」的约定失效。
+ */
+const REQUIRED_FILES = ['index.ts', 'function.config.ts', 'package.json', 'tsconfig.json', 'README.md']
 
 /** 允许读取 process.env 的唯一文件（相对函数目录） */
 const ENV_READER = path.join('lib', 'config.ts')
@@ -59,7 +64,7 @@ function collectViolations(files, predicate) {
     return violations
 }
 
-/** 规则 1：函数目录结构完整（模板目录同样要求四件套） */
+/** 规则 1：函数目录结构完整（五件套），且 function.config.ts 通过构建期同源校验 */
 function checkStructure() {
     const problems = []
     const directories = readdirSync(functionsRoot, { withFileTypes: true })
@@ -76,6 +81,17 @@ function checkStructure() {
         const missing = REQUIRED_FILES.filter((file) => !existsSync(path.join(directory, file)))
         if (missing.length > 0) {
             problems.push(`${name}：缺少 ${missing.join('、')}`)
+            continue
+        }
+        if (isTemplate) {
+            continue
+        }
+        // 与构建期共用同一套校验，避免「门禁通过但构建失败」
+        try {
+            loadFunctionConfig(directory, name)
+        } catch (error) {
+            const detail = error instanceof Error ? error.message.split('\n')[0] : String(error)
+            problems.push(`${name}：function.config.ts 校验失败 —— ${detail}`)
         }
     }
     return problems
@@ -127,7 +143,8 @@ function checkSharedBoundary() {
         return ['shared/ 目录不存在']
     }
     const problems = []
-    const forbidden = [/from\s+'\.\.\/middleware/u, /from\s+'\.\.\/cloudfunctions/u]
+    // 共享层与 middleware、cloudfunctions 的新位置不再同级，按任意层数相对路径拦截反向依赖
+    const forbidden = [/from\s+'(?:\.\.\/)+middleware/u, /from\s+'(?:\.\.\/)+cloudfunctions/u]
     for (const file of listSourceFiles(sharedRoot)) {
         const content = readFileSync(file, 'utf8')
         for (const pattern of forbidden) {
@@ -137,6 +154,44 @@ function checkSharedBoundary() {
         }
     }
     return problems
+}
+
+/**
+ * 规则 4b：运行时包不得含业务符号。
+ * 集合名（wx_）、业务配置键（CLOUDBASE_）与业务动作前缀（cloudbase.）都属于业务包，
+ * 出现即说明业务语义又下沉回框架层，换项目后会成为死代码。
+ */
+function checkRuntimePurity() {
+    const runtimeRoot = path.join(projectRoot, 'packages', 'runtime', 'src')
+    if (!existsSync(runtimeRoot)) {
+        return ['packages/runtime/src/ 目录不存在']
+    }
+    const forbidden = [/wx_/u, /CLOUDBASE_/u, /cloudbase\./u]
+    const problems = []
+    for (const file of listSourceFiles(runtimeRoot)) {
+        const content = readFileSync(file, 'utf8')
+        for (const pattern of forbidden) {
+            if (pattern.test(content)) {
+                problems.push(`${path.relative(projectRoot, file)}：运行时包不得出现业务符号 ${pattern.source}`)
+            }
+        }
+    }
+    return problems
+}
+
+/**
+ * 规则 4c：契约文件与 function.config.ts 一致。
+ * `types/endpoints.json` 是消费方（前端 / CLI）的唯一契约来源，改了配置不重跑 `cbf types`
+ * 会让前端拿到过期端点，因此在此强制文本级比对（生成器保证格式稳定）。
+ */
+function checkContractDrift() {
+    const contractPath = path.join(projectRoot, 'types', 'endpoints.json')
+    if (!existsSync(contractPath)) {
+        return ['types/endpoints.json 不存在：请运行 cbf types 生成']
+    }
+    const expected = `${JSON.stringify({ functions: collectFunctionContracts(projectRoot) }, null, 4)}\n`
+    const actual = readFileSync(contractPath, 'utf8')
+    return expected === actual ? [] : ['types/endpoints.json 与 function.config.ts 不一致：请重新运行 cbf types']
 }
 
 /** 规则 5：模板必须走共享层（防止模板把旧写法复制到新函数） */
@@ -257,6 +312,8 @@ const RULES = [
     ['配置收口', checkEnvReader],
     ['包络构造', checkEnvelopeUsage],
     ['共享层边界', checkSharedBoundary],
+    ['运行时纯净', checkRuntimePurity],
+    ['契约一致', checkContractDrift],
     ['模板规范', checkTemplateUsage],
     ['目录命名', checkNaming],
     ['函数间隔离', checkFunctionIsolation],

@@ -72,7 +72,7 @@ export function buildFunctionEnvVariables(envTemplate, allowList, expand) {
  * 构造根 cloudbaserc：只含函数清单、运行参数与声明式网关路由，刻意不写 envVariables。
  * @param {{ envId: string, functionNames: string[], functionDefaults: Record<string, unknown>, gatewayRoutes?: Array<{ path: string, target: string }> }} input
  */
-export function buildRootConfig({ envId, functionNames, functionDefaults, gatewayRoutes }) {
+export function buildRootConfig({ envId, functionConfigs, functionDefaults, gatewayRoutes }) {
     const rootFunctionDefaults = Object.fromEntries(
         Object.entries(functionDefaults).filter(([key]) => key !== 'envVariables'),
     )
@@ -83,11 +83,15 @@ export function buildRootConfig({ envId, functionNames, functionDefaults, gatewa
         region: 'ap-shanghai',
         functionRoot: 'dist',
         ...(Array.isArray(gatewayRoutes) && gatewayRoutes.length > 0 ? { gateway: { routes: gatewayRoutes } } : {}),
-        functions: functionNames.map((name) => ({
-            name,
+        functions: functionConfigs.map((config) => ({
+            name: config.name,
             // handler 相对 dist/<函数名>/，产物入口固定是 index.js；与 dist 内侧配置保持一致
             handler: 'index.main',
             ...rootFunctionDefaults,
+            // 函数级配置覆盖统一默认值，保证根配置与 dist 内侧逐字段一致
+            timeout: config.timeout,
+            memorySize: config.memorySize,
+            runtime: config.runtime,
         })),
     }
 }

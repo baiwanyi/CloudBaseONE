@@ -170,7 +170,24 @@ function syncWebRoute(name, route, cliEntry, envId) {
  * 前者由函数是否已存在决定（形态创建后锁定），后者由路由是否已被占用决定（已占用则复用）。
  * 部署后对 Web 函数校验并同步路由，确保 WEB_SCF + $LATEST + 透传，修复类型漂移与路由缺失。
  */
-function deployAll(functionNames, cliEntry, envId) {
+function deployAll(functionNames, cliEntry, envId, isDryRun = false) {
+    // 预演：只打印将要执行的命令，不做任何云端查询与上传（因此无需登录）
+    if (isDryRun) {
+        console.log('\n[dry-run] 将要执行的部署命令（未上传任何文件）')
+        for (const name of functionNames) {
+            const cwd = path.join(distRoot, name)
+            const isWebBundle = existsSync(path.join(cwd, 'scf_bootstrap'))
+            const baseArgs = ['fn', 'deploy', name, '--dir', '.', '--force', '--install-dependency', 'false', '--yes']
+            const firstCreationHint = isWebBundle ? ` [首次创建时追加 --httpFn --path /${name}]` : ''
+            console.log(`  [${name}] tcb ${baseArgs.join(' ')}${firstCreationHint}`)
+            console.log(`           cwd = dist/${name}（${isWebBundle ? 'Web 函数' : 'Event 函数'}）`)
+        }
+        // 环境 ID 属于敏感标识：只回显前 8 位，避免日志与终端历史泄露完整值
+        const maskedEnvId = envId.length > 8 ? `${envId.slice(0, 8)}…` : '***'
+        console.log(`  [网关] tcb routes ... -e ${maskedEnvId}（Web 函数部署成功后收敛路由）`)
+        console.log('[dry-run] 产物自检已通过；实际部署请去掉 --dry-run')
+        return
+    }
     const gatewayRoutes = listGatewayRoutes(cliEntry, envId)
     const results = []
     for (const name of functionNames) {
@@ -243,6 +260,7 @@ if (!bundlesVerified) {
     }
     const cliEntry = resolveCliEntry()
     const envId = readEnvId()
-    console.log(`\n[deploy] 使用 CLI：${cliEntry}`)
-    deployAll(functionNames, cliEntry, envId)
+    const isDryRun = process.argv.includes('--dry-run')
+    console.log(`\n[deploy] 使用 CLI：${cliEntry}${isDryRun ? '（dry-run）' : ''}`)
+    deployAll(functionNames, cliEntry, envId, isDryRun)
 }

@@ -15,7 +15,7 @@
  * （CLI 3.9.5 经该字段部署会触发平台保留环境变量校验），真实密钥只在 .env 与产物中，不进版本库。
  */
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,6 +30,7 @@ import {
     findMissingRequiredKeys,
     loadEnvFile,
 } from './lib/env-config.mjs'
+import { loadFunctionConfig } from './lib/function-config.mjs'
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
 const projectRoot = path.resolve(scriptsDir, '../..')
@@ -46,7 +47,7 @@ const externalPackages = ['@cloudbase/js-sdk']
 /** 需经 gateway.routes 声明式建路由的函数：当前全部为 Web 函数，首次部署的 --httpFn 已自动建路由，故为空 */
 const SCF_ROUTE_BINDINGS = {}
 
-/** 所有函数共用的运行参数 */
+/** 所有函数共用的运行参数默认值；函数可在 function.config.ts 覆盖 timeout / memorySize / runtime */
 const functionDefaults = {
     timeout: 60,
     // cbf（function_v2）底座仅支持 1024 / 2048 / 3072；GitHub 官方 toolkit 文档确认默认 1024
@@ -56,38 +57,29 @@ const functionDefaults = {
     installDependency: false,
     // 只排除 sourcemap：node_modules 必须随包上传，不能再被 ignore 掉
     ignore: ['*.map'],
-    envVariables: {
-        // 只注入必须显式提供的参数；其它可选参数由代码默认值生效。
-        CLOUDBASE_REGION: '{{env.CLOUDBASE_REGION}}',
-        CLOUDBASE_ENV_ID: '{{env.CLOUDBASE_ENV_ID}}',
-        CLOUDBASE_APIKEY: '{{env.CLOUDBASE_APIKEY}}',
-        CLOUDBASE_MASTER_KEY: '{{env.CLOUDBASE_MASTER_KEY}}',
-        CLOUDBASE_MASTER_KEY_NEXT: '{{env.CLOUDBASE_MASTER_KEY_NEXT}}',
-    },
 }
 
+/** Web 函数启动脚本：构建期生成，源码不再手工维护（9000 端口为平台约定） */
+const SCF_BOOTSTRAP = `#!/bin/bash
+# CloudBase Web 函数启动脚本：必须监听 9000 端口（平台约定，不接受其他值）。
+# set -euo pipefail 让启动失败立即非零退出，避免「进程活着但服务不可用」；
+# exec 让 node 取代 shell 成为主进程，SIGTERM 可直达，日志批量刷出才有机会完成。
+set -euo pipefail
+
+export PORT=9000
+export NODE_ENV=production
+
+cd "$(dirname "$0")"
+exec node server.js
+`
+
 /**
- * 各函数实际读取的环境变量白名单：health 只经 shared/config-probe 读主密钥与签名窗口，
- * 其余微信业务参数对它无意义；按函数裁剪，避免无关配置扩散到不需要的函数。
- * 新增函数必须显式登记，未登记即构建失败，禁止默认注入全部变量。
+ * 执行一次完整构建。
+ * @param {{ silent?: boolean }} options silent 为 true 时进度写 stderr，保证 `--json` 下 stdout 只有结果对象
+ * @returns {Promise<{ manifestHash: string, functions: Array<{ name: string }> }>}
  */
-const functionEnvAllowList = {
-    health: ['CLOUDBASE_MASTER_KEY', 'CLOUDBASE_MASTER_KEY_NEXT'],
-    cloudbase: [
-        'CLOUDBASE_REGION',
-        'CLOUDBASE_ENV_ID',
-        'CLOUDBASE_APIKEY',
-        'CLOUDBASE_MASTER_KEY',
-        'CLOUDBASE_MASTER_KEY_NEXT',
-    ],
-    wechat: [
-        'CLOUDBASE_REGION',
-        'CLOUDBASE_ENV_ID',
-        'CLOUDBASE_APIKEY',
-        'CLOUDBASE_MASTER_KEY',
-        'CLOUDBASE_MASTER_KEY_NEXT',
-    ],
-}
+export async function buildAll({ silent = false } = {}) {
+const log = silent ? (...args) => console.error(...args) : console.log
 
 const functionDirs = readdirSync(functionsRoot, { withFileTypes: true })
     // 约定：下划线或点开头的目录是模板/草稿，只参与类型检查，不参与构建与部署
@@ -100,6 +92,14 @@ if (functionDirs.length === 0) {
 }
 
 const functionNames = functionDirs.map((dir) => path.basename(dir))
+
+// 配置即代码：先加载全部函数配置，构建循环与根配置都以此为准（缺失或非法即中止）
+const functionConfigs = new Map(
+    functionDirs.map((dir) => {
+        const name = path.basename(dir)
+        return [name, loadFunctionConfig(dir, name)]
+    }),
+)
 
 // 读取 .env 展开 cloudbaserc 模板：部署脚本在 dist/<fn>/ 子目录执行，CLI 不读父目录 .env，
 // 必须在构建时把 {{env.*}} 替换成实际值，否则云端函数拿不到主密钥等配置。
@@ -119,21 +119,20 @@ if (missingRequiredKeys.length > 0) {
 }
 
 resetDistDirectory(projectRoot, distRoot)
-await generateActionManifest({ functionsRoot, projectRoot, rootRequire })
+await generateActionManifest({ functionsRoot, projectRoot, rootRequire, log })
 
 for (const functionName of functionNames) {
     const deployDir = path.join(distRoot, functionName)
     mkdirSync(deployDir, { recursive: true })
     const bundlePath = path.join(deployDir, 'index.js')
 
-    const allowList = functionEnvAllowList[functionName]
-    if (allowList === undefined) {
-        throw new Error(`[build] ${functionName}/ 未在 functionEnvAllowList 登记，拒绝以「注入全部变量」方式构建；请显式声明该函数需要的环境变量`)
-    }
+    // 配置即代码：timeout / memorySize / runtime / triggers / envKeys 全部来自函数目录
+    const functionConfig = functionConfigs.get(functionName)
+    const envTemplate = Object.fromEntries(functionConfig.envKeys.map((key) => [key, `{{env.${key}}}`]))
     // 配置展开必须完整：残留模板会把字面量带进产物，导致函数启动即配置非法。
     const { values: expandedEnvVariables, unresolvedKeys } = buildFunctionEnvVariables(
-        functionDefaults.envVariables,
-        allowList,
+        envTemplate,
+        functionConfig.envKeys,
         expandEnv,
     )
     if (unresolvedKeys.length > 0) {
@@ -168,14 +167,23 @@ for (const functionName of functionNames) {
     })
     const indexGzip = measureGzip(bundlePath)
 
-    // Web 函数形态（可选）：存在 server.ts 时额外产出 HTTP 直连入口，并强制要求 scf_bootstrap
-    const serverEntry = path.join(functionsRoot, functionName, 'server.ts')
+    // Web 函数形态：由 function.config.ts 的 http 触发生成 server 入口与启动脚本，源码不再手写
     const serverBundlePath = path.join(deployDir, 'server.js')
     let serverGzip = null
-    if (existsSync(serverEntry)) {
+    if (functionConfig.isWeb) {
         await build({
-            absWorkingDir: path.join(functionsRoot, functionName),
-            entryPoints: ['server.ts'],
+            stdin: {
+                contents: [
+                    "import { main } from './index'",
+                    "import { startHttpServer } from '../../packages/runtime/src/middleware/http/server'",
+                    '',
+                    'startHttpServer(main)',
+                    '',
+                ].join('\n'),
+                resolveDir: path.join(functionsRoot, functionName),
+                sourcefile: 'server.ts',
+                loader: 'ts',
+            },
             outfile: serverBundlePath,
             bundle: true,
             platform: 'node',
@@ -190,11 +198,9 @@ for (const functionName of functionNames) {
             banner: { js: bundleBanner },
             logLevel: 'info',
         })
-        const bootstrapPath = path.join(functionsRoot, functionName, 'scf_bootstrap')
-        if (!existsSync(bootstrapPath)) {
-            throw new Error(`[build] ${functionName}/ 存在 server.ts 但缺少 scf_bootstrap，Web 函数无法启动`)
-        }
-        cpSync(bootstrapPath, path.join(deployDir, 'scf_bootstrap'))
+        const bootstrapFile = path.join(deployDir, 'scf_bootstrap')
+        writeFileSync(bootstrapFile, SCF_BOOTSTRAP, { mode: 0o755 })
+        chmodSync(bootstrapFile, 0o755)
         serverGzip = measureGzip(serverBundlePath)
     }
 
@@ -214,9 +220,6 @@ for (const functionName of functionNames) {
         dependencySummary = `${count} 个包 / ${(bytes / 1024 / 1024).toFixed(2)} MiB`
     }
 
-    const functionDefaultsForConfig = Object.fromEntries(
-        Object.entries(functionDefaults).filter(([key]) => key !== 'envVariables'),
-    )
     writeFileSync(path.join(deployDir, 'package.json'), manifestTextOf(`${functionName}-deploy`))
     writeFileSync(
         path.join(deployDir, 'cloudbaserc.json'),
@@ -226,14 +229,17 @@ for (const functionName of functionNames) {
             functions: [{
                 name: functionName,
                 handler: 'index.main',
-                ...functionDefaultsForConfig,
+                ...functionDefaults,
+                timeout: functionConfig.timeout,
+                memorySize: functionConfig.memorySize,
+                runtime: functionConfig.runtime,
             }],
         }, null, 4)}\n`,
     )
     const gzipSummary = serverGzip === null
         ? `gzip ${(indexGzip.gzBytes / 1024).toFixed(1)} KiB`
         : `gzip index ${(indexGzip.gzBytes / 1024).toFixed(1)} KiB / server ${(serverGzip.gzBytes / 1024).toFixed(1)} KiB`
-    console.log(
+    log(
         `[build] ${functionName}/ 完成（index.js ${(indexGzip.rawBytes / 1024).toFixed(1)} KiB，${gzipSummary}，依赖 ${dependencySummary}，manifest ${manifestHash}）`,
     )
 }
@@ -247,6 +253,23 @@ for (const functionName of functionNames) {
 const gatewayRoutes = Object.entries(SCF_ROUTE_BINDINGS).flatMap(([name, paths]) =>
     paths.map((routePath) => ({ path: routePath, target: `function:${name}` })),
 )
-const config = buildRootConfig({ envId: expandedEnvId, functionNames, functionDefaults, gatewayRoutes })
+const config = buildRootConfig({
+    envId: expandedEnvId,
+    functionConfigs: [...functionConfigs.values()],
+    functionDefaults,
+    gatewayRoutes,
+})
 writeFileSync(configPath, `${JSON.stringify(config, null, 4)}\n`, 'utf8')
-console.log(`[build] cloudbaserc.json 已生成，包含 ${functionNames.length} 个函数`)
+log(`[build] cloudbaserc.json 已生成，包含 ${functionNames.length} 个函数`)
+
+return {
+    manifestHash,
+    functions: functionNames.map((name) => ({ name })),
+}
+}
+
+// 直接执行（node scripts/build/build-functions.mjs）时保持原行为；被 CLI import 时不自动运行
+if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    await buildAll()
+}
+

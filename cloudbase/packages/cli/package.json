@@ -1,0 +1,13 @@
+{
+    "name": "@cbf/cli",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "description": "云函数开发框架命令行：统一 build / verify / check / deploy / env / function / template 子命令",
+    "bin": {
+        "cbf": "./src/index.mjs"
+    },
+    "engines": {
+        "node": ">=20"
+    }
+}

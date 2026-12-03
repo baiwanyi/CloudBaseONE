@@ -61,7 +61,8 @@ cloudbase/
 
 已注册模板：`event-function` —— 事件型最小入口，`createHttpFunction` + 404/405 + 六字段包络 +
 `createConsoleRequestLogger`，无运行时依赖、无环境变量；适合定时任务与 SDK `callFunction` 调用。
-需要 HTTP 直连时按该模板 README 补 `server.ts` 与 `scf_bootstrap`（成对出现）。
+需要 HTTP 直连时在 `function.config.ts` 的 `triggers` 中声明 `{ type: 'http', path: '/xxx' }`，
+构建期自动生成 `server.js` 与 `scf_bootstrap`，无需手写。
 
 ## 操作方式
 
@@ -77,10 +78,10 @@ cloudbase/
 | 删除模板 | `template remove <id> [--delete-files]` | 默认只删注册项，加 `--delete-files` 才删目录 |
 | 校验 | `template validate` | 注册表与磁盘一致性，失败非零退出 |
 
-`scaffold` 会自动改写三处：`package.json` 的 `name`、`index.ts` 的 `PATH_PREFIX`、
-日志 scope 的 `createConsoleRequestLogger('<name>')`。生成后须在
-`scripts/build/build-functions.mjs` 的 `functionEnvAllowList` 登记该函数的环境变量白名单
-（无环境变量填 `[]`），否则构建失败。
+`scaffold` 会自动改写四处：`package.json` 的 `name`、`function.config.ts` 的 `name` 与 http 触发 `path`、
+`index.ts` 的 `PATH_PREFIX`、日志 scope 的 `createConsoleRequestLogger('<name>')`。生成后只需在
+`function.config.ts` 的 `envKeys` 显式声明该函数读取的环境变量（不需要时写 `[]`），
+无需修改任何框架脚本或 tsconfig。
 
 ## 调用示例
 
@@ -91,10 +92,10 @@ cd cloudbase
 pnpm run template scaffold image-proxy --template event-function
 # ✔ 已按模板 event-function 生成 cloudfunctions/image-proxy
 
-# 1. 改 index.ts 的 dispatch 分支与数据形状，业务代码放 lib/
-# 2. 在 cloudbase/tsconfig.json 的 include 增加 cloudfunctions/image-proxy/**/*.ts
-# 3. 在 scripts/build/build-functions.mjs 的 functionEnvAllowList 登记 image-proxy 的白名单（无则填 []）
-# 4. 改写 cloudfunctions/image-proxy/README.md
+# 1. 改 function.config.ts 的 envKeys 与 triggers（要 HTTP 直连就声明 http 触发）
+# 2. 改 index.ts 的路由与数据形状，业务代码放 lib/
+# 3. 改写 cloudfunctions/image-proxy/README.md
+# 4. 无需改 tsconfig include 与构建脚本：include 已覆盖 cloudfunctions/**/*.ts
 pnpm run check:standards && pnpm run typecheck && pnpm run build
 node scripts/build/verify-bundle.mjs --allow-empty-env-id
 ```
@@ -139,7 +140,7 @@ tcb fn invoke image-proxy -d '{"httpMethod":"GET","path":"/ping"}'
    `files` 声明齐全、`entry` 存在、`trigger/params/returns` 结构合法、**磁盘有目录但未登记**也会报错。
 2. `check:standards` 的「模板注册表」项 —— 直接调用上面的校验，纳入 CI。
 3. `check:standards` 的「模板规范」项 —— 每个模板的 `index.ts` 必须引用
-   `shared/envelope`、`shared/error-normalizer`、`shared/request-log` 与 `createHttpFunction`，
+   `packages/runtime/src/shared/envelope`、`packages/runtime/src/shared/error-normalizer`、`packages/runtime/src/shared/request-log` 与 `createHttpFunction`，
    防止模板把旧写法复制给新函数。
 
 常见错误信息与处置：

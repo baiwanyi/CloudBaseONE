@@ -8,7 +8,7 @@
 import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
 import { logEvent } from '../../cloudfunctions/wechat/lib/logger'
 import { getDoc, setDoc } from '../../cloudfunctions/wechat/lib/repository'
-import { createRequestId } from '../../middleware/device/crypto'
+import { createRequestId } from '../../packages/wechat-auth/src/crypto'
 
 const args = process.argv.slice(2)
 const recordId = args[0]

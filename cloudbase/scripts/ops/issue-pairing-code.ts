@@ -6,7 +6,7 @@
  */
 import { issuePairingCode } from '../../cloudfunctions/cloudbase/lib/deviceAuth'
 import { logEvent } from '../../cloudfunctions/wechat/lib/logger'
-import { createRequestId } from '../../middleware/device/crypto'
+import { createRequestId } from '../../packages/wechat-auth/src/crypto'
 
 const group = process.argv[2] ?? 'home'
 const { code, expiresAt } = await issuePairingCode(group)

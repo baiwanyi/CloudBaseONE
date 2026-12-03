@@ -6,7 +6,7 @@
  */
 import { disableClient } from '../../cloudfunctions/cloudbase/lib/deviceAuth'
 import { logEvent } from '../../cloudfunctions/wechat/lib/logger'
-import { createRequestId } from '../../middleware/device/crypto'
+import { createRequestId } from '../../packages/wechat-auth/src/crypto'
 
 const clientId = process.argv[2]
 

@@ -184,6 +184,18 @@ function scaffold(name, templateId) {
         writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 4)}\n`, 'utf8')
     }
 
+    // 配置里的 name 必须与目录名一致，http 触发的 path 也随函数名调整；
+    // 对 cli 类型模块的相对 import 需要按新目录深度重写
+    const functionConfigPath = path.join(target, 'function.config.ts')
+    if (existsSync(functionConfigPath)) {
+        const rewritten = readFileSync(functionConfigPath, 'utf8')
+            .split(sourcePrefix)
+            .join(targetPrefix)
+            .replace(/name: '[^']*'/u, `name: '${name}'`)
+            .replace(/path: '\/[^']*'/u, `path: '/${name}'`)
+        writeFileSync(functionConfigPath, rewritten, 'utf8')
+    }
+
     // 模板与生成目标的目录深度不同（模板在 skills/cloudfunctions/templates/<id>，生成到 cloudfunctions/<name>），
     // 按实际层级差重写相对导入与 tsconfig 的 extends/rootDir——模板目录再挪动也不需改脚手架
     const sourceDepth = path.relative(projectRoot, sourceDir).split(path.sep).length
@@ -322,10 +334,10 @@ function main(argv) {
         const result = scaffold(name, templateId)
         console.log(`✔ 已按模板 ${result.templateId} 生成 ${result.target}`)
         console.log('后续步骤：')
-        console.log('  1. 改 index.ts 的 dispatch 分支与数据形状，业务代码放 lib/')
-        console.log('  2. 在 cloudbase/tsconfig.json 的 include 增加该目录')
+        console.log('  1. 改 function.config.ts 的 envKeys 与 triggers（声明 http 触发即成为 Web 函数）')
+        console.log('  2. 改 index.ts 的路由与数据形状，业务代码放 lib/')
         console.log('  3. 改写本目录 README.md 的接口、配置与限制说明')
-        console.log('  4. pnpm --dir cloudbase run check:standards && run typecheck')
+        console.log('  4. pnpm --dir cloudbase run check && pnpm --dir cloudbase run typecheck（无需改框架脚本）')
         return 0
     }
 

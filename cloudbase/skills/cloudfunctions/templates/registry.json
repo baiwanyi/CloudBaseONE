@@ -10,6 +10,7 @@
             "entry": "index.ts",
             "files": [
                 "index.ts",
+                "function.config.ts",
                 "package.json",
                 "tsconfig.json",
                 "README.md"
@@ -72,10 +73,10 @@
             "dependencies": {
                 "runtime": [],
                 "sourceModules": [
-                    "middleware（createHttpFunction / createRequestId / DispatchResult / ScopeSeed）",
-                    "shared/envelope（okEnvelope / failEnvelope / internalEnvelope）",
-                    "shared/error-normalizer（createEnvelopeNormalizer）",
-                    "shared/request-log（createConsoleRequestLogger）"
+                    "packages/runtime/src/middleware（createHttpFunction / createRequestId / DispatchResult / ScopeSeed）",
+                    "packages/runtime/src/shared/envelope（okEnvelope / failEnvelope / internalEnvelope）",
+                    "packages/runtime/src/shared/error-normalizer（createEnvelopeNormalizer）",
+                    "packages/runtime/src/shared/request-log（createConsoleRequestLogger）"
                 ],
                 "envVariables": [],
                 "note": "读配置时新建 lib/config.ts 作为唯一收口点，参考 cloudfunctions/health/lib/config.ts"
