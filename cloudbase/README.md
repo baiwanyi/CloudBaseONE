@@ -16,6 +16,7 @@ AppSecret 只存云端密文。对外形态是 **12 个平台端点 + 57 个业�
 | [docs/deployment.md](./docs/deployment.md) | 批量部署、出口 IP、集合与索引、环境变量、函数配置、运行形态、网关路由 |
 | [docs/middleware-security.md](./docs/middleware-security.md) | 中间件安全设计：分层边界、已落地项、待补强项、不下沉清单 |
 | [docs/operations.md](./docs/operations.md) | 管理端脚本、门禁与 CI、测试与覆盖率门禁、已知限制 |
+| [docs/framework-refactor-plan.md](./docs/framework-refactor-plan.md) | 框架化重构方案：现状分析与耦合点、开源对标、能力边界、功能清单、安全与性能要求、复用方式、落地计划、5 个决策点、工程化配套（多环境/CI/版本发布与回退/度量/测试金字塔/脚本与命令规范）、技术债清理与交付验收清单 |
 
 模块级说明：
 
