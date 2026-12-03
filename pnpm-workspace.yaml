@@ -1,0 +1,11 @@
+packages:
+    - cloudbase
+
+# pnpm 12 起构建脚本需显式放行：esbuild 需要 postinstall 安装原生二进制
+allowBuilds:
+  core-js-pure: set this to true or false
+  esbuild: set this to true or false
+
+onlyBuiltDependencies:
+    - esbuild
+    - core-js-pure

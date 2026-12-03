@@ -1,0 +1,16 @@
+{
+    "name": "cloudbaseone",
+    "private": true,
+    "version": "0.0.0",
+    "description": "腾讯云开发云函数框架与默认云函数",
+    "scripts": {
+        "typecheck": "pnpm --dir cloudbase run typecheck",
+        "test": "pnpm --dir cloudbase run test",
+        "check": "pnpm --dir cloudbase run check:standards",
+        "build": "pnpm --dir cloudbase run build",
+        "verify": "pnpm --dir cloudbase run verify:bundle"
+    },
+    "devDependencies": {
+        "vitest": "5.1.2"
+    }
+}

@@ -1,0 +1,2 @@
+# 端点契约由 `cbf types` 生成，`cbf check` 会做文本级比对，必须保持 LF
+cloudbase/types/* text eol=lf

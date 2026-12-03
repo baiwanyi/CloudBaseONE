@@ -1,0 +1,29 @@
+# 依赖
+node_modules/
+
+# 构建产物
+dist/
+dist.stale-*/
+coverage/
+coverage-unit/
+coverage-integration/
+
+# 本地调试临时打包产物（cbf dev / invoke / smoke）
+.cbf/
+
+# 构建期生成的云开发配置：内容来自 .env，不入库
+cloudbase/cloudbaserc.json
+
+# 环境变量（密钥禁止入库；.env.example 为无真实值的模板）
+.env
+.env.*
+!.env.example
+
+# 日志与系统文件
+*.log
+.DS_Store
+Thumbs.db
+
+# 编辑器临时文件
+.idea/
+*.swp
