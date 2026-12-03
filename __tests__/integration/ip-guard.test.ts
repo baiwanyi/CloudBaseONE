@@ -7,7 +7,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { applyTestConfig, cleanupTracked, hasTestEnv, resetRuntimeState, trackForCleanup } from './harness'
 import type { HttpEvent } from '../../packages/runtime/src/middleware'
-import { normalizeIp } from '../../packages/runtime/src/middleware'
+import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
 import {
     addNameEntry,
     guardAfterAuthFailure,
@@ -16,8 +16,8 @@ import {
     listNameEntries,
     resolveClientIp,
 } from '../../cloudfunctions/wechat/lib/ipPolicy'
-import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
 import { setDoc } from '../../cloudfunctions/wechat/lib/repository'
+import { normalizeIp } from '../../packages/runtime/src/middleware'
 
 describe.skipIf(!hasTestEnv)('IP 两阶段闸门', () => {
     beforeEach(() => {

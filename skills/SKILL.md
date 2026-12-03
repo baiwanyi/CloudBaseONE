@@ -1,5 +1,5 @@
 ---
-name: cloud-function-template
+name: cloudbaseone-skill
 description: 云函数模板的注册、检索、生成与校验。当需要新增云函数、复制模板、修改模板结构、登记模板元数据、排查模板与注册表不一致，或询问「云函数怎么建」「模板在哪」「scaffold 怎么用」时使用。覆盖触发方式、入参、返回值、依赖、错误处理与日志六类结构定义。
 ---
 
@@ -13,7 +13,7 @@ description: 云函数模板的注册、检索、生成与校验。当需要新�
 - 要新增云函数（事件型或 HTTP 型）
 - 要新增/修改/删除一个模板变体
 - 要确认某个模板的触发方式、入参、返回值、依赖、错误处理与日志约定
-- 模板与 `skills/cloudfunctions/templates/registry.json` 出现不一致（`validate` 报错）
+- 模板与 `skills/templates/registry.json` 出现不一致（`validate` 报错）
 
 不适用：只改已有函数的业务逻辑（直接改 `cloudfunctions/<函数名>/`，不涉及模板）。
 
@@ -73,8 +73,8 @@ cloudbase/
 | 检索 | `template list` | 列出 id、触发方式、来源目录 |
 | 查看 | `template show <id>` | 输出完整元数据（JSON） |
 | 生成 | `template scaffold <函数名> [--template <id>]` | 在 `cloudfunctions/` 下生成并改名，**拒绝覆盖已存在目录** |
-| 新增模板 | `template add <id> [--from <目录>]` | 登记到注册表；`--from` 省略时取 `skills/cloudfunctions/templates/<id>` |
-| 更新模板 | 直接编辑 `skills/cloudfunctions/templates/<id>/` 与 `skills/cloudfunctions/templates/registry.json` | 结构与文件必须同步改，否则 `validate` 报错 |
+| 新增模板 | `template add <id> [--from <目录>]` | 登记到注册表；`--from` 省略时取 `skills/templates/<id>` |
+| 更新模板 | 直接编辑 `skills/templates/<id>/` 与 `skills/templates/registry.json` | 结构与文件必须同步改，否则 `validate` 报错 |
 | 删除模板 | `template remove <id> [--delete-files]` | 默认只删注册项，加 `--delete-files` 才删目录 |
 | 校验 | `template validate` | 注册表与磁盘一致性，失败非零退出 |
 
@@ -159,6 +159,6 @@ tcb fn invoke image-proxy -d '{"httpMethod":"GET","path":"/ping"}'
 2. 配置读取收敛到 `lib/config.ts`，入口与业务模块不得直接读 `process.env`（ESLint 会报错）。
 3. 响应一律经 `okEnvelope` / `failEnvelope` / `internalEnvelope` 构造，禁止手写六字段。
 4. `normalizeError` 必须用 `createEnvelopeNormalizer` 包装，保证任何异常都能落到包络。
-5. 模板必须能在 `skills/cloudfunctions/templates/` 下通过 `typecheck`（已纳入 `cloudbase/tsconfig.json` 的 include）。
+5. 模板必须能在 `skills/templates/` 下通过 `typecheck`（已纳入 `cloudbase/tsconfig.json` 的 include）。
 6. 新增模板后同步 `registry.json`，并为它写清 `trigger` / `params` / `returns` / `dependencies` /
    `errorHandling` / `logging` 六类信息——只登记 id 的模板视为未完成。

@@ -6,12 +6,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { applyTestConfig, cleanupTracked, createTestAccount, createTestClient, hasTestEnv, resetRuntimeState, trackForCleanup, uniqueSuffix } from './harness'
 import { MockWechat } from './mock-wechat'
+import type { ProxyRequest } from '../../cloudfunctions/wechat/types'
 import { resolveAction } from '../../cloudfunctions/wechat/lib/actionRegistry'
-import { forwardRequest } from '../../cloudfunctions/wechat/lib/forward'
 import { claimIdempotency, completeIdempotency, consumeQuota, failIdempotency, normalizeIdempotencyKey, takeRateToken } from '../../cloudfunctions/wechat/lib/admission'
 import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
+import { forwardRequest } from '../../cloudfunctions/wechat/lib/forward'
 import { getDoc, incField, setDoc } from '../../cloudfunctions/wechat/lib/repository'
-import type { ProxyRequest } from '../../cloudfunctions/wechat/types'
 
 describe.skipIf(!hasTestEnv)('限流、配额与幂等', () => {
     beforeEach(() => {

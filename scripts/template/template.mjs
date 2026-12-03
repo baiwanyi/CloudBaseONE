@@ -1,7 +1,7 @@
 /**
  * 云函数模板管理：注册表读写、结构校验与脚手架生成。
  * 复用约定：只依赖 Node 内置模块，与 build/verify/standards 同置 scripts/；
- * 模板本体放在 skills/cloudfunctions/templates/<模板 id>/，元数据登记在 skills/cloudfunctions/templates/registry.json，
+ * 模板本体放在 skills/templates/<模板 id>/，元数据登记在 skills/templates/registry.json，
  * 本脚本是二者之间唯一的读写入口，避免「注册表说有、磁盘上没有」的漂移。
  * 关键约束：scaffold 只在 cloudfunctions/ 下新建目录，不覆盖已存在的函数；
  * validate 必须能在 CI 中独立运行，任何不一致都以非零码退出。
@@ -11,8 +11,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const registryPath = path.join(projectRoot, 'skills', 'cloudfunctions', 'templates', 'registry.json')
-const templatesRoot = path.join(projectRoot, 'skills', 'cloudfunctions', 'templates')
+const registryPath = path.join(projectRoot, 'skills', 'templates', 'registry.json')
+const templatesRoot = path.join(projectRoot, 'skills', 'templates')
 const functionsRoot = path.join(projectRoot, 'cloudfunctions')
 
 /** 模板 id 规范：kebab-case，与目录名一致 */
@@ -184,6 +184,19 @@ function scaffold(name, templateId) {
         writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 4)}\n`, 'utf8')
     }
 
+    // 模板与生成目标的目录深度不同（模板在 skills/templates/<id>，生成到 cloudfunctions/<name>），
+    // 按实际层级差重写相对导入与 tsconfig 的 extends/rootDir——模板目录再挪动也不需改脚手架。
+    // 必须先于所有重写计算：下方 function.config.ts / index.ts / tsconfig 都依赖这些前缀。
+    const sourceDepth = path.relative(projectRoot, sourceDir).split(path.sep).length
+    const targetDepth = path.relative(projectRoot, target).split(path.sep).length
+    const sourcePrefix = `'${'../'.repeat(sourceDepth)}`
+    const targetPrefix = `'${'../'.repeat(targetDepth)}`
+    const sourceQuoteDepth = `"${'../'.repeat(sourceDepth)}`
+    const targetQuoteDepth = `"${'../'.repeat(targetDepth)}`
+    // rootDir 写成 `"../../.."`（无尾斜杠），与 extends 的前缀形式不同，需单独构造
+    const sourceRootDir = `"${Array.from({ length: sourceDepth }, () => '..').join('/')}"`
+    const targetRootDir = `"${Array.from({ length: targetDepth }, () => '..').join('/')}"`
+
     // 配置里的 name 必须与目录名一致，http 触发的 path 也随函数名调整；
     // 对 cli 类型模块的相对 import 需要按新目录深度重写
     const functionConfigPath = path.join(target, 'function.config.ts')
@@ -195,18 +208,6 @@ function scaffold(name, templateId) {
             .replace(/path: '\/[^']*'/u, `path: '/${name}'`)
         writeFileSync(functionConfigPath, rewritten, 'utf8')
     }
-
-    // 模板与生成目标的目录深度不同（模板在 skills/cloudfunctions/templates/<id>，生成到 cloudfunctions/<name>），
-    // 按实际层级差重写相对导入与 tsconfig 的 extends/rootDir——模板目录再挪动也不需改脚手架
-    const sourceDepth = path.relative(projectRoot, sourceDir).split(path.sep).length
-    const targetDepth = path.relative(projectRoot, target).split(path.sep).length
-    const sourcePrefix = `'${'../'.repeat(sourceDepth)}`
-    const targetPrefix = `'${'../'.repeat(targetDepth)}`
-    const sourceQuoteDepth = `"${'../'.repeat(sourceDepth)}`
-    const targetQuoteDepth = `"${'../'.repeat(targetDepth)}`
-    // rootDir 写成 `"../../.."`（无尾斜杠），与 extends 的前缀形式不同，需单独构造
-    const sourceRootDir = `"${Array.from({ length: sourceDepth }, () => '..').join('/')}"`
-    const targetRootDir = `"${Array.from({ length: targetDepth }, () => '..').join('/')}"`
 
     const entryPath = path.join(target, template.entry)
     if (existsSync(entryPath)) {
@@ -234,7 +235,7 @@ function addTemplate(id, fromDirectory) {
     }
     const registry = loadRegistry()
     if (registry.templates.some((template) => template.id === id)) {
-        throw new Error(`模板 ${id} 已注册，更新请直接编辑 skills/cloudfunctions/templates/registry.json`)
+        throw new Error(`模板 ${id} 已注册，更新请直接编辑 skills/templates/registry.json`)
     }
     const sourceDirectory = fromDirectory === undefined ? path.join(templatesRoot, id) : path.resolve(projectRoot, fromDirectory)
     if (!existsSync(sourceDirectory)) {

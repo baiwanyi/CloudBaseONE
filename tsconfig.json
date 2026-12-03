@@ -33,7 +33,7 @@
         "packages/wechat-auth/src/**/*.ts",
         "packages/cli/src/**/*.ts",
         "cloudfunctions/**/*.ts",
-        "skills/cloudfunctions/templates/**/*.ts",
+        "skills/templates/**/*.ts",
         "types/**/*.d.ts",
         "__tests__/**/*.ts",
         "scripts/**/*.ts",

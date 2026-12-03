@@ -6,11 +6,11 @@
  * 允许超发至多「并发数 − 1」。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ClientRecord, DailyQuota } from '../../cloudfunctions/wechat/types'
 import { resolveAction } from '../../cloudfunctions/wechat/lib/actionRegistry'
 import { consumeQuota, releaseQuota, resolveQuotaTier } from '../../cloudfunctions/wechat/lib/admission'
 import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
 import { getDoc, incField, incWhereLessThan, insertDoc, removeDoc, updateWhere } from '../../cloudfunctions/wechat/lib/repository'
-import type { ClientRecord, DailyQuota } from '../../cloudfunctions/wechat/types'
 
 vi.mock('../../cloudfunctions/wechat/lib/repository', () => ({
     COLLECTIONS: {

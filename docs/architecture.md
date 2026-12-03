@@ -15,7 +15,7 @@ cloudbase/
 │   ├── middleware/               # 共享层：事件归一、响应出口、守卫链、安全原语、缓存
 │   │   └── device/               # 设备鉴权域：配对、会话、验签、动作授权
 │   └── shared/                   # 对外契约层：响应包络、错误归一、结构化请求日志
-├── skills/cloudfunctions/         # 云函数模板技能：SKILL.md + templates/（registry.json 与模板本体）
+├── skills/         # 云函数模板技能：SKILL.md + templates/（registry.json 与模板本体）
 ├── dist/                         # 部署产物：<函数名>/{index.js,package.json,cloudbaserc.json,node_modules}，不入版本库
 └── scripts/                      # 脚本按功能分组
     ├── build/                    # .env 准备、esbuild 打包、产物自检；内部模块在 build/lib/
@@ -58,8 +58,8 @@ __tests__/cloudbase/              # 云函数测试统一放在根测试目录�
 | `health/` | HTTP（Web 函数） | 独立健康检查：`GET /health`，报存活、配置就绪与契约版本 | 无数据库，不引用其它函数 |
 | `cloudbase/` | HTTP（Web 函数，`/cloudbase` 单条 WEB_SCF 路由、路径透传；配对码签发由 CLI 经根路径 POST body 提交 `action=pairingCode.issue`） | 统一入口：`/cloudbase/device/auth.*` 设备鉴权、`GET /cloudbase/info` 用量查询、`action: pairingCode.issue` 签发配对码 | 数据库、TCB 管理 API、device-auth |
 
-模板不在本目录：`skills/cloudfunctions/templates/<模板 id>/` 存放模板本体，`skills/cloudfunctions/templates/registry.json` 是注册表，
-统一由 `scripts/template/template.mjs` 生成与校验（见下文「模板管理」与 [`../skills/cloudfunctions/SKILL.md`](../skills/cloudfunctions/SKILL.md)）。
+模板不在本目录：`skills/templates/<模板 id>/` 存放模板本体，`skills/templates/registry.json` 是注册表，
+统一由 `scripts/template/template.mjs` 生成与校验（见下文「模板管理」与 [`../skills/SKILL.md`](../skills/SKILL.md)）。
 
 ### 三层边界
 
@@ -144,7 +144,7 @@ interface Envelope<TData, TCode extends string> {
 
 ### 模板管理
 
-模板本体在 `skills/cloudfunctions/templates/<模板 id>/`，元数据登记在 `skills/cloudfunctions/templates/registry.json`，由 `scripts/template/template.mjs` 统一读写：
+模板本体在 `skills/templates/<模板 id>/`，元数据登记在 `skills/templates/registry.json`，由 `scripts/template/template.mjs` 统一读写：
 
 ```bash
 pnpm --dir cloudbase run template list                    # 列出模板（id / 触发方式 / 来源）
@@ -158,4 +158,4 @@ pnpm --dir cloudbase run template remove my-template      # 取消注册（--del
 每个模板在注册表里必须声明六类信息：`trigger`（触发方式）、`params`（入参）、`returns`（返回值）、
 `dependencies`（依赖）、`errorHandling`（错误处理）、`logging`（日志），缺一即 `template validate` 失败。
 `check:standards` 的「模板注册表」与「模板规范」两项将它纳入 CI。完整规范与调用示例见
-[`../skills/cloudfunctions/SKILL.md`](../skills/cloudfunctions/SKILL.md)。
+[`../skills/SKILL.md`](../skills/SKILL.md)。

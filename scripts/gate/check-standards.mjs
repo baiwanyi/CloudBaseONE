@@ -16,7 +16,7 @@ const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
 const projectRoot = path.resolve(scriptsDir, '../..')
 const functionsRoot = path.join(projectRoot, 'cloudfunctions')
 const sharedRoot = path.join(projectRoot, 'packages', 'runtime', 'src', 'shared')
-const templatesRoot = path.join(projectRoot, 'skills', 'cloudfunctions', 'templates')
+const templatesRoot = path.join(projectRoot, 'skills', 'templates')
 
 /**
  * 函数目录必需文件：配置写部署参数与环境变量，README 写清接口与限制，

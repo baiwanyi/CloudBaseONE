@@ -6,12 +6,12 @@
  * durationMs 恒定出现。
  */
 import { beforeAll, describe, expect, it } from 'vitest'
-import { main as healthMain } from '../../cloudfunctions/health/index'
-import type { HttpResponse } from '../../packages/runtime/src/middleware'
-import { renderResponse } from '../../packages/runtime/src/middleware'
 import type { ProxyResponse } from '../../cloudfunctions/wechat/types'
+import type { HttpResponse } from '../../packages/runtime/src/middleware'
+import { main as healthMain } from '../../cloudfunctions/health/index'
 import { main } from '../../cloudfunctions/wechat/index'
 import { resetConfigCache } from '../../cloudfunctions/wechat/lib/config'
+import { renderResponse } from '../../packages/runtime/src/middleware'
 
 /** 包络的六个字段，任何分支都必须齐全 */
 const ENVELOPE_KEYS = ['action', 'data', 'error', 'meta', 'ok', 'requestId']

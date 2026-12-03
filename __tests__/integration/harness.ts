@@ -6,17 +6,17 @@
  * 清理只针对本夹具生成的标识，不做全表扫描删除。
  */
 import type { AccountRecord, ClientRecord } from '../../cloudfunctions/wechat/types'
-import { resetFailureTable } from '../../packages/wechat-auth/src'
 import { resetDatabaseHandle as resetDeviceAuthDatabaseHandle } from '../../cloudfunctions/cloudbase/lib/store'
+import { resetTokenCache } from '../../cloudfunctions/wechat/lib/accessToken'
+import { resetBuckets } from '../../cloudfunctions/wechat/lib/admission'
 import { resetCircuitCache } from '../../cloudfunctions/wechat/lib/circuit'
 import { getPrimaryMasterKey, resetConfigCache } from '../../cloudfunctions/wechat/lib/config'
-import { encryptSecret, randomHex } from '../../packages/wechat-auth/src/crypto'
-import { resetBuckets } from '../../cloudfunctions/wechat/lib/admission'
+import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
 import { resetIpGuard } from '../../cloudfunctions/wechat/lib/ipPolicy'
 import { resetLogQueue } from '../../cloudfunctions/wechat/lib/logger'
-import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
 import { clearReadCache, removeDoc, resetDatabaseHandle, setDoc } from '../../cloudfunctions/wechat/lib/repository'
-import { resetTokenCache } from '../../cloudfunctions/wechat/lib/accessToken'
+import { resetFailureTable } from '../../packages/wechat-auth/src'
+import { encryptSecret, randomHex } from '../../packages/wechat-auth/src/crypto'
 
 /** 测试环境 ID：未设置时集成测试整体跳过 */
 const TEST_ENV_ID = process.env['CLOUDBASE_TEST_ENV_ID'] ?? ''

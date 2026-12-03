@@ -50,7 +50,7 @@
 | 构建脚本：esbuild 单文件 + 依赖闭包 + env banner | `scripts/build/build-functions.mjs` | Node 22+ 不能云端装依赖，方案正确 |
 | 产物自检（结构白名单 / 依赖自洽 / 配置展开 / Web 入口语法 / 临时目录加载探针 / 体积记账） | `scripts/build/verify-bundle.mjs:20-22,47-65,68-75` | 探针在临时目录执行，避免被父级 `node_modules` 兜住而假阳性 |
 | 部署编排（CLI 子进程 + 路由幂等 add/edit） | `scripts/deploy/deploy-functions.mjs` | 已验证可用 |
-| 模板注册表 + 脚手架 | `scripts/template/template.mjs`、`skills/cloudfunctions/` | 注册表驱动生成 |
+| 模板注册表 + 脚手架 | `scripts/template/template.mjs`、`skills/` | 注册表驱动生成 |
 | 规范门禁 9 条 | `scripts/gate/check-standards.mjs` | 分层边界可自动校验 |
 
 ### 2.2 阻塞框架化的耦合点

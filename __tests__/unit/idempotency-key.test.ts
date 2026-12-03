@@ -5,8 +5,8 @@
  * 关键约束：派生不得含随机数，否则每次重试都是新键，去重完全失效。
  */
 import { describe, expect, it } from 'vitest'
-import { canonicalJson, sha256Hex } from '../../packages/wechat-auth/src/crypto'
 import { toIdempotencyRecordId } from '../../cloudfunctions/wechat/lib/admission'
+import { canonicalJson, sha256Hex } from '../../packages/wechat-auth/src/crypto'
 import vectors from '../vectors/idempotency.json'
 
 /**

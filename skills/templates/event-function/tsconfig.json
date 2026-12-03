@@ -1,9 +1,9 @@
 {
     // 与 wechat / health 同口径：rootDir 上提到仓库根，否则 import 共享源码会触发 TS6059
-    // 注意层级：本文件在 skills/cloudfunctions/templates/<模板 id>/ 下，故上溯四级
-    "extends": "../../../../tsconfig.json",
+    // 注意层级：本文件在 skills/templates/<模板 id>/ 下，故上溯三级
+    "extends": "../../../tsconfig.json",
     "compilerOptions": {
-        "rootDir": "../../../..",
+        "rootDir": "../../..",
         "types": ["node"]
     },
     "include": ["**/*.ts"]

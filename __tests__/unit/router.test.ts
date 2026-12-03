@@ -3,9 +3,9 @@
  * 关键约束：路由层不产生响应形状（只返回命中或未命中），管道不得重复调用 next()。
  */
 import { describe, expect, it } from 'vitest'
+import type { CloudFunctionRequest } from '../../packages/runtime/src/middleware'
 import { type PipelineMiddleware, runPipeline } from '../../packages/runtime/src/core/pipeline'
 import { createRouteTable } from '../../packages/runtime/src/core/router'
-import type { CloudFunctionRequest } from '../../packages/runtime/src/middleware'
 
 const REQUEST: CloudFunctionRequest = {
     event: null,

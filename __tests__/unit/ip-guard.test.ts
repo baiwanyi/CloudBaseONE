@@ -6,8 +6,8 @@
  * TTL 必须覆盖 blockedUntil，否则记录先被清理，7 天封禁实际只维持到 TTL。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { addNameEntry, guardAfterAuthFailure, listNameEntries, resetIpGuard } from '../../cloudfunctions/wechat/lib/ipPolicy'
 import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
+import { addNameEntry, guardAfterAuthFailure, listNameEntries, resetIpGuard } from '../../cloudfunctions/wechat/lib/ipPolicy'
 import { getDoc, queryDocs, setDoc } from '../../cloudfunctions/wechat/lib/repository'
 
 vi.mock('../../cloudfunctions/wechat/lib/repository', () => ({

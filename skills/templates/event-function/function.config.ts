@@ -4,7 +4,7 @@
  * 关键约束：name 必须与目录名一致；envKeys 为该函数实际读取的全部环境变量，不需要时写空数组；
  * 声明 `{ type: 'http', path: '/xxx' }` 即成为 Web 函数（构建期生成 server 入口与启动脚本）。
  */
-import { defineFunctionConfig } from '../../../../packages/cli/src/config'
+import { defineFunctionConfig } from '../../../packages/cli/src/config'
 
 export default defineFunctionConfig({
     name: 'template',

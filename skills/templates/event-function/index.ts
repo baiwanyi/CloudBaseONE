@@ -11,10 +11,10 @@ import {
     createRequestId,
     type DispatchResult,
     type ScopeSeed,
-} from '../../../../packages/runtime/src/middleware'
-import { type Envelope, type EnvelopeMeta, failEnvelope, internalEnvelope, okEnvelope } from '../../../../packages/runtime/src/shared/envelope'
-import { createEnvelopeNormalizer, type NormalizedFailure } from '../../../../packages/runtime/src/shared/error-normalizer'
-import { createConsoleRequestLogger } from '../../../../packages/runtime/src/shared/request-log'
+} from '../../../packages/runtime/src/middleware'
+import { type Envelope, type EnvelopeMeta, failEnvelope, internalEnvelope, okEnvelope } from '../../../packages/runtime/src/shared/envelope'
+import { createEnvelopeNormalizer, type NormalizedFailure } from '../../../packages/runtime/src/shared/error-normalizer'
+import { createConsoleRequestLogger } from '../../../packages/runtime/src/shared/request-log'
 
 /** 请求作用域：只放本次调用需要贯穿的字段，公共字段由工厂回填 */
 interface TemplateScope {
@@ -120,4 +120,4 @@ export const main = createHttpFunction<TemplateScope, TemplatePayload>({
 })
 
 /** 统一响应出口：测试与外部调用可直接复用，与其它函数保持同一引用形态 */
-export { renderResponse } from '../../../../packages/runtime/src/middleware'
+export { renderResponse } from '../../../packages/runtime/src/middleware'
