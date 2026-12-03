@@ -1,7 +1,7 @@
 # 云函数开发框架重构方案（cloudbase → 可复用框架）
 
 编制日期：2026-12-03
-状态：批次 13 已执行（阶段 0 + 1 + 2 + 3-A…3-H，见第 16 节）；决策 2 已由 POC 判定（不采用 tcb-ff）
+状态：批次 16 已执行（阶段 0 + 1 + 2 + 3-A…3-K，见第 16 节）；决策 2 已由 POC 判定（不采用 tcb-ff）
 范围：本目录（`cloudbase/`）与 `E:\Git\Projects\webianone` 的 `cloudbase/`、`cli/` 现状对比分析
 
 ---
@@ -259,7 +259,7 @@ export default defineFunctionConfig({
 | P1 | 输入校验（内置轻量 schema，6 类规则） | 只校验 JSON 形状 | 路由级 `input` 声明 + 中文错误 |
 | P1 | 日志脱敏器 + 指标事件 | 靠约定"禁写密钥" | 强制 redact 黑名单 |
 | P1 | `@cbf/testing` + 覆盖率扩到 runtime | 仅统计 `wechat` | runtime ≥85%，cli ≥70% |
-| P1 | `cbf check` 门禁迁移（去业务硬编码） | 9 条含项目专属 | 通用 13 条（含命令/scripts 一致性）+ 消费方扩展点 |
+| P1 | `cbf check` 门禁迁移（去业务硬编码） | 9 条含项目专属 | 通用规则集（清单见 `check-standards.mjs` 的 `RULES`，已含 scripts 入口与 CLI 边界）+ 消费方扩展点 |
 | P1 | 版本发布与回退（`cbf release` → `fn publish`；`cbf deploy --canary N` → `fn config-route`；`cbf rollback <fn> <ver>`） | 无，部署只更新 `$LATEST`，没有不可变版本 | 每次部署生成可回退版本，支持按比例灰度与秒级回退 |
 | P1 | 部署后冒烟（`cbf smoke`）与产物归档（sha256 + 版本号） | 无 | 部署即验证，失败可定位到具体产物 |
 | P2 | `cbf types` 端点到 `d.ts`/JSON | 无 | 前后端契约单一来源 |
@@ -354,7 +354,7 @@ export default defineFunctionConfig({
 | 2 内核与入口统一 | 洋葱中间件、`defineFunction`、路由表、三形态 adapter；**`tcb-ff` 兼容性 POC** | 三函数入口改为路由声明；删除三份 `server.ts`；`cloudbase/index.ts` 手写 404 消失 | 5–8 天 |
 | 3 CLI 工具链 | 统一 `cbf` 命令集（见 §12.7）：工作流动词式 + `function/env/route/template` 资源管理；参数、输出、退出码规范；配置即代码 + envKeys | 新增函数**不改任何框架脚本**即可 build + deploy；`dev` 一命令起全部；重复 deploy 无差异；publish → canary 10% → 100% → rollback 演练通过 | 6–9 天 |
 | 4 安全与性能加固 | rateLimit / timeout / idempotency / 校验 / 脱敏；体积与冷启动门禁 | 安全清单逐条可测；P95 与体积在预算内 | 3–5 天 |
-| 5 门禁与测试 | `@cbf/testing`、覆盖率扩至 runtime/cli、`cbf check` 13 条（含命令规范）、CI | runtime ≥85%、cli ≥70%；故意违规时门禁失败 | 3 天 |
+| 5 门禁与测试 | `@cbf/testing`、覆盖率扩至 runtime/cli、`cbf check` 规则集扩展、CI | runtime ≥85%、cli ≥70%；故意违规时门禁失败 | 3 天 |
 | 6 复用与发布 | 独立框架仓、语义化版本、docs 重写、`init` 模板、迁移指南 | 空白项目 30 分钟内跑通 dev + build + deploy | 2–3 天 |
 
 合计约 23–35 人日（单人 4–5 周）。阶段 2 的 `tcb-ff` POC 是唯一技术不确定点，先做，失败即降级。
@@ -1030,3 +1030,108 @@ CI 中增加「`cbf types` 后 `git diff --exit-code`」作为第二道漂移防
 | `tsc` / `eslint` / 单测 / `cbf check` | 0 / 0 / 240 全通过 / 11 项 0 问题 |
 
 **未做（批次 14）**：`cbf init`（依赖框架可发布）、`cbf route`（依赖 tcb 登录态与 test 环境）、CI 中加 `cbf types && git diff --exit-code` 与 `cbf build --report --fail-on-budget`。
+
+### 批次 14 — 2026-12-03：本地冒烟与调试请求日志（阶段 3-I）
+
+**范围与目标**：补 `cbf smoke`（无需部署、无需登录的进程内冒烟）与 `cbf dev` 的逐请求日志，
+让「改完立刻知道对不对」不依赖云端。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 函数清单复用 | 新增 `packages/cli/src/lib/functions.mjs`：`dev` 与 `smoke` 共用，且统一过滤「目录存在但无 `index.ts`」的情况 |
+| 冒烟命令 | 新增 `packages/cli/src/commands/smoke.mjs`：逐函数构造探针事件（http 打挂载路径、event 打根路径）→ 进程内调用 → 校验状态码未 5xx、五项安全响应头、六字段包络 |
+| 判定口径 | **4xx 视为通过**：鉴权失败、路由不存在都是正常的服务响应；只有 5xx、缺头、缺包络字段才算失败 |
+| 调试日志 | `cbf dev` 每次请求打印 `[dev] GET /health → health 200（3ms）`；未匹配与适配层异常各有一条独立日志 |
+| 规范排除 | `eslint.config.mjs` 的 `globalIgnores` 增加 `.cbf/**`（本地调试临时打包目录曾被 lint 扫到并报解析错误） |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| `cbf smoke --only health` | `✔ health http GET /health → 200`，exit 0 |
+| 冒烟判定逻辑 | 包络六字段与五项安全头均通过校验（health 实际响应） |
+| `cbf dev` 请求日志 | 逐请求一行，含未匹配（404）与适配层异常（500）分支 |
+| `tsc` / `eslint` / 单测 / `cbf check` | 0 / 0 / 240 全通过 / 11 项 0 问题 |
+| `cbf smoke`（全量 3 函数） | `✔ cloudbase event GET / → 401`、`✔ health http GET /health → 200`、`✔ wechat http GET /wechat → 404`，全部通过，exit 0 |
+
+**未做（批次 15）**：`cbf init`（依赖框架可发布）、`cbf route`（依赖 tcb 登录态与 test 环境）、
+CI 中加 `cbf types && git diff --exit-code`、`cbf build --report --fail-on-budget` 与 `cbf smoke` 三道门禁。
+
+### 批次 15 — 2026-12-03：脚本入口一致性门禁（阶段 3-J）
+
+**范围与目标**：把 §12.7 实现约束第 5 条落成规则——`build` / `deploy` / `verify:bundle` / `check:standards`
+必须经 `cbf` 执行，防止绕过统一退出码、`--json` 契约与失败时的脱敏输出。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 新增规则 | `check-standards.mjs` 增加「脚本入口」：四个关键脚本的命令必须包含 `packages/cli/src/index.mjs`（11 项 → 12 项） |
+| 缺失即失败 | 脚本项缺失也计入问题（防止删掉脚本后 CI 静默跳过） |
+| lint 修正 | `let scripts = {}` 的初始值未被使用（`no-useless-assignment`），改为 `let scripts` |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| 一致状态 `cbf check` | 12 项 0 问题，exit 0 |
+| 负向（`build` 改回 `node scripts/build/build-functions.mjs`） | `✖ 脚本入口`「脚本 build 未经 cbf 执行」，1 处问题，**exit 4** |
+| 恢复后 | 12 项 0 问题，exit 0 |
+| `tsc` / `eslint` / 单测 | 0 / 0 / 240 全通过 |
+
+**说明**：`prepare:env`、`template`、`test:coverage` 仍直连脚本，未纳入规则——它们分别是构建内部步骤、
+待迁移的旧入口与覆盖率合并工具，强行纳入会产生误报。规则只覆盖"已有 cbf 等价命令且绕过会破坏契约"的四个脚本。
+
+### 批次 16 — 2026-12-03：CLI 边界门禁（阶段 3-K）
+
+**范围与目标**：防止工具链与业务代码耦死——`cbf check` 增加「CLI 边界」，`packages/cli` 不得 import
+`cloudfunctions/**`，否则换项目复用必然失败。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 文件收集通用化 | `listSourceFiles` 增加 `extensions` 参数（CLI 主体是 `.mjs`，原实现只收 `.ts`） |
+| 新增规则 | 「CLI 边界」：`packages/cli/src` 内出现 `from '...cloudfunctions/...'` 或 `import('...cloudfunctions/...')` 即失败（12 项 → 13 项） |
+| 文档校准 | §6 / §10 的规则数同步为 13 条 |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| 一致状态 `cbf check` | 13 项 0 问题，exit 0 |
+| 负向（在 `cli/lib/functions.mjs` 临时加 `import('../../../cloudfunctions/health/index.ts')`） | `✖ CLI 边界`「packages\cli\src\lib\functions.mjs：CLI 不得引用 cloudfunctions」，1 处问题，**exit 4** |
+| 清理验证代码后 | 13 项 0 问题，exit 0 |
+| `tsc` / `eslint` / 单测 | 0 / 0 / 240 全通过 |
+
+**关于 §6 P1 中间件的结论**：`idempotency` / `rateLimit` / `timeout` / 轻量 schema / 日志脱敏在当前代码库
+**没有真实的挂载点与验证场景**（3 个函数的耗时远低于平台上限、业务层已自带幂等键、日志本身是白名单构造），
+按"不写非需求代码"的既有约定暂不实现；待出现真实需求时再加，并同步补契约测试。
+
+### 批次 17 — 2026-12-03：命令级帮助与文档去漂移（阶段 3-L）
+
+**范围与目标**：让 `cbf <命令> --help` 只打印用法而不执行命令（此前会先打印全局帮助，无法查看单个命令的参数）；
+同时消除文档里写死的规则条数，避免每加一条规则就要改多处。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 命令级帮助 | `COMMANDS` 每项增加 `usage` 字段（与 `summary` 就近维护）；`cbf <命令> --help` 打印 `cbf <命令> — <摘要>` + 用法，**不执行命令** |
+| 未知命令回退 | `cbf <未知> --help` 打印全局帮助（不是报错），便于拼错时自查 |
+| 文档去漂移 | §6 / §10 的「13 条」改为「规则清单见 `RULES`」，后续增删规则不再需要改文档 |
+| 新增测试 | `cli.test.ts` 增加「命令级 `--help` 只打印用法，不执行命令」 |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| `cbf build --help` | 输出 `用法：cbf build [--report] ...`，exit 0，**未触发构建**（无 `[build]` 日志） |
+| `cbf dev --help` | 输出用法，未启动网关 |
+| `cbf --help` / `cbf nope --help` | 均输出全局帮助，exit 0 |
+| `eslint` / `tsc` / 单测 | 0 / 0 / 241 全通过（新增 1 项） |
+| `cbf check` | 13 项 0 问题 |
+
+**未做（批次 16）**：`cbf init`、`cbf route`、CI 三道门禁；§6 P1 的中间件能力（idempotency / rateLimit / timeout / 轻量 schema / 日志脱敏）。
