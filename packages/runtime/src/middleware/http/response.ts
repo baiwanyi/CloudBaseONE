@@ -4,7 +4,8 @@
  * 保证状态码、头集合与 body 形态一致；业务只需提供 payload，不关心序列化细节。
  * 关键约束：安全头默认收紧（CSP default-src 'none'、禁止嵌套、禁止缓存、nosniff），
  * 业务可按需覆盖但不得在头里回显环境变量、令牌或请求体原文；序列化失败也必须返回
- * 六字段中文包络，不得输出英文原文或缺字段的裸 body（S-3 / S-17）。
+ * 六字段中文包络，不得输出英文原文或缺字段的裸 body（S-3 / S-17）；
+ * 204 不带 body（CORS 预检），其余状态码一律走 JSON 序列化。
  */
 import type { HttpResponse } from './types'
 import { isRecord } from '../guards'
@@ -66,6 +67,15 @@ export function renderResponse(
     extraHeaders: Readonly<Record<string, string>> = {},
     baseHeaders: Readonly<Record<string, string>> = DEFAULT_SECURITY_HEADERS,
 ): HttpResponse {
+    // 204 按 HTTP 语义不带 body：CORS 预检等无内容响应不应输出 "null"
+    if (status === 204) {
+        return {
+            statusCode: 204,
+            headers: { ...baseHeaders, ...extraHeaders },
+            body: '',
+            isBase64Encoded: false,
+        }
+    }
     let body: string
     try {
         // JSON.stringify(undefined/函数/Symbol) 会返回 undefined，不能直接当作 body

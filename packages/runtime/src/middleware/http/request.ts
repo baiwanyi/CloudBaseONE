@@ -2,11 +2,15 @@
  * 请求事件归一：头/路径/查询串归一、原始体解码与计量、平台事件转请求快照。
  * 复用约定：只依赖本目录类型与 isRecord，不读取环境变量、不访问数据库；
  * JSON 解析与形状校验见 json.ts，分页参数解析见 params.ts，三者互不依赖。
- * 关键约束：请求体一律按 isBase64Encoded 解码后再按 UTF-8 计算字节数，供体积上限判定与日志使用；
+ * 关键约束：请求体一律按 isBase64Encoded 解码后再按 UTF-8 计算字节数，超出上限直接抛 413 输入错误；
  * 头键统一小写并过滤危险键，避免原型链污染影响下游读取。
  */
 import type { CloudFunctionRequest, HttpEvent } from './types'
+import { HttpInputError } from '../errors'
 import { isRecord } from '../guards'
+
+/** 请求体默认上限：平台承载上限，略低于适配层 8 MiB 硬限，保证网络层先于业务层生效 */
+export const DEFAULT_MAX_BODY_BYTES = 5.5 * 1024 * 1024
 
 /** 头部危险键：小写形态命中时一律丢弃，避免污染原型链 */
 const FORBIDDEN_HEADER_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -96,14 +100,19 @@ export interface RequestBuildOptions {
     readonly startedAt: number
     readonly digestBody: ((rawBody: string) => string) | undefined
     readonly resolveClientIp: (event: unknown) => string | null
+    /** 请求体字节上限：超限抛 413 输入错误；undefined 表示不限制（仅测试与特殊入口使用） */
+    readonly maxBodyBytes: number | undefined
 }
 
-/** 把平台事件归一为请求快照：路径去查询串并剥前缀、头键小写、请求体解码计量 */
+/** 把平台事件归一为请求快照：路径去查询串并剥前缀、头键小写、请求体解码计量并判限 */
 export function buildCloudFunctionRequest(event: unknown, options: RequestBuildOptions): CloudFunctionRequest {
     const httpEvent: HttpEvent = isRecord(event) ? event : {}
     const method = (typeof httpEvent.httpMethod === 'string' ? httpEvent.httpMethod : 'GET').toUpperCase()
     const rawPath = typeof httpEvent.path === 'string' ? httpEvent.path : '/'
     const { rawBody, bodyBytes } = readRawBody(httpEvent)
+    if (options.maxBodyBytes !== undefined && bodyBytes > options.maxBodyBytes) {
+        throw new HttpInputError(`请求体超过 ${options.maxBodyBytes} 字节上限`, 413)
+    }
     const bodyDigest = options.digestBody === undefined ? '' : options.digestBody(rawBody)
     return {
         event,

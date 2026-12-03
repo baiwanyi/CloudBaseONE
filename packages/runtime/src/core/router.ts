@@ -3,8 +3,11 @@
  * 复用约定：只做匹配不做分发，命中返回路由值与参数，未命中返回 404/405 与允许方法列表；
  * 响应形状由调用方决定，路由层不感知业务包络与文案。
  * 关键约束：同一「方法 + 路径」重复注册直接抛错（fail-fast，不留静默覆盖）；
- * 路径统一归一为以 `/` 开头且不含尾部斜杠，动态段号与参数名严格按注册顺序对应。
+ * 同一路径形态但参数名不同同样抛错，避免第二个路由的参数名被静默丢弃；
+ * 路径统一归一为以 `/` 开头，尾部斜杠原样保留（与平台事件路径精确匹配）；
+ * 动态段与通配段参数在填充时统一解码，畸形编码抛 400 输入错误，业务侧不再重复解码。
  */
+import { HttpInputError } from '../middleware/errors'
 
 /** 查找命中：返回值与动态段参数 */
 export interface RouteMatch<TValue> {
@@ -74,10 +77,23 @@ function compilePattern(pattern: string): CompiledRoute {
     return { regex: new RegExp(`^/${source}$`, 'u'), keys }
 }
 
+/** 解码单个路径参数：畸形百分号编码按 400 输入错误处理，避免 URIError 变成 500 */
+function decodeParam(raw: string): string {
+    try {
+        return decodeURIComponent(raw)
+    } catch {
+        throw new HttpInputError('路径参数编码不合法')
+    }
+}
+
 /** 创建路由表：静态与动态分开存放，查找先静态后动态 */
 export function createRouteTable<TValue>(): RouteTable<TValue> {
     const staticTable = new Map<string, Map<string, TValue>>()
-    const dynamicRoutes: Array<{ readonly regex: RegExp; readonly keys: readonly string[]; readonly methods: Map<string, TValue> }> = []
+    const dynamicRoutes: Array<{
+        readonly regex: RegExp
+        readonly keys: readonly string[]
+        readonly methods: Map<string, TValue>
+    }> = []
 
     function register(method: string, pattern: string, value: TValue): void {
         const normalizedMethod = method.toUpperCase()
@@ -98,6 +114,11 @@ export function createRouteTable<TValue>(): RouteTable<TValue> {
         if (existing !== undefined) {
             if (existing.methods.has(normalizedMethod)) {
                 throw new Error(`路由重复注册：${normalizedMethod} ${path}`)
+            }
+            if (existing.keys.join(',') !== compiled.keys.join(',')) {
+                throw new Error(
+                    `路由参数名冲突：${path} 与已注册的同一路径参数名不一致（已注册 ${existing.keys.join(',')}）`,
+                )
             }
             existing.methods.set(normalizedMethod, value)
             return
@@ -138,7 +159,7 @@ export function createRouteTable<TValue>(): RouteTable<TValue> {
             route.keys.forEach((key, index) => {
                 const raw = matched[index + 1]
                 if (raw !== undefined) {
-                    params[key] = raw
+                    params[key] = decodeParam(raw)
                 }
             })
             return { hit: { value, params } }

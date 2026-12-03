@@ -11,7 +11,7 @@ export { type CacheRead, createTtlCache, type TtlCache, type TtlCacheOptions } f
 export { HttpInputError } from './errors'
 export { isRecord } from './guards'
 export { extractBearerToken, readUserAgent } from './http/auth-headers'
-export { resolveCorsHeaders } from './http/cors'
+export { resolveCorsHeaders, resolvePreflightHeaders } from './http/cors'
 export { normalizeIp, resolveClientIp } from './http/ip'
 export { assertMethodAllowed } from './http/method'
 export {
@@ -24,6 +24,7 @@ export {
 export { parseLimitParam, parsePositiveIntParam } from './http/params'
 export {
     buildCloudFunctionRequest,
+    DEFAULT_MAX_BODY_BYTES,
     normalizeHeaders,
     normalizePath,
     normalizeQuery,
@@ -64,6 +65,7 @@ export {
 } from './security/circuit-breaker'
 export {
     createQuotaManager,
+    type QuotaClaim,
     type QuotaManager,
     type QuotaOptions,
     type QuotaStore,

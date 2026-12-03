@@ -3,11 +3,18 @@
  * 复用约定：来源列表由业务通过入口工厂的 corsOrigins 选项注入，中间件不读取环境变量；
  * 白名单为空时输出空头，等价于关闭跨域，不改变现有云函数的默认行为。
  * 关键约束：白名单含 `*` 时整项配置判为非法、不输出任何 CORS 头；来源值含控制字符或不是
- * http/https 绝对来源时同样拒绝，避免响应头注入与错误放行。
+ * http/https 绝对来源时同样拒绝，避免响应头注入与错误放行；
+ * 预检只回显浏览器声明的方法与头，回显值须通过 token 校验，避免把客户端文本拼进响应头。
  */
 
 /** Origin 头只接受 http/https 的绝对来源，不带路径、查询与片段 */
 const ORIGIN_PATTERN = /^https?:\/\/[^\s/?#]+$/i
+
+/** 预检结果缓存时长：浏览器在该时间内不再重复发起 OPTIONS */
+const PREFLIGHT_MAX_AGE_SECONDS = 600
+
+/** 可回显的请求方法或请求头列表：只允许 token 字符、逗号与空格 */
+const ECHO_PATTERN = /^[A-Za-z0-9\-_.*, ]+$/
 
 /**
  * 按白名单解析 CORS 响应头。
@@ -28,4 +35,31 @@ export function resolveCorsHeaders(
         return {}
     }
     return { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' }
+}
+
+/**
+ * 解析预检响应头：来源命中白名单时才回写 Allow-* 头，未命中返回空对象（浏览器按失败处理）。
+ * 方法与头列表回显浏览器的请求声明而不臆测端点能力，回显值不合法时整项丢弃。
+ */
+export function resolvePreflightHeaders(
+    origin: string | undefined,
+    allowedOrigins: readonly string[],
+    requestMethod: string | undefined,
+    requestHeaders: string | undefined,
+): Readonly<Record<string, string>> {
+    const corsHeaders = resolveCorsHeaders(origin, allowedOrigins)
+    if (corsHeaders['Access-Control-Allow-Origin'] === undefined) {
+        return {}
+    }
+    const headers: Record<string, string> = {
+        ...corsHeaders,
+        'Access-Control-Max-Age': String(PREFLIGHT_MAX_AGE_SECONDS),
+    }
+    if (requestMethod !== undefined && ECHO_PATTERN.test(requestMethod)) {
+        headers['Access-Control-Allow-Methods'] = requestMethod.toUpperCase()
+    }
+    if (requestHeaders !== undefined && ECHO_PATTERN.test(requestHeaders)) {
+        headers['Access-Control-Allow-Headers'] = requestHeaders
+    }
+    return headers
 }

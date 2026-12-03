@@ -2,8 +2,9 @@
  * 通用分布式配额：按档位日额度计数、稀缺档预留与失败回滚，状态全部经注入的存储适配器读写。
  * 复用约定：档位取值、稀缺档集合、原子自增与条件自增由调用方注入，本模块只编排配额状态机；
  * 主键派生、时间窗口与错误构造由调用方传入，不绑定任何具体业务集合、档位名或错误码。
- * 关键约束：一次逻辑请求只扣一次；稀缺档走「预留 → 执行 → 回滚」，
- * 回滚失败只降级记录，不得把配额错误传播为业务失败。
+ * 关键约束：一次逻辑请求只扣一次；所有档位统一用条件自增原子判限，不得自增后再回读，
+ * 否则并发下会超发且被拒请求仍吃掉额度；稀缺档走「预留 → 执行 → 回滚」，
+ * 回滚句柄由 consume 返回并捕获原主键，跨日调用也能定位到同一份计数文档。
  */
 
 /** 配额档位：具体取值由调用方定义 */
@@ -49,10 +50,14 @@ export interface QuotaOptions<TTier extends string = QuotaTier> {
     readonly noQuotaMessage: (tier: TTier) => string
 }
 
+/** 配额占用句柄：回滚闭包捕获原配额主键，跨日调用也能定位到同一文档 */
+export interface QuotaClaim {
+    readonly release: () => Promise<void>
+}
+
 /** 配额能力 */
 export interface QuotaManager<TTier extends string = QuotaTier> {
-    readonly consume: (tier: TTier, idempotencyKey: string | null) => Promise<void>
-    readonly release: (tier: TTier, idempotencyKey: string | null) => Promise<void>
+    readonly consume: (tier: TTier, idempotencyKey: string | null) => Promise<QuotaClaim>
     readonly readCount: (tier: TTier) => Promise<number>
 }
 
@@ -72,7 +77,12 @@ export function createQuotaManager<TTier extends string = QuotaTier>(
         return typeof count === 'number' ? count : 0
     }
 
-    async function consume(tier: TTier, idempotencyKey: string | null): Promise<void> {
+    /** 回滚一次扣减：调用方已保证文档存在，减 1 不会把计数打成负数 */
+    async function rollback(id: string, expiry: number): Promise<void> {
+        await store.inc(id, 'count', -1, { count: 0, expireAt: expiry })
+    }
+
+    async function consume(tier: TTier, idempotencyKey: string | null): Promise<QuotaClaim> {
         const limit = options.limits[tier]
         if (limit <= 0) {
             throw options.limited(options.secondsUntilNextDay(Date.now()), options.noQuotaMessage(tier))
@@ -81,52 +91,44 @@ export function createQuotaManager<TTier extends string = QuotaTier>(
         const id = options.quotaId(tier, now)
         const expiry = options.nextDayExpiry(now)
 
-        if (!scarceTiers.has(tier)) {
-            await store.inc(id, 'count', 1, { count: 0, expireAt: expiry })
-            const count = await readCount(id)
-            if (count > limit) {
-                throw options.limited(options.secondsUntilNextDay(now), options.noQuotaMessage(tier))
-            }
-            return
-        }
-
-        // 稀缺档：幂等键缺失时不消耗，由上层归一化幂等键保证
-        if (idempotencyKey === null) {
-            throw options.limited(options.secondsUntilNextDay(now), options.noQuotaMessage(tier))
-        }
-        // 先确保主计数文档存在（初值 0），再用条件自增完成判限与扣减
+        // 主计数文档先建零值，再用条件自增完成「判限 + 扣减」；先自增后回读会超发
         await store.insert(id, { count: 0, expireAt: expiry })
         const isCounted = (await store.incWhereLessThan(id, 'count', 1, limit)) === 1
         if (!isCounted) {
             throw options.limited(options.secondsUntilNextDay(now), options.noQuotaMessage(tier))
         }
+
+        if (!scarceTiers.has(tier)) {
+            return { release: (): Promise<void> => rollback(id, expiry) }
+        }
+        if (idempotencyKey === null) {
+            // 稀缺档需要幂等键才能回滚：缺键时退回刚扣的额度再报错，避免额度被白吃
+            await rollback(id, expiry)
+            throw options.limited(options.secondsUntilNextDay(now), options.noQuotaMessage(tier))
+        }
         const reserveId = options.reserveId(tier, idempotencyKey, now)
         const isReserved = await store.insert(reserveId, {
             tier,
+            quotaId: id,
             idempotencyKey,
             expireAt: expiry,
             createdAt: now,
         })
         if (!isReserved) {
             // 同键并发：回滚刚才的原子扣减，避免重复占用额度
-            await store.inc(id, 'count', -1, { count: 0, expireAt: expiry })
+            await rollback(id, expiry)
             throw options.limited(options.secondsUntilNextDay(now), options.noQuotaMessage(tier))
         }
-    }
-
-    async function release(tier: TTier, idempotencyKey: string | null): Promise<void> {
-        if (!scarceTiers.has(tier) || idempotencyKey === null) {
-            return
+        return {
+            release: async (): Promise<void> => {
+                await store.remove(reserveId)
+                await rollback(id, expiry)
+            },
         }
-        const now = Date.now()
-        const reserveId = options.reserveId(tier, idempotencyKey, now)
-        await store.remove(reserveId)
-        await store.inc(options.quotaId(tier, now), 'count', -1, { count: 0, expireAt: options.nextDayExpiry(now) })
     }
 
     return {
         consume,
-        release,
         readCount: (tier: TTier): Promise<number> => readCount(options.quotaId(tier, Date.now())),
     }
 }

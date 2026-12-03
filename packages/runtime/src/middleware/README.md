@@ -21,7 +21,7 @@ middleware/
 ├── http/
 │   ├── types.ts           # HttpEvent / HttpResponse / CloudFunctionRequest / DispatchResult / RequestScopeBase
 │   ├── auth-headers.ts    # extractBearerToken / readUserAgent：只做语法解析，不判有效性
-│   ├── cors.ts            # resolveCorsHeaders：来源白名单精确匹配，禁止 *
+│   ├── cors.ts            # resolveCorsHeaders / resolvePreflightHeaders：来源白名单精确匹配，禁止 *
 │   ├── ip.ts              # normalizeIp / resolveClientIp（只读 requestContext 网关字段）
 │   ├── method.ts          # assertMethodAllowed：路径方法白名单，不匹配抛 405 输入错误
 │   ├── request.ts         # 头/路径/查询归一、请求体解码计量、JSON 形状校验、分页参数
@@ -31,9 +31,9 @@ middleware/
     ├── circuit-breaker.ts # createCircuitBreaker：账号级/动作级熔断，存储由业务注入
     ├── crypto.ts          # sha256Hex / hmacSha256Hex / isEqualDigest / randomHex / canonicalJson 等原语
     ├── fail-safe.ts       # runSideEffectSafely / runSideEffectDetached：可跳过副作用的失败降级
-    ├── idempotency.ts     # createIdempotencyManager：三状态幂等占位与重放，存储由业务注入
+    ├── idempotency.ts     # createIdempotencyManager：三状态幂等占位、重放与 pending 超时 CAS 接管
     ├── lockout.ts         # createLockoutTable：不落库的实例锁定表，容量淘汰复用 bounded-table
-    ├── quota.ts           # createQuotaManager：按调用方声明的档位扣减与回滚（稀缺档预留），存储与限额由业务注入
+    ├── quota.ts           # createQuotaManager：按档位条件自增原子判限，consume 返回回滚句柄（稀缺档预留）
     ├── rate-limiter.ts    # createRateLimiter：实例内令牌桶
     ├── sanitize.ts        # sanitizeText：日志文本控制字符剔除与截断
     └── window-counter.ts  # createWindowCounter：实例内滑动窗口计数 + 容量上限淘汰
@@ -90,6 +90,7 @@ export const main = createHttpFunction<Scope, MyPayload>({
 | `corsOrigins` | 空数组 | 跨域来源白名单，精确匹配；含 `*` 时整项不生效；可传函数延迟读配置 |
 | `createRequestId` | 8 位十六进制 | 请求标识生成器 |
 | `digestBody` | 空串 | 请求体摘要，需在日志定位时注入 |
+| `maxBodyBytes` | `DEFAULT_MAX_BODY_BYTES`（5.5 MiB） | 请求体字节上限，超限在解析阶段抛 413 输入错误 |
 | `resolveClientIp` | 网关候选字段探测 | 需要固定字段名时注入读配置的包装 |
 | `resolveResponseHeaders` | 无 | 按分发结果附加头（如 `Retry-After`） |
 | `onCompleted` | 无 | 响应渲染前写请求日志；异常被吞掉，不影响响应 |
@@ -99,5 +100,7 @@ export const main = createHttpFunction<Scope, MyPayload>({
 - 所有分支必须经 `renderResponse` 返回，保证状态码、响应头与 body 形态一致。
 - 错误归一由业务注入：中间件只抛 `HttpInputError`（解析 400、方法 405），业务负责映射成自己的错误码与文案。
 - 请求体不在工厂内强制解析：需要 JSON 的分支自行调用 `parseJsonObject`，因此健康检查等无 body 端点不会被 body 解析拖慢。
+- 请求体超过 `maxBodyBytes` 时在归一阶段抛 413，不会进入守卫与分发；该判定先于 JSON 解析，避免超大体积占用实例内存。
+- `OPTIONS` 预检在守卫之前短路返回 204（无 body），只回显浏览器声明的方法与头；来源不在白名单时不回写任何 `Allow-*` 头。
 - 请求头对象保持可变（业务解析阶段可写入标记），其余请求字段只读。
 - 中间件不得反向 import 任何云函数的 `lib`/`types`，否则会把某个函数的业务代码带进其它函数的部署包。

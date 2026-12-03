@@ -3,7 +3,8 @@
  * 复用约定：容量常量与淘汰动作复用 bounded-table；超限错误由调用方注入，
  * 本模块只做令牌计算与抛错，不绑定任何业务身份或错误码。
  * 关键约束：限流状态只在实例内存，多实例时总上限约为「实例数 × 单实例 QPS」；
- * 键容量必须有上限，否则攻击者可用海量随机键撑爆实例内存。
+ * 键容量必须有上限，否则攻击者可用海量随机键撑爆实例内存；qps 或 burst 非正数表示禁止，
+ * 首次建桶前即拒绝，不能因「首次不检查」而放行一个请求。
  */
 
 import { DEFAULT_MAX_ENTRIES, evictOldestEntry } from '../bounded-table'
@@ -37,6 +38,9 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
 
     return {
         take(key: string, qps: number, burst: number): void {
+            if (!(qps > 0) || !(burst >= 1)) {
+                throw options.limited(1)
+            }
             const now = Date.now()
             const current = buckets.get(key)
             if (current === undefined) {

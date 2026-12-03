@@ -1,9 +1,10 @@
 /**
- * 编排层单元测试：路由表的静态/动态匹配、404/405 判定与中间件管道顺序。
- * 关键约束：路由层不产生响应形状（只返回命中或未命中），管道不得重复调用 next()。
+ * 编排层单元测试：路由表的静态/动态匹配、404/405 判定、路径参数解码与中间件管道顺序。
+ * 关键约束：路由层不产生响应形状（只返回命中或未命中），管道不得重复调用 next()；
+ * 动态段与通配段参数必须统一解码，畸形编码抛 400 输入错误而不是 URIError。
  */
 import { describe, expect, it } from 'vitest'
-import type { CloudFunctionRequest } from '../../packages/runtime/src/middleware'
+import { type CloudFunctionRequest, HttpInputError } from '../../packages/runtime/src/middleware'
 import { type PipelineMiddleware, runPipeline } from '../../packages/runtime/src/core/pipeline'
 import { createRouteTable } from '../../packages/runtime/src/core/router'
 
@@ -95,6 +96,42 @@ describe('路由表', () => {
         table.register('GET', '/health', 'a')
         expect(() => table.register('GET', '/health', 'b')).toThrow('路由重复注册')
     })
+
+    it('同一路径形态但参数名不同时注册抛错', () => {
+        const table = createRouteTable<string>()
+        table.register('GET', '/clients/:clientId', 'read')
+        expect(() => table.register('POST', '/clients/:id', 'write')).toThrow('路由参数名冲突')
+    })
+
+    it('动态段参数在填充时统一解码', () => {
+        const table = createRouteTable<string>()
+        table.register('GET', '/clients/:clientId', 'client')
+        expect(table.lookup('GET', '/clients/dev-%41bc')).toEqual({
+            hit: { value: 'client', params: { clientId: 'dev-Abc' } },
+        })
+    })
+
+    it('通配段后缀同样统一解码', () => {
+        const table = createRouteTable<string>()
+        table.register('*', '/items/*', 'remove-item')
+        expect(table.lookup('DELETE', '/items/dev-%41bc')).toEqual({
+            hit: { value: 'remove-item', params: { rest: 'dev-Abc' } },
+        })
+    })
+
+    it('畸形百分号编码抛 400 输入错误而非 URIError', () => {
+        const table = createRouteTable<string>()
+        table.register('GET', '/clients/:clientId', 'client')
+        expect(() => table.lookup('GET', '/clients/%zz')).toThrow(HttpInputError)
+        try {
+            table.lookup('GET', '/clients/%zz')
+        } catch (error) {
+            expect(error).toBeInstanceOf(HttpInputError)
+            expect((error as HttpInputError).status).toBe(400)
+            return
+        }
+        throw new Error('应当抛出 HttpInputError')
+    })
 })
 
 describe('中间件管道', () => {
@@ -116,15 +153,19 @@ describe('中间件管道', () => {
         expect(order).toEqual(['a:before', 'b:before', 'b:after', 'a:after'])
     })
 
-    it('中间件不调用 next() 时其后置逻辑短路', async () => {
+    it('中间件不调用 next() 时视为漏写并抛错', async () => {
         const order: string[] = []
         const middlewares: readonly PipelineMiddleware<null>[] = [
             async () => {
                 order.push('only')
             },
         ]
-        await runPipeline(middlewares, { request: REQUEST, scope: null })
+        await expect(runPipeline(middlewares, { request: REQUEST, scope: null })).rejects.toThrow('未调用 next()')
         expect(order).toEqual(['only'])
+    })
+
+    it('空管道直接完成，不视为漏写', async () => {
+        await expect(runPipeline([], { request: REQUEST, scope: null })).resolves.toBeUndefined()
     })
 
     it('重复调用 next() 时抛错', async () => {

@@ -8,8 +8,8 @@
 
 import { createTtlCache } from '../cache/ttl-cache'
 
-/** 熔断状态 */
-export type CircuitState = 'open' | 'probing'
+/** 熔断状态：closed 表示失败已累计但未达阈值，不拦截任何请求 */
+export type CircuitState = 'closed' | 'open' | 'probing'
 
 /** 熔断记录 */
 export interface CircuitRecord {
@@ -66,7 +66,7 @@ function toRecord(raw: Record<string, unknown>): CircuitRecord {
     const openedAt = raw['openedAt']
     const updatedAt = raw['updatedAt']
     return {
-        state: state === 'probing' ? 'probing' : 'open',
+        state: state === 'probing' ? 'probing' : state === 'closed' ? 'closed' : 'open',
         until: typeof until === 'number' ? until : 0,
         failures: typeof failures === 'number' ? failures : 0,
         openedAt: typeof openedAt === 'number' ? openedAt : 0,
@@ -134,6 +134,11 @@ export function createCircuitBreaker(options: CircuitBreakerOptions): CircuitBre
     async function success(scopes: readonly string[]): Promise<void> {
         for (const scope of scopes) {
             const id = options.recordId(scope)
+            // 正常路径大多没有记录：先读缓存判断，只有确实存在熔断记录时才写库删除
+            const record = await read(id)
+            if (record === null) {
+                continue
+            }
             await options.store.remove(id)
             cache.invalidate(id)
         }
@@ -154,11 +159,13 @@ export function createCircuitBreaker(options: CircuitBreakerOptions): CircuitBre
             const record = await read(id)
             const failures = kind === 'network' ? (record?.failures ?? 0) + 1 : 0
             if (kind === 'network' && failures < options.networkFailureThreshold) {
+                // 未达阈值只累计失败：写成 open + until=now 会被 assertClosed 当作「到期半开」，
+                // 等效于第一次失败就进入探测，与「连续 N 次失败才打开」的语义相反
                 await options.store.set(id, {
-                    state: 'open',
-                    until: now,
+                    state: 'closed',
+                    until: 0,
                     failures,
-                    openedAt: record?.openedAt ?? now,
+                    openedAt: record?.openedAt ?? 0,
                     updatedAt: now,
                 })
                 cache.invalidate(id)

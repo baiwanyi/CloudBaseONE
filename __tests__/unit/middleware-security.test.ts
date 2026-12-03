@@ -4,17 +4,23 @@
  * 复用约定：直接调用 middleware 导出的纯函数与守卫工厂，不依赖数据库与网络；
  * 断言逐项独立，覆盖命中、未命中、畸形输入与边界值。
  * 关键约束：白名单含 `*` 必须整项拒绝；窗口计数与 TTL 缓存必须按时间重置并受容量上限约束，
- * 脱敏必须剔除控制字符。
+ * 脱敏必须剔除控制字符；请求体超限必须抛 413，令牌桶参数非正数时首次调用即拒绝。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
     assertMethodAllowed,
+    buildCloudFunctionRequest,
+    createLockoutTable,
+    createRateLimiter,
     createTtlCache,
     createWindowCounter,
+    DEFAULT_MAX_BODY_BYTES,
     extractBearerToken,
     HttpInputError,
     readUserAgent,
+    renderResponse,
     resolveCorsHeaders,
+    resolvePreflightHeaders,
     runSideEffectDetached,
     runSideEffectSafely,
     sanitizeText,
@@ -56,6 +62,47 @@ describe('CORS 来源白名单', () => {
     })
 })
 
+describe('CORS 预检与空体响应', () => {
+    it('命中白名单时回显请求方法与请求头并带 Max-Age', () => {
+        const headers = resolvePreflightHeaders(
+            'https://example.com',
+            ['https://example.com'],
+            'post',
+            'authorization,content-type',
+        )
+        expect(headers['Access-Control-Allow-Origin']).toBe('https://example.com')
+        expect(headers['Access-Control-Allow-Methods']).toBe('POST')
+        expect(headers['Access-Control-Allow-Headers']).toBe('authorization,content-type')
+        expect(headers['Access-Control-Max-Age']).toBe('600')
+        expect(headers['Vary']).toBe('Origin')
+    })
+
+    it('来源不在白名单时不回写任何 Allow-* 头', () => {
+        const headers = resolvePreflightHeaders('https://evil.test', ['https://example.com'], 'POST', 'authorization')
+        expect(headers).toEqual({})
+    })
+
+    it('请求头声明含控制字符时整项丢弃，避免响应头注入', () => {
+        const headers = resolvePreflightHeaders(
+            'https://example.com',
+            ['https://example.com'],
+            'POST',
+            'authorization\r\nX-Injected: 1',
+        )
+        expect(headers['Access-Control-Allow-Headers']).toBeUndefined()
+        expect(headers['Access-Control-Allow-Methods']).toBe('POST')
+    })
+
+    it('204 响应不带 body 且保留安全头与附加头', () => {
+        const response = renderResponse(204, null, { 'Access-Control-Max-Age': '600' })
+        expect(response.statusCode).toBe(204)
+        expect(response.body).toBe('')
+        expect(response.isBase64Encoded).toBe(false)
+        expect(response.headers['Access-Control-Max-Age']).toBe('600')
+        expect(response.headers['X-Content-Type-Options']).toBe('nosniff')
+    })
+})
+
 describe('日志文本脱敏', () => {
     it('剔除换行与不可见控制字符', () => {
         expect(sanitizeText('dev\r\nname\u0000')).toBe('dev  name')
@@ -63,6 +110,11 @@ describe('日志文本脱敏', () => {
 
     it('保留中文与常规标点', () => {
         expect(sanitizeText('客厅电脑：已停用')).toBe('客厅电脑：已停用')
+    })
+
+    it('按码点截断，不把代理对劈成半个字符', () => {
+        expect(sanitizeText('😀😀😀', 2)).toBe('😀😀')
+        expect(sanitizeText('😀😀😀', 2)).toHaveLength(4)
     })
 
     it('按上限截断', () => {
@@ -316,5 +368,105 @@ describe('副作用安全执行', () => {
         const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
         expect(() => runSideEffectDetached('脱离副作用', () => { throw nonError })).not.toThrow()
         expect(spy).toHaveBeenCalledOnce()
+    })
+})
+
+describe('请求体上限', () => {
+    /** 最小构建选项：只关注体积判定，其余字段给确定性值 */
+    const baseOptions = {
+        pathPrefix: '',
+        requestId: 'test-request',
+        startedAt: 0,
+        digestBody: undefined,
+        resolveClientIp: () => null,
+    }
+
+    it('未超限时正常归一并计量字节数', () => {
+        const request = buildCloudFunctionRequest(
+            { httpMethod: 'POST', path: '/x', body: '{"a":1}' },
+            { ...baseOptions, maxBodyBytes: 1024 },
+        )
+        expect(request.bodyBytes).toBe(7)
+        expect(request.rawBody).toBe('{"a":1}')
+    })
+
+    it('超过上限时抛 413 输入错误', () => {
+        expect(() => buildCloudFunctionRequest(
+            { httpMethod: 'POST', path: '/x', body: 'x'.repeat(64) },
+            { ...baseOptions, maxBodyBytes: 16 },
+        )).toThrow(HttpInputError)
+    })
+
+    it('超限错误保留 413 状态码与中文文案', () => {
+        try {
+            buildCloudFunctionRequest({ body: 'x'.repeat(64) }, { ...baseOptions, maxBodyBytes: 16 })
+        } catch (error) {
+            expect(error).toBeInstanceOf(HttpInputError)
+            expect((error as HttpInputError).status).toBe(413)
+            expect((error as HttpInputError).message).toContain('16')
+            return
+        }
+        throw new Error('应当抛出 HttpInputError')
+    })
+
+    it('未指定上限时不限制体积', () => {
+        const request = buildCloudFunctionRequest(
+            { body: 'x'.repeat(64) },
+            { ...baseOptions, maxBodyBytes: undefined },
+        )
+        expect(request.bodyBytes).toBe(64)
+    })
+
+    it('默认上限为正数', () => {
+        expect(DEFAULT_MAX_BODY_BYTES).toBeGreaterThan(0)
+    })
+})
+
+describe('实例锁定表', () => {
+    it('容量打满时先清理过期锁，不挤掉仍在锁定期内的键', () => {
+        const table = createLockoutTable({ maxEntries: 2 })
+        table.lock('active', Date.now() + 60_000)
+        table.lock('expired', Date.now() - 1)
+
+        table.lock('new', Date.now() + 60_000)
+
+        expect(table.lockedUntil('active')).not.toBeNull()
+        expect(table.lockedUntil('new')).not.toBeNull()
+    })
+
+    it('未过期的锁按截止时间返回，已过期视为未锁定', () => {
+        const table = createLockoutTable()
+        const until = Date.now() + 1_000
+        table.lock('active', until)
+        table.lock('expired', Date.now() - 1)
+
+        expect(table.lockedUntil('active')).toBe(until)
+        expect(table.lockedUntil('expired')).toBeNull()
+    })
+})
+
+describe('实例令牌桶', () => {
+    const limited = (retryAfterSeconds: number): HttpInputError => new HttpInputError(`限流 ${retryAfterSeconds}`, 429)
+
+    it('未超出 burst 时逐次放行', () => {
+        const limiter = createRateLimiter({ limited })
+        expect(() => limiter.take('client', 1, 2)).not.toThrow()
+        expect(() => limiter.take('client', 1, 2)).not.toThrow()
+    })
+
+    it('令牌耗尽后抛出注入的限流错误', () => {
+        const limiter = createRateLimiter({ limited })
+        limiter.take('client', 1, 1)
+        expect(() => limiter.take('client', 1, 1)).toThrow(HttpInputError)
+    })
+
+    it('burst 非正数时首次调用即拒绝', () => {
+        const limiter = createRateLimiter({ limited })
+        expect(() => limiter.take('client', 5, 0)).toThrow(HttpInputError)
+    })
+
+    it('qps 非正数时即使 burst 充足也拒绝', () => {
+        const limiter = createRateLimiter({ limited })
+        expect(() => limiter.take('client', 0, 10)).toThrow(HttpInputError)
     })
 })

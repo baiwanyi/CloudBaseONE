@@ -3,7 +3,8 @@
  * 复用约定：复用 createHttpFunction 的完整编排（requestId、解析、守卫、错误归一、日志、响应渲染），
  * 本模块只补「路由匹配」与「未命中的形状由业务声明」，不新增响应语义。
  * 关键约束：onMiss 必须由调用方提供（404/405 的文案与错误码属业务契约，框架不预设）；
- * 路由未命中时不执行中间件管道，避免为无主请求产生副作用。
+ * 路由未命中时不执行中间件管道，避免为无主请求产生副作用；
+ * 管道走完才调用 handler，中间件漏写 next() 由 runPipeline 抛错，不会静默放行。
  */
 import { type PipelineContext, type PipelineMiddleware, runPipeline } from './pipeline'
 import { createRouteTable, type RouteMiss } from './router'

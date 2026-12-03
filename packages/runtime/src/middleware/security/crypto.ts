@@ -27,9 +27,9 @@ export function hmacSha256Hex(secret: string | Uint8Array, canonical: string): s
 }
 
 /**
- * 常量时间比较两个十六进制摘要串。
- * timingSafeEqual 要求缓冲区等长，故先比长度直接判负，再进入常量时间比较，
- * 避免长度差异本身成为时序侧信道。
+ * 比较两个十六进制摘要串：timingSafeEqual 要求缓冲区等长，故先比长度直接判负。
+ * 长度比较本身不是常量时间，长度差异可被观察；对固定长度摘要（sha256 十六进制 64 位）
+ * 这没有实际影响，但不要把本函数用于不等长秘密的比较。
  */
 export function isEqualDigest(left: string, right: string): boolean {
     if (left.length !== right.length || left.length === 0) {

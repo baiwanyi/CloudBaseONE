@@ -2,8 +2,8 @@
  * 通用幂等状态机：三状态占位、重放、冲突与成功/失败写回，状态全部经注入的存储适配器读写。
  * 复用约定：主键派生、过期时间、重放字段与错误构造由调用方注入；本模块只编排状态流转，
  * 不绑定具体业务集合、动作表或错误码，也不依赖任何 SDK。
- * 关键约束：未登记键缺失一律拒绝，绝不「先执行再补键」；pending 超时按可重试冲突处理，
- * 避免占位残留导致业务永久卡死；写回只更新白名单字段，不回显凭据。
+ * 关键约束：未登记键缺失一律拒绝，绝不「先执行再补键」；pending 超时按 CAS 接管，
+ * 让卡死的占位可以被后续请求接手而不是永久冲突；写回只更新白名单字段，不回显凭据。
  */
 
 /** 幂等记录状态 */
@@ -14,6 +14,8 @@ export interface IdempotencyStore {
     readonly get: (id: string) => Promise<Record<string, unknown> | null>
     readonly insert: (id: string, value: Record<string, unknown>) => Promise<boolean>
     readonly set: (id: string, value: Record<string, unknown>) => Promise<void>
+    /** 条件写入：仅当记录仍满足 condition 时写入，返回是否命中（pending 超时接管用） */
+    readonly replaceWhere: (id: string, condition: Record<string, unknown>, value: Record<string, unknown>) => Promise<boolean>
 }
 
 /** 幂等工厂选项 */
@@ -109,15 +111,30 @@ export function createIdempotencyManager(options: IdempotencyOptions): Idempoten
         }
         if (now - record.createdAt > options.stuckMs) {
             options.onStuck(id)
-            return { kind: 'conflict', retryAfterSeconds: Math.ceil(options.stuckMs / 1000) }
+            // CAS 接管：以旧 createdAt 为条件重写占位，只有一个请求能抢到，其余继续冲突
+            const isTakenOver = await store.replaceWhere(
+                id,
+                { status: 'pending', createdAt: record.createdAt },
+                {
+                    status: 'pending',
+                    requestId,
+                    createdAt: now,
+                    updatedAt: now,
+                    expireAt: options.expiry(now),
+                },
+            )
+            return isTakenOver
+                ? { kind: 'claim', recordId: id }
+                : { kind: 'conflict', retryAfterSeconds: 1 }
         }
         return { kind: 'conflict', retryAfterSeconds: 1 }
     }
 
     async function complete(recordId: string, action: string, data: Record<string, unknown>): Promise<void> {
+        // 白名单字段平铺存入：回放时按同名字段取回，若整体塞进 result 会多套一层
         await store.set(recordId, {
+            ...pickReplayData(data, options.replayFields(action)),
             status: 'done',
-            result: pickReplayData(data, options.replayFields(action)),
             updatedAt: Date.now(),
         })
     }

@@ -4,15 +4,18 @@
  * 复用约定：工厂不感知业务错误码、业务包络与业务日志字段——错误映射由 normalizeError 注入，
  * 日志由 onCompleted 注入，响应体由 dispatch 返回的 payload 决定，因此可被任意 HTTP 云函数复用。
  * 关键约束：requestId 与 startedAt 在解析之前生成，任何失败分支都能带上请求标识；守卫必须
- * 先于分发串行执行；onCompleted 的异常一律吞掉（仅降级到 console），不得影响已生成的响应。
+ * 先于分发串行执行；onCompleted 的异常一律吞掉（仅降级到 console），不得影响已生成的响应；
+ * OPTIONS 预检在守卫之前短路返回 204，避免鉴权守卫把合法预检挡掉；
+ * awaitCompletion 为真时等待完成钩子结束再返回，规避 serverless 冻结前丢日志。
  */
+import { resolvePreflightHeaders } from './http/cors'
 import { resolveClientIp as resolveDefaultClientIp } from './http/ip'
-import { buildCloudFunctionRequest } from './http/request'
+import { buildCloudFunctionRequest, DEFAULT_MAX_BODY_BYTES } from './http/request'
 import { DEFAULT_SECURITY_HEADERS, renderResponse } from './http/response'
 import { collectResponseHeaders, readEventOrigin } from './http/response-headers'
 import { type HttpGuard, runGuards } from './middleware-chain'
 import { createRequestId as defaultRequestId } from './security/crypto'
-import { runSideEffectDetached } from './security/fail-safe'
+import { runSideEffectDetached, runSideEffectSafely } from './security/fail-safe'
 import type { CloudFunctionRequest, DispatchResult, HttpResponse, RequestScopeBase } from './http/types'
 import { failEnvelope } from '../shared/envelope'
 
@@ -48,12 +51,16 @@ export interface HttpFunctionOptions<TScope extends RequestScopeBase, TPayload> 
     readonly createRequestId?: () => string
     /** 请求体摘要：缺省不计算（空串），业务可注入自己的摘要算法 */
     readonly digestBody?: (rawBody: string) => string
+    /** 请求体字节上限，缺省 DEFAULT_MAX_BODY_BYTES；超限在解析阶段抛 413 输入错误 */
+    readonly maxBodyBytes?: number
     /** 来源 IP 解析：缺省按 requestContext 的候选字段探测 */
     readonly resolveClientIp?: (event: unknown) => string | null
     /** 按分发结果附加响应头（如 Retry-After） */
     readonly resolveResponseHeaders?: (result: DispatchResult<TPayload>, scope: TScope) => Readonly<Record<string, string>> | undefined
     /** 完成钩子：响应渲染前调用，用于请求日志；其异常被吞掉，不影响响应 */
     readonly onCompleted?: (input: CompletionInput<TScope, TPayload>) => void | Promise<void>
+    /** 是否等待完成钩子结束再返回；审计类函数开启，缺省不等待（云函数返回后实例可能被冻结） */
+    readonly shouldAwaitCompletion?: boolean
 }
 
 /** 构造满足 RequestScopeBase 的基础作用域；各云函数可直接复用，构造失败时也用作兜底 */
@@ -107,12 +114,14 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
     options: HttpFunctionOptions<TScope, TPayload>,
 ): (event: unknown) => Promise<HttpResponse> {
     const {
+        shouldAwaitCompletion = false,
         createScope,
         createRequestId = defaultRequestId,
         digestBody,
         dispatch,
         corsOrigins = [],
         guards = [],
+        maxBodyBytes = DEFAULT_MAX_BODY_BYTES,
         normalizeError,
         onCompleted,
         pathPrefix = '',
@@ -140,11 +149,21 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
             if (hasScopeFailure) {
                 throw scopeFailure
             }
-            const request = buildCloudFunctionRequest(event, { pathPrefix, requestId, startedAt, digestBody, resolveClientIp })
+            const request = buildCloudFunctionRequest(event, { pathPrefix, requestId, startedAt, digestBody, resolveClientIp, maxBodyBytes })
             requestOrigin = request.headers['origin']
             scope.clientIp = request.clientIp
             scope.bodyBytes = request.bodyBytes
             scope.bodyDigest = request.bodyDigest
+            if (request.method === 'OPTIONS') {
+                // 预检只回写 CORS 头，不进入守卫与分发：鉴权类守卫会把浏览器的合法预检挡掉
+                const allowedOrigins = typeof corsOrigins === 'function' ? corsOrigins() : corsOrigins
+                return renderResponse(204, null, resolvePreflightHeaders(
+                    requestOrigin,
+                    allowedOrigins,
+                    request.headers['access-control-request-method'],
+                    request.headers['access-control-request-headers'],
+                ), securityHeaders)
+            }
             await runGuards(guards, request, scope)
             result = await dispatch(request, scope)
         } catch (error) {
@@ -169,7 +188,12 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
         }
 
         if (onCompleted !== undefined) {
-            runSideEffectDetached('onCompleted', () => onCompleted({ scope, result }))
+            const runHook = (): void | Promise<void> => onCompleted({ scope, result })
+            if (shouldAwaitCompletion) {
+                await runSideEffectSafely('onCompleted', runHook)
+            } else {
+                runSideEffectDetached('onCompleted', runHook)
+            }
         }
 
         const extraHeaders = collectResponseHeaders<TPayload, TScope>(

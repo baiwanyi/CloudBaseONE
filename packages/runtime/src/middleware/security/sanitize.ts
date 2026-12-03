@@ -10,8 +10,9 @@
 const DEFAULT_MAX_LENGTH = 200
 
 /**
- * 脱敏文本：把 ASCII 控制字符（含 \r\n）替换为空格后去首尾空白，再按上限截断。
- * maxLength 必须为正整数，非法值按默认上限处理。
+ * 脱敏文本：把 ASCII 控制字符（含 \r\n）替换为空格后去首尾空白，再按码点截断。
+ * maxLength 必须为正整数，非法值按默认上限处理；按码点而非 UTF-16 码元截断，
+ * 避免把代理对劈成半个字符（emoji 设备名会被切坏）。
  */
 export function sanitizeText(value: string, maxLength = DEFAULT_MAX_LENGTH): string {
     let cleaned = ''
@@ -21,5 +22,6 @@ export function sanitizeText(value: string, maxLength = DEFAULT_MAX_LENGTH): str
     }
     const trimmed = cleaned.trim()
     const limit = Number.isSafeInteger(maxLength) && maxLength > 0 ? maxLength : DEFAULT_MAX_LENGTH
-    return trimmed.length > limit ? trimmed.slice(0, limit) : trimmed
+    const chars = Array.from(trimmed)
+    return chars.length > limit ? chars.slice(0, limit).join('') : trimmed
 }

@@ -40,7 +40,16 @@ export function createLockoutTable(options: LockoutTableOptions = {}): LockoutTa
         },
         lock(key: string, lockedUntil: number): void {
             if (!table.has(key) && table.size >= maxEntries) {
-                evictOldestEntry(table)
+                // 已过期的锁不再有保护作用，先清理它们，避免死数据挤掉仍在锁定期内的键
+                const now = Date.now()
+                for (const [entryKey, until] of table) {
+                    if (until <= now) {
+                        table.delete(entryKey)
+                    }
+                }
+                if (table.size >= maxEntries) {
+                    evictOldestEntry(table)
+                }
             }
             table.set(key, lockedUntil)
         },
