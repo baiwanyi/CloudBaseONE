@@ -161,15 +161,15 @@ function checkSharedBoundary() {
 
 /**
  * 规则 4b：运行时包不得含业务符号。
- * 集合名（wx_）、业务配置键（CLOUDBASE_）与业务动作前缀（cloudbase.）都属于业务包，
- * 出现即说明业务语义又下沉回框架层，换项目后会成为死代码。
+ * 业务集合前缀（wx_ / cb_wechat_）、业务配置键（CLOUDBASE_）与业务动作前缀（cloudbase.）
+ * 都属于业务包，出现即说明业务语义又下沉回框架层，换项目后会成为死代码。
  */
 function checkRuntimePurity() {
     const runtimeRoot = path.join(packageRoot, 'packages', 'runtime', 'src')
     if (!existsSync(runtimeRoot)) {
         return ['packages/runtime/src/ 目录不存在']
     }
-    const forbidden = [/wx_/u, /CLOUDBASE_/u, /cloudbase\./u]
+    const forbidden = [/wx_/u, /cb_wechat_/u, /CLOUDBASE_/u, /cloudbase\./u]
     const problems = []
     for (const file of listSourceFiles(runtimeRoot)) {
         const content = readFileSync(file, 'utf8')

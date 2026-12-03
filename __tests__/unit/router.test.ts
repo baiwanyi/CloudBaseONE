@@ -57,19 +57,19 @@ describe('路由表', () => {
 
     it('通配方法注册时任意方法都命中', () => {
         const table = createRouteTable<string>()
-        table.register('*', '/v1/invoke', 'invoke')
-        expect(table.lookup('POST', '/v1/invoke')).toEqual({ hit: { value: 'invoke', params: {} } })
-        expect(table.lookup('GET', '/v1/invoke')).toEqual({ hit: { value: 'invoke', params: {} } })
+        table.register('*', '/items', 'list')
+        expect(table.lookup('POST', '/items')).toEqual({ hit: { value: 'list', params: {} } })
+        expect(table.lookup('GET', '/items')).toEqual({ hit: { value: 'list', params: {} } })
     })
 
     it('通配段匹配剩余路径（含空串与多段）', () => {
         const table = createRouteTable<string>()
-        table.register('*', '/v1/security/ips/*', 'delete-ip')
-        expect(table.lookup('DELETE', '/v1/security/ips/1.2.3.4')).toEqual({
-            hit: { value: 'delete-ip', params: { rest: '1.2.3.4' } },
+        table.register('*', '/items/*', 'remove-item')
+        expect(table.lookup('DELETE', '/items/42')).toEqual({
+            hit: { value: 'remove-item', params: { rest: '42' } },
         })
-        expect(table.lookup('DELETE', '/v1/security/ips/')).toEqual({
-            hit: { value: 'delete-ip', params: { rest: '' } },
+        expect(table.lookup('DELETE', '/items/')).toEqual({
+            hit: { value: 'remove-item', params: { rest: '' } },
         })
     })
 

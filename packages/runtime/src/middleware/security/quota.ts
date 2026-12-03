@@ -1,13 +1,13 @@
 /**
- * 通用分布式配额：四档日额度计数、稀缺档预留与失败回滚，状态全部经注入的存储适配器读写。
- * 复用约定：原子自增、条件自增、插入与删除由调用方注入，本模块只编排配额状态机；
- * 主键派生、时间窗口与错误构造由调用方传入，不绑定任何具体业务集合或错误码。
- * 关键约束：一次逻辑请求只扣一次；upload/publish 走「预留 → 执行 → 回滚」，
+ * 通用分布式配额：按档位日额度计数、稀缺档预留与失败回滚，状态全部经注入的存储适配器读写。
+ * 复用约定：档位取值、稀缺档集合、原子自增与条件自增由调用方注入，本模块只编排配额状态机；
+ * 主键派生、时间窗口与错误构造由调用方传入，不绑定任何具体业务集合、档位名或错误码。
+ * 关键约束：一次逻辑请求只扣一次；稀缺档走「预留 → 执行 → 回滚」，
  * 回滚失败只降级记录，不得把配额错误传播为业务失败。
  */
 
-/** 配额档位 */
-export type QuotaTier = 'read' | 'write' | 'upload' | 'publish'
+/** 配额档位：具体取值由调用方定义 */
+export type QuotaTier = string
 
 /** 配额记录：由存储适配器收窄后返回 */
 export interface QuotaCount {
@@ -29,14 +29,16 @@ export interface QuotaStore {
 }
 
 /** 配额工厂选项 */
-export interface QuotaOptions {
+export interface QuotaOptions<TTier extends string = QuotaTier> {
     readonly store: QuotaStore
-    /** 四档日限额：按调用方身份传入 */
-    readonly limits: Readonly<Record<QuotaTier, number>>
+    /** 各档日限额：按调用方身份传入 */
+    readonly limits: Readonly<Record<TTier, number>>
+    /** 稀缺档：需「预留 → 执行 → 回滚」，由调用方按业务语义声明 */
+    readonly scarceTiers: readonly TTier[]
     /** 主键派生：由业务注入以绑定身份、档位与日期 */
-    readonly quotaId: (tier: QuotaTier, now: number) => string
+    readonly quotaId: (tier: TTier, now: number) => string
     /** 预留记录主键派生：稀缺档使用 */
-    readonly reserveId: (tier: QuotaTier, idempotencyKey: string, now: number) => string
+    readonly reserveId: (tier: TTier, idempotencyKey: string, now: number) => string
     /** 记录过期时间：由业务按日窗口计算 */
     readonly nextDayExpiry: (now: number) => number
     /** 重试等待秒数：由业务按日窗口计算 */
@@ -44,24 +46,22 @@ export interface QuotaOptions {
     /** 超限错误构造器 */
     readonly limited: (retryAfterSeconds: number, message: string) => Error
     /** 无额度文案：按档位生成 */
-    readonly noQuotaMessage: (tier: QuotaTier) => string
+    readonly noQuotaMessage: (tier: TTier) => string
 }
 
 /** 配额能力 */
-export interface QuotaManager {
-    readonly consume: (tier: QuotaTier, idempotencyKey: string | null) => Promise<void>
-    readonly release: (tier: QuotaTier, idempotencyKey: string | null) => Promise<void>
-    readonly readCount: (tier: QuotaTier) => Promise<number>
-}
-
-/** 稀缺档：需预留与回滚 */
-function isScarce(tier: QuotaTier): boolean {
-    return tier === 'upload' || tier === 'publish'
+export interface QuotaManager<TTier extends string = QuotaTier> {
+    readonly consume: (tier: TTier, idempotencyKey: string | null) => Promise<void>
+    readonly release: (tier: TTier, idempotencyKey: string | null) => Promise<void>
+    readonly readCount: (tier: TTier) => Promise<number>
 }
 
 /** 创建配额管理器 */
-export function createQuotaManager(options: QuotaOptions): QuotaManager {
+export function createQuotaManager<TTier extends string = QuotaTier>(
+    options: QuotaOptions<TTier>,
+): QuotaManager<TTier> {
     const { store } = options
+    const scarceTiers = new Set<string>(options.scarceTiers)
 
     async function readCount(id: string): Promise<number> {
         const raw = await store.get(id)
@@ -72,7 +72,7 @@ export function createQuotaManager(options: QuotaOptions): QuotaManager {
         return typeof count === 'number' ? count : 0
     }
 
-    async function consume(tier: QuotaTier, idempotencyKey: string | null): Promise<void> {
+    async function consume(tier: TTier, idempotencyKey: string | null): Promise<void> {
         const limit = options.limits[tier]
         if (limit <= 0) {
             throw options.limited(options.secondsUntilNextDay(Date.now()), options.noQuotaMessage(tier))
@@ -81,7 +81,7 @@ export function createQuotaManager(options: QuotaOptions): QuotaManager {
         const id = options.quotaId(tier, now)
         const expiry = options.nextDayExpiry(now)
 
-        if (!isScarce(tier)) {
+        if (!scarceTiers.has(tier)) {
             await store.inc(id, 'count', 1, { count: 0, expireAt: expiry })
             const count = await readCount(id)
             if (count > limit) {
@@ -114,8 +114,8 @@ export function createQuotaManager(options: QuotaOptions): QuotaManager {
         }
     }
 
-    async function release(tier: QuotaTier, idempotencyKey: string | null): Promise<void> {
-        if (!isScarce(tier) || idempotencyKey === null) {
+    async function release(tier: TTier, idempotencyKey: string | null): Promise<void> {
+        if (!scarceTiers.has(tier) || idempotencyKey === null) {
             return
         }
         const now = Date.now()
@@ -127,6 +127,6 @@ export function createQuotaManager(options: QuotaOptions): QuotaManager {
     return {
         consume,
         release,
-        readCount: (tier: QuotaTier): Promise<number> => readCount(options.quotaId(tier, Date.now())),
+        readCount: (tier: TTier): Promise<number> => readCount(options.quotaId(tier, Date.now())),
     }
 }

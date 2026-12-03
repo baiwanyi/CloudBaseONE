@@ -6,17 +6,10 @@
  * 本模块零依赖、无副作用，可被任意函数内联，不得反向引用任何云函数模块。
  */
 
-/** 包络的 meta 子结构：两项恒定，其余按需出现 */
+/** 包络的 meta 子结构：字段恒定，不随业务增删 */
 export interface EnvelopeMeta {
     readonly attempts: number
     readonly durationMs: number
-    readonly tokenRefreshed?: boolean
-    readonly replayed?: boolean
-    readonly binary?: boolean
-    /** 上游失败分类：链式代理据此写回熔断状态 */
-    readonly upstreamKind?: string
-    /** 上游微信错误码：链式代理据此判定熔断档位 */
-    readonly upstreamErrcode?: number | null
 }
 
 /** 包络的 error 子结构：errcode 为 null 表示网络层失败 */
