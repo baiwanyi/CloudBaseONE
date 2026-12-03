@@ -26,8 +26,13 @@ export interface FunctionConfig {
     readonly runtime: string
     /** 触发声明，非空数组；含 http 即构建为 Web 函数 */
     readonly triggers: readonly FunctionTrigger[]
-    /** 该函数实际读取的环境变量；不需要时写空数组 */
+    /** 该函数实际读取的必填环境变量；缺失会中止构建，不需要时写空数组 */
     readonly envKeys: readonly string[]
+    /**
+     * 该函数读取但允许缺省的环境变量：`.env` 未配置时跳过注入，不会中止构建。
+     * 函数内必须自行处理缺省（读不到即走默认值），不得假设一定存在。
+     */
+    readonly optionalEnvKeys?: readonly string[]
     /**
      * 同步策略：`required` 表示消费方项目必须携带（如 health），`optional` 由消费方按需选择；
      * 缺省按 `optional` 处理，避免新增函数被强制同步。

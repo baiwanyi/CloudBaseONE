@@ -12,7 +12,9 @@
                 "CLOUDBASE_REGION",
                 "CLOUDBASE_ENV_ID",
                 "CLOUDBASE_APIKEY",
-                "CLOUDBASE_MASTER_KEY",
+                "CLOUDBASE_MASTER_KEY"
+            ],
+            "optionalEnvKeys": [
                 "CLOUDBASE_MASTER_KEY_NEXT",
                 "CLOUDBASE_CLIENT_IP_FIELD",
                 "CLOUDBASE_SECRET_ID",
@@ -28,7 +30,8 @@
             "timeout": 60,
             "memorySize": 1024,
             "runtime": "Nodejs24.11",
-            "envKeys": [
+            "envKeys": [],
+            "optionalEnvKeys": [
                 "CLOUDBASE_MASTER_KEY",
                 "CLOUDBASE_MASTER_KEY_NEXT"
             ]

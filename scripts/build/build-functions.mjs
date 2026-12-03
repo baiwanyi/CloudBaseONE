@@ -162,17 +162,23 @@ for (const functionName of functionNames) {
 
     // 配置即代码：timeout / memorySize / runtime / triggers / envKeys 全部来自函数目录
     const functionConfig = functionConfigs.get(functionName)
-    const envTemplate = Object.fromEntries(functionConfig.envKeys.map((key) => [key, `{{env.${key}}}`]))
-    // 配置展开必须完整：残留模板会把字面量带进产物，导致函数启动即配置非法。
-    const { values: expandedEnvVariables, unresolvedKeys } = buildFunctionEnvVariables(
+    const allEnvKeys = [...functionConfig.envKeys, ...functionConfig.optionalEnvKeys]
+    const envTemplate = Object.fromEntries(allEnvKeys.map((key) => [key, `{{env.${key}}}`]))
+    // 必填键展开必须完整：残留模板会把字面量带进产物，导致函数启动即配置非法；
+    // 可选键未配置时跳过注入，函数内走缺省值
+    const { values: expandedEnvVariables, unresolvedKeys, skippedKeys } = buildFunctionEnvVariables(
         envTemplate,
-        functionConfig.envKeys,
+        allEnvKeys,
         expandEnv,
+        functionConfig.optionalEnvKeys,
     )
     if (unresolvedKeys.length > 0) {
         throw new Error(
             `[build] ${functionName}/ 存在未展开的环境变量模板：${unresolvedKeys.join('、')}；请在 .env 中补齐后重试`,
         )
+    }
+    if (skippedKeys.length > 0) {
+        log(`[build] ${functionName}/ 可选环境变量未配置，已跳过注入：${skippedKeys.join('、')}`)
     }
 
     // CLI 3.9.5 通过 cloudbaserc.json 的 envVariables 部署会触发平台「保留环境变量不可修改」错误，

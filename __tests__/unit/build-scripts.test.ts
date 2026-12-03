@@ -2,13 +2,19 @@
  * 构建脚本纯函数测试：覆盖环境变量解析、模板展开与必填键校验，防止空值放行回归。
  * 复用约定：被测模块是 scripts/build/lib 下的 ESM .mjs 纯函数，不读真实 .env、不调用 CLI；
  * 用 createRequire 加载避免 TS 对无声明 .mjs 的静态解析报错。
- * 关键约束：空串与纯空白必须视为未配置并保留模板，必填键任一为空即被 findMissingRequiredKeys 捕获。
+ * 关键约束：空串与纯空白必须视为未配置并保留模板，必填键任一为空即被 findMissingRequiredKeys 捕获；
+ * 可选键未配置时进入 skippedKeys，不得与必填键一起判为未解析。
  */
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 
 type EnvConfig = {
-    buildFunctionEnvVariables: (template: Record<string, string>, allowList: readonly string[] | undefined, expand: (value: string) => string) => { values: Record<string, string>, unresolvedKeys: string[] }
+    buildFunctionEnvVariables: (
+        template: Record<string, string>,
+        allowList: readonly string[] | undefined,
+        expand: (value: string) => string,
+        optionalKeys?: readonly string[],
+    ) => { values: Record<string, string>, unresolvedKeys: string[], skippedKeys: string[] }
     createEnvExpander: (values: Record<string, string>) => (value: string) => string
     findMissingRequiredKeys: (values: Record<string, string>) => string[]
     parseEnvValue: (raw: string) => string
@@ -89,5 +95,43 @@ describe('buildFunctionEnvVariables', () => {
     it('报告未解析的模板键', () => {
         const { unresolvedKeys } = envConfig.buildFunctionEnvVariables(template, undefined, expand)
         expect(unresolvedKeys).toEqual(['CLOUDBASE_MASTER_KEY'])
+    })
+
+    it('可选键未配置时跳过注入且不计入未解析', () => {
+        const { values, unresolvedKeys, skippedKeys } = envConfig.buildFunctionEnvVariables(
+            template,
+            undefined,
+            expand,
+            ['CLOUDBASE_MASTER_KEY'],
+        )
+        expect(values).toEqual({ CLOUDBASE_APIKEY: 'key' })
+        expect(unresolvedKeys).toEqual([])
+        expect(skippedKeys).toEqual(['CLOUDBASE_MASTER_KEY'])
+    })
+
+    it('可选键已配置时正常注入', () => {
+        const configured = envConfig.createEnvExpander({
+            CLOUDBASE_APIKEY: 'key',
+            CLOUDBASE_MASTER_KEY: 'master',
+        })
+        const { values, skippedKeys } = envConfig.buildFunctionEnvVariables(
+            template,
+            undefined,
+            configured,
+            ['CLOUDBASE_MASTER_KEY'],
+        )
+        expect(values).toEqual({ CLOUDBASE_APIKEY: 'key', CLOUDBASE_MASTER_KEY: 'master' })
+        expect(skippedKeys).toEqual([])
+    })
+
+    it('必填键即使列在可选集合外仍报未解析', () => {
+        const { unresolvedKeys, skippedKeys } = envConfig.buildFunctionEnvVariables(
+            template,
+            undefined,
+            expand,
+            ['CLOUDBASE_APIKEY'],
+        )
+        expect(unresolvedKeys).toEqual(['CLOUDBASE_MASTER_KEY'])
+        expect(skippedKeys).toEqual([])
     })
 })

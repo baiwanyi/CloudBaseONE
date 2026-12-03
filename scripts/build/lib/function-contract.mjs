@@ -11,7 +11,7 @@ import { loadFunctionConfig } from './function-config.mjs'
 /**
  * 收集全部函数的对外契约。
  * @param {string} root 项目根目录（含 cloudfunctions/ 与 packages/）
- * @returns {Array<{ name: string, kind: 'http' | 'event', route: string | null, timeout: number, memorySize: number, runtime: string, envKeys: string[] }>}
+ * @returns {Array<{ name: string, kind: 'http' | 'event', route: string | null, timeout: number, memorySize: number, runtime: string, envKeys: string[], optionalEnvKeys: string[] }>}
  */
 export function collectFunctionContracts(root) {
     const functionsRoot = path.join(root, 'cloudfunctions')
@@ -30,6 +30,7 @@ export function collectFunctionContracts(root) {
             memorySize: config.memorySize,
             runtime: config.runtime,
             envKeys: [...config.envKeys],
+            optionalEnvKeys: [...config.optionalEnvKeys],
         }
     })
 }

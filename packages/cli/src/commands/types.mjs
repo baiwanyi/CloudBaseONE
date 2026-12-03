@@ -40,6 +40,7 @@ export interface FunctionDescriptor {
     readonly memorySize: number
     readonly runtime: string
     readonly envKeys: readonly string[]
+    readonly optionalEnvKeys: readonly string[]
 }
 
 /** 全部函数契约（与 endpoints.json 同源） */

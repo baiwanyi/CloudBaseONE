@@ -53,19 +53,34 @@ export function findMissingRequiredKeys(values) {
 
 /**
  * 构造函数级环境变量：按函数白名单裁剪后展开。
+ * 可选键未配置时跳过注入（由函数内走缺省值），必填键未配置计入 unresolvedKeys 供调用方中止构建。
  * @param {Record<string, string>} envTemplate 形如 { KEY: '{{env.KEY}}' } 的模板
  * @param {readonly string[] | undefined} allowList 函数级白名单，undefined 表示全部
  * @param {(value: string) => string} expand 模板展开器
- * @returns {{ values: Record<string, string>, unresolvedKeys: string[] }}
+ * @param {readonly string[]} optionalKeys 允许缺省的键，未配置时不注入也不报错
+ * @returns {{ values: Record<string, string>, unresolvedKeys: string[], skippedKeys: string[] }}
  */
-export function buildFunctionEnvVariables(envTemplate, allowList, expand) {
-    const values = Object.fromEntries(
-        Object.entries(envTemplate)
-            .filter(([key]) => allowList === undefined || allowList.includes(key))
-            .map(([key, value]) => [key, expand(value)]),
-    )
-    const unresolvedKeys = Object.keys(values).filter((key) => values[key].includes('{{env.'))
-    return { values, unresolvedKeys }
+export function buildFunctionEnvVariables(envTemplate, allowList, expand, optionalKeys = []) {
+    const optional = new Set(optionalKeys)
+    const values = {}
+    const unresolvedKeys = []
+    const skippedKeys = []
+    for (const [key, value] of Object.entries(envTemplate)) {
+        if (allowList !== undefined && !allowList.includes(key)) {
+            continue
+        }
+        const expanded = expand(value)
+        if (expanded.includes('{{env.')) {
+            if (optional.has(key)) {
+                skippedKeys.push(key)
+            } else {
+                unresolvedKeys.push(key)
+            }
+            continue
+        }
+        values[key] = expanded
+    }
+    return { values, unresolvedKeys, skippedKeys }
 }
 
 /**
