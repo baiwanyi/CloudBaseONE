@@ -13,7 +13,6 @@ import { deviceRoutes } from './routes/auth'
 import { handleInfo } from './routes/info'
 import { initializePlatform } from './routes/init'
 import { issuePairingCodeEvent } from './routes/pairing'
-import { proxyRoutes } from './routes/proxy'
 import { defineFunction, type RouteContext, type RouteDefinition } from '../../packages/runtime/src/core'
 import { type DispatchResult, type HttpResponse, createRequestId } from '../../packages/runtime/src/middleware'
 import { failEnvelope } from '../../packages/runtime/src/shared/envelope'
@@ -65,7 +64,6 @@ async function handleRoot(ctx: RouteContext<RouteScope>): Promise<DispatchResult
 /** 路由汇总：设备鉴权（6 条）+ 云开发信息 + 根路径（配对码兼容） */
 const routes: readonly RouteDefinition<RouteScope, RoutePayload<unknown>>[] = [
     ...deviceRoutes,
-    ...proxyRoutes,
     {
         method: '*',
         path: '/info',

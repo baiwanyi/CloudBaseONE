@@ -51,8 +51,8 @@ export function normalizeHeaders(headers: Record<string, string | undefined> | u
 
 /**
  * 剥掉路径前缀。
- * 只识别 `${prefix}/` 形式：`/wechat` 本身不剥，`/wechat/a` 剥为 `/a`，`/wechat/` 剥为 `/`。
- * 该语义与常见网关的挂载路径一致，避免把业务路径 `/wechatx` 误判为挂载路径。
+ * 只识别 `${prefix}/` 形式：`/cloudbase` 本身不剥，`/cloudbase/a` 剥为 `/a`，`/cloudbase/` 剥为 `/`。
+ * 该语义与常见网关的挂载路径一致，避免把业务路径 `/cloudbasex` 误判为挂载路径。
  */
 export function stripPathPrefix(path: string, prefix: string): string {
     if (prefix.length === 0) {

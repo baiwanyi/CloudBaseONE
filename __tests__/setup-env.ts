@@ -7,6 +7,3 @@
 
 process.env['CLOUDBASE_ENV_ID'] ??= 'test-env'
 process.env['CLOUDBASE_MASTER_KEY'] ??= Buffer.alloc(32, 7).toString('base64')
-process.env['CLOUDBASE_INTERNAL_SECRET'] ??= 'test-internal-secret-32-bytes-minimum'
-process.env['CLOUDBASE_TICKET_TTL_MS'] ??= '30000'
-process.env['WECHAT_GATEWAY_ORIGIN'] ??= 'https://test-env.service.tcloudbase.com'

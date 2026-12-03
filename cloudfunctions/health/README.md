@@ -23,7 +23,6 @@
     "serverTime": 1796053012424,
     "windowSeconds": 300,
     "apiVersion": "v1",
-    "actionCount": 57,
     "isConfigReady": true
   },
   "error": null,
@@ -36,11 +35,9 @@
 
 ## 约束
 
-- 只回显上述五项数据与请求标识，**不读取也不回显**密钥、环境 ID、数据库信息与请求体。
+- 只回显上述四项数据与请求标识，**不读取也不回显**密钥、环境 ID、数据库信息与请求体。
 - **不引用任何其它云函数模块**：契约版本取自 `packages/runtime/src/shared/contract.ts`，配置判定由本目录 `lib/config.ts`
-  调用通用 `packages/runtime/src/shared/env-probe.ts` 完成（必填项仅主密钥形状；轮换密钥填写时一并校验，签名窗口可选、非法值按默认处理且不计入缺失），
-  动作数量取自构建期生成的 `packages/wechat-auth/src/action-manifest.ts` 快照。因此 `isConfigReady` 表达的是
-  「平台配置是否就绪」，不等同于业务参数的完整校验。
+  调用通用 `packages/runtime/src/shared/env-probe.ts` 完成（必填项仅主密钥形状；轮换密钥填写时一并校验，签名窗口可选、非法值按默认处理且不计入缺失）。
+  因此 `isConfigReady` 表达的是「平台配置是否就绪」，不等同于业务参数的完整校验。
 - 配置读取收口在本目录 `lib/config.ts`，入口与其它模块不直接读 `process.env`。
 - 请求日志使用 `packages/runtime/src/shared/request-log.ts` 的结构化单行输出，不落库。
-- 完整动作清单（含方法）可读 `packages/wechat-auth/src/action-manifest.ts`，或调用 `/v1/actions` 自省端点。

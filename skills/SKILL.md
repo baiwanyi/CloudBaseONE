@@ -40,7 +40,7 @@ cloudbase/
 |---|---|---|
 | 模板目录 | kebab-case，与 `registry.json` 的 `id` 完全一致 | `event-function`、`http-function` |
 | 模板 id | 同上，且全局唯一 | `event-function` |
-| 生成后的函数名 | 小写字母开头，仅字母数字与连字符 | `wechat`、`image-proxy` |
+| 生成后的函数名 | 小写字母开头，仅字母数字与连字符 | `health`、`image-proxy` |
 
 模板不再放在 `cloudfunctions/` 下：该目录的每个子目录都会被构建与部署，模板混入会被误发布。
 

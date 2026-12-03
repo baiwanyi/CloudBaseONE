@@ -12,12 +12,11 @@ import { failEnvelope, internalEnvelope, okEnvelope, type Envelope, type Envelop
 /** 健康检查作用域：复用中间件公共字段 */
 export type HealthScope = RequestScopeBase
 
-/** 健康检查对外数据形状：固定五项，新增字段须同步 api 契约说明 */
+/** 健康检查对外数据形状：固定四项，新增字段须同步 api 契约说明 */
 export interface HealthData {
     readonly serverTime: number
     readonly windowSeconds: number
     readonly apiVersion: string
-    readonly actionCount: number
     readonly isConfigReady: boolean
 }
 

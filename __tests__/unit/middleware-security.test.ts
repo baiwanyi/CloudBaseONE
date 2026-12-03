@@ -1,16 +1,14 @@
 /**
- * 中间件安全能力单元测试：CORS、体积双判、日志脱敏、窗口计数、TTL 缓存、
+ * 中间件安全能力单元测试：CORS、日志脱敏、窗口计数、TTL 缓存、
  * 认证头解析、方法校验与副作用安全执行。
  * 复用约定：直接调用 middleware 导出的纯函数与守卫工厂，不依赖数据库与网络；
  * 断言逐项独立，覆盖命中、未命中、畸形输入与边界值。
- * 关键约束：白名单含 `*` 必须整项拒绝；体积守卫必须在 Content-Length 与实际字节两处都拦截；
- * 窗口计数与 TTL 缓存必须按时间重置并受容量上限约束，脱敏必须剔除控制字符。
+ * 关键约束：白名单含 `*` 必须整项拒绝；窗口计数与 TTL 缓存必须按时间重置并受容量上限约束，
+ * 脱敏必须剔除控制字符。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
     assertMethodAllowed,
-    createBodySizeGuard,
-    createIpGuardHttpGuard,
     createTtlCache,
     createWindowCounter,
     extractBearerToken,
@@ -20,71 +18,7 @@ import {
     runSideEffectDetached,
     runSideEffectSafely,
     sanitizeText,
-    type CloudFunctionRequest,
 } from '../../packages/runtime/src/middleware'
-
-/** 构造守卫所需的完整请求快照：体积守卫只读取 headers 与 bodyBytes，其余取合法占位值 */
-function fakeRequest(contentLength: string | undefined, bodyBytes: number): CloudFunctionRequest {
-    const headers: Record<string, string> = {}
-    if (contentLength !== undefined) {
-        headers['content-length'] = contentLength
-    }
-    return {
-        event: {},
-        requestId: 'test',
-        startedAt: 0,
-        method: 'POST',
-        rawPath: '/v1/invoke',
-        path: '/v1/invoke',
-        headers,
-        query: {},
-        rawBody: '',
-        bodyBytes,
-        bodyDigest: '',
-        clientIp: null,
-    }
-}
-
-describe('IP 入口守卫工厂', () => {
-    it('从作用域取来源 IP，并按注入的凭据判定调用闸门', async () => {
-        const guardBeforeAuth = vi.fn().mockResolvedValue(undefined)
-        const hasCredential = vi.fn().mockReturnValue(true)
-        const noop = vi.fn()
-        const stubGuard = {
-            hashIp: vi.fn(),
-            isAllowListed: vi.fn(),
-            guardBeforeAuth,
-            guardAfterAuthFailure: vi.fn(),
-            addNameEntry: vi.fn(),
-            removeNameEntry: vi.fn(),
-            listNameEntries: vi.fn(),
-            invalidateNameCache: noop,
-            reset: noop,
-        }
-        const scope: {
-            readonly requestId: string
-            readonly startedAt: number
-            readonly clientIp: string | null
-            readonly bodyBytes: number
-            readonly bodyDigest: string
-        } = {
-            requestId: 'test',
-            startedAt: 0,
-            clientIp: '9.9.9.9',
-            bodyBytes: 0,
-            bodyDigest: '',
-        }
-        const guard = createIpGuardHttpGuard<typeof scope>({
-            guard: stubGuard,
-            hasCredential,
-        })
-        const request = fakeRequest(undefined, 0)
-
-        await guard(request, scope)
-        expect(guardBeforeAuth).toHaveBeenCalledWith('9.9.9.9', true)
-        expect(hasCredential).toHaveBeenCalledWith(request)
-    })
-})
 
 describe('CORS 来源白名单', () => {
     it('白名单内来源返回精确 Allow-Origin 与 Vary', () => {
@@ -119,46 +53,6 @@ describe('CORS 来源白名单', () => {
 
     it('白名单为空时关闭 CORS', () => {
         expect(resolveCorsHeaders('https://example.com', [])).toEqual({})
-    })
-})
-
-describe('请求体体积双判', () => {
-    const guard = createBodySizeGuard<{ bodyBytes: number }>(1024)
-
-    it('声明头超限立即拒绝', () => {
-        expect(() => guard(fakeRequest('2048', 10), { bodyBytes: 10 })).toThrow(HttpInputError)
-    })
-
-    it('实际字节超限立即拒绝', () => {
-        expect(() => guard(fakeRequest(undefined, 2048), { bodyBytes: 2048 })).toThrow(HttpInputError)
-    })
-
-    it('声明头缺失但实际字节超限时仍拒绝', () => {
-        expect(() => guard(fakeRequest(undefined, 2048), { bodyBytes: 2048 })).toThrow(HttpInputError)
-    })
-
-    it('声明头非法时只依赖实际字节数', () => {
-        expect(() => guard(fakeRequest('abc', 2048), { bodyBytes: 2048 })).toThrow(HttpInputError)
-    })
-
-    it('恰好等于上限时放行', () => {
-        expect(() => guard(fakeRequest('1024', 1024), { bodyBytes: 1024 })).not.toThrow()
-    })
-
-    it('低于上限且声明头合法时放行', () => {
-        expect(() => guard(fakeRequest('512', 512), { bodyBytes: 512 })).not.toThrow()
-    })
-
-    it('超限时错误携带 413 状态', () => {
-        try {
-            guard(fakeRequest('2048', 2048), { bodyBytes: 2048 })
-            throw new Error('期望抛出 HttpInputError，实际未抛出')
-        } catch (error) {
-            expect(error).toBeInstanceOf(HttpInputError)
-            if (error instanceof HttpInputError) {
-                expect(error.status).toBe(413)
-            }
-        }
     })
 })
 

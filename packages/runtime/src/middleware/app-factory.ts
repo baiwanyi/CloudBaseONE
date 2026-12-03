@@ -38,7 +38,7 @@ export interface HttpFunctionOptions<TScope extends RequestScopeBase, TPayload> 
     readonly normalizeError: (error: unknown, scope: TScope) => DispatchResult<TPayload>
     /** 前置守卫：按声明顺序在分发之前执行 */
     readonly guards?: readonly HttpGuard<TScope>[]
-    /** 挂载路径前缀（如 /wechat），匹配前剥掉；缺省不剥 */
+    /** 挂载路径前缀（如 /cloudbase），匹配前剥掉；缺省不剥 */
     readonly pathPrefix?: string
     /** 整套安全响应头覆盖项，缺省 DEFAULT_SECURITY_HEADERS */
     readonly securityHeaders?: Readonly<Record<string, string>>

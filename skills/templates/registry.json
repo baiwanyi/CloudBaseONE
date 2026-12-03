@@ -96,7 +96,7 @@
                     "durationMs",
                     "errorCode"
                 ],
-                "escalation": "需要审计与落库时改为先入队后批量刷出（参考 cloudfunctions/wechat/lib/logger.ts）"
+                "escalation": "需要审计与落库时改为先入队后批量刷出，落库能力由业务函数自行实现"
             },
             "example": {
                 "summary": "心跳接口 GET /ping",

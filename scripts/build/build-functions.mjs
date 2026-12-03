@@ -7,12 +7,12 @@
  * 依赖策略：Node 22+ 运行时不再支持云端安装依赖（CLI 3.9 帮助明示 installDependency 会被忽略），
  * 因此构建期必须把生产依赖 dereference 后打进包内，并把 installDependency 固定为 false。
  *
- * 复用约定：依赖闭包、目录治理、env 解析与动作快照分别落在 scripts/build/lib/ 下，
+ * 复用约定：依赖闭包、目录治理与环境解析分别落在 scripts/build/lib/ 下，
  * 本文件只保留「扫描函数 → 构建 → 写配置」主流程，便于单测与复用。
  * 关键约束：包内函数按 .env 的 CLOUDBASE_FUNCTIONS 白名单选择（required 始终构建），
  * 消费端 cloudfunctions/ 自建函数全部参与，与包内同名即报错；产物统一落在消费端 .cloudbase/；
  * .env 与依赖清单以消费方项目根为基准（CBF_ROOT 优先，否则 cwd）；
- * 动作数量快照写回包内 packages/wechat-auth/src/；SDK 因 createRequire(import.meta.url) 无法内联，保持 external，
+ * SDK 因 createRequire(import.meta.url) 无法内联，保持 external，
  * 由依赖闭包补依赖树；配置出现未展开的 {{env.*}} 模板即判定构建失败；同名依赖解析到不同真实路径直接失败；
  * 配置一律以 process.env 赋值注入产物 banner，cloudbaserc.json 不带 envVariables
  * （CLI 3.9.5 经该字段部署会触发平台保留环境变量校验），真实密钥只在 .env 与产物中，不进版本库。
@@ -23,7 +23,6 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { generateActionManifest } from './lib/action-manifest.mjs'
 import { collectDependencyClosure, materializeDependencies, measureGzip } from './lib/dependencies.mjs'
 import { resetDistDirectory } from './lib/dist-utils.mjs'
 import {
@@ -151,7 +150,6 @@ if (missingRequiredKeys.length > 0) {
 }
 
 resetDistDirectory(projectRoot, distRoot)
-await generateActionManifest({ functionsRoot, projectRoot: packageRoot, rootRequire, log })
 
 for (const functionName of functionNames) {
     const deployDir = path.join(distRoot, functionName)

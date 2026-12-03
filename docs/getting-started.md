@@ -27,7 +27,6 @@ pnpm --dir cloudbase run test:integration   # 集成测试（需 CLOUDBASE_TEST_
 
 | 产物 | 压缩前 | 压缩后 | gzip（仅报告） |
 |------|--------|--------|------|
-| `wechat/index.js` | 384.6 KiB | 308.7 KiB | 78.2 KiB |
 | `health/index.js` | 18.0 KiB | 10.7 KiB | 4.0 KiB |
 | `health/server.js` | 20.3 KiB | 11.9 KiB | 4.4 KiB |
 

@@ -21,7 +21,6 @@ import { API_VERSION } from '../../packages/runtime/src/shared/contract'
 import { internalEnvelope } from '../../packages/runtime/src/shared/envelope'
 import { createEnvelopeNormalizer, type NormalizedFailure } from '../../packages/runtime/src/shared/error-normalizer'
 import { createConsoleRequestLogger } from '../../packages/runtime/src/shared/request-log'
-import { ACTION_COUNT } from '../../packages/wechat-auth/src/action-manifest'
 
 /** 请求日志记录器：结构化单行输出，不落库 */
 const logRequest = createConsoleRequestLogger('health')
@@ -33,8 +32,6 @@ function readHealthData(): HealthData {
         serverTime: Date.now(),
         windowSeconds: probe.signatureWindowSeconds,
         apiVersion: API_VERSION,
-        // 动作数量取自构建期快照，不在运行期 import wechat 的动作表
-        actionCount: ACTION_COUNT,
         isConfigReady: probe.ready,
     }
 }

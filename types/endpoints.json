@@ -17,10 +17,7 @@
                 "CLOUDBASE_CLIENT_IP_FIELD",
                 "CLOUDBASE_SECRET_ID",
                 "CLOUDBASE_SECRET_KEY",
-                "CLOUDBASE_SECRET_TOKEN",
-                "CLOUDBASE_INTERNAL_SECRET",
-                "CLOUDBASE_TICKET_TTL_MS",
-                "WECHAT_GATEWAY_ORIGIN"
+                "CLOUDBASE_SECRET_TOKEN"
             ]
         },
         {
@@ -34,24 +31,6 @@
             "envKeys": [
                 "CLOUDBASE_MASTER_KEY",
                 "CLOUDBASE_MASTER_KEY_NEXT"
-            ]
-        },
-        {
-            "name": "wechat",
-            "kind": "http",
-            "sync": "optional",
-            "route": "/wechat",
-            "timeout": 60,
-            "memorySize": 1024,
-            "runtime": "Nodejs24.11",
-            "envKeys": [
-                "CLOUDBASE_REGION",
-                "CLOUDBASE_ENV_ID",
-                "CLOUDBASE_APIKEY",
-                "CLOUDBASE_MASTER_KEY",
-                "CLOUDBASE_MASTER_KEY_NEXT",
-                "CLOUDBASE_INTERNAL_SECRET",
-                "CLOUDBASE_TICKET_TTL_MS"
             ]
         }
     ]

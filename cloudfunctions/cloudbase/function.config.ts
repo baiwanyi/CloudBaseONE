@@ -21,9 +21,6 @@ export default defineFunctionConfig({
         'CLOUDBASE_SECRET_ID',
         'CLOUDBASE_SECRET_KEY',
         'CLOUDBASE_SECRET_TOKEN',
-        'CLOUDBASE_INTERNAL_SECRET',
-        'CLOUDBASE_TICKET_TTL_MS',
-        'WECHAT_GATEWAY_ORIGIN',
     ],
     sync: 'optional',
 })

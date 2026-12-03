@@ -8,10 +8,6 @@
         "health": {
             "indexGzipBytes": 5125,
             "serverGzipBytes": 5663
-        },
-        "wechat": {
-            "indexGzipBytes": 88938,
-            "serverGzipBytes": 89672
         }
     }
 }

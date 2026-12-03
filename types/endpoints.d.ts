@@ -4,10 +4,10 @@
  */
 
 /** 已部署的函数名 */
-export type FunctionName = 'cloudbase' | 'health' | 'wechat'
+export type FunctionName = 'cloudbase' | 'health'
 
 /** 对外 HTTP 挂载路径（event 形态不占用路径） */
-export type HttpRoute = '/cloudbase' | '/health' | '/wechat'
+export type HttpRoute = '/cloudbase' | '/health'
 
 /** 单个函数的对外契约 */
 export interface FunctionDescriptor {
