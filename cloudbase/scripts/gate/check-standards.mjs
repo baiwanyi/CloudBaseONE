@@ -190,7 +190,8 @@ function checkContractDrift() {
         return ['types/endpoints.json 不存在：请运行 cbf types 生成']
     }
     const expected = `${JSON.stringify({ functions: collectFunctionContracts(projectRoot) }, null, 4)}\n`
-    const actual = readFileSync(contractPath, 'utf8')
+    // 比对前归一换行：Windows 检出会把契约文件转成 CRLF，与生成器的 LF 不一致会误报漂移
+    const actual = readFileSync(contractPath, 'utf8').replace(/\r\n/gu, '\n')
     return expected === actual ? [] : ['types/endpoints.json 与 function.config.ts 不一致：请重新运行 cbf types']
 }
 
