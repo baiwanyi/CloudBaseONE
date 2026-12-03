@@ -69,6 +69,13 @@ describe('cbf 命令入口', () => {
         expect(result.stdout).toContain('生成端点契约')
     })
 
+    it('命令级 --help 只打印用法，不执行命令', () => {
+        const result = runCli(['build', '--help'])
+        expect(result.status).toBe(0)
+        expect(result.stdout).toContain('用法：cbf build')
+        expect(result.stdout).not.toContain('[build]')
+    })
+
     it('invoke 缺少 --event 时以 2 退出', () => {
         const result = runCli(['invoke', 'health'])
         expect(result.status).toBe(2)

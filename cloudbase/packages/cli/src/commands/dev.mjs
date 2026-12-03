@@ -5,7 +5,7 @@
  * 关键约束：`dev` 只暴露声明了 http 触发的函数，event 形态须用 `invoke`；
  * 端口被占用自动顺延（最多 20 次）并打印实际端口；两者都必须先注入 `.env`。
  */
-import { existsSync, readFileSync, readdirSync, watch } from 'node:fs'
+import { existsSync, readFileSync, watch } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -14,6 +14,7 @@ import { loadFunctionMain, loadRuntimeServer } from '../lib/bundle.mjs'
 import { log, logError } from '../lib/context.mjs'
 import { injectProjectEnv } from '../lib/env-inject.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
+import { listFunctionNames } from '../lib/functions.mjs'
 
 /** 默认端口与占用时的顺延次数上限 */
 const DEFAULT_PORT = 3000
@@ -51,16 +52,6 @@ function listenWithFallback(server, startPort) {
         }
         tryListen(startPort)
     })
-}
-
-/** 列出参与构建的函数目录名 */
-function listFunctionNames(root, only) {
-    const functionsRoot = path.join(root, 'cloudfunctions')
-    return readdirSync(functionsRoot, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && !entry.name.startsWith('_') && !entry.name.startsWith('.'))
-        .map((entry) => entry.name)
-        .filter((name) => only === null || name === only)
-        .sort()
 }
 
 /** 本地多函数网关 */
@@ -117,6 +108,8 @@ export const dev = {
         await loadRoutes()
 
         async function handleRequest(request, response) {
+            const startedAt = Date.now()
+            const method = request.method ?? 'GET'
             const rawUrl = request.url === undefined || request.url === '' ? '/' : request.url
             const pathname = rawUrl.split('?')[0] ?? '/'
             const route = httpRoutes
@@ -129,11 +122,17 @@ export const dev = {
                     ok: false,
                     error: { code: 'NOT_FOUND', message: `本地网关未匹配到函数路由：${pathname}` },
                 }))
+                log(ctx, `[dev] ${method} ${pathname} → 404 未匹配（${String(Date.now() - startedAt)}ms）`)
                 return
             }
             try {
                 const event = await runtime.toHttpEvent(request)
-                runtime.writeResponse(response, await route.main(event))
+                const result = await route.main(event)
+                runtime.writeResponse(response, result)
+                log(
+                    ctx,
+                    `[dev] ${event.httpMethod} ${pathname} → ${route.name} ${String(result.statusCode)}（${String(Date.now() - startedAt)}ms）`,
+                )
             } catch (error) {
                 if (response.destroyed || response.writableEnded) {
                     return
@@ -147,6 +146,7 @@ export const dev = {
                         message: error instanceof Error ? error.message : String(error),
                     },
                 }))
+                log(ctx, `[dev] ${method} ${pathname} → 500 适配层异常（${String(Date.now() - startedAt)}ms）`)
             }
         }
 

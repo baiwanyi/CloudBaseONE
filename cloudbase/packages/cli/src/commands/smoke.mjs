@@ -1,0 +1,149 @@
+/**
+ * 本地冒烟：进程内加载每个函数并调用一次探针事件，校验响应未 5xx、包络六字段齐全、安全响应头齐备。
+ * 复用约定：加载复用 bundle.mjs、环境注入复用 env-inject、形态判定复用 function-config——
+ * 与 dev / build 同一套口径，冒烟结果才具备发布前参考价值。
+ * 关键约束：只验证「服务可达且形状正确」，不校验业务数据（那属于集成测试）；
+ * 4xx 视为通过（鉴权失败、路由不存在都是正常的服务响应），5xx 与包络缺失才失败。
+ */
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { readValue } from '../lib/args.mjs'
+import { loadFunctionMain } from '../lib/bundle.mjs'
+import { emit, log } from '../lib/context.mjs'
+import { injectProjectEnv } from '../lib/env-inject.mjs'
+import { CliError, EXIT } from '../lib/errors.mjs'
+import { listFunctionNames } from '../lib/functions.mjs'
+
+/** 必须存在的安全响应头（与运行时默认集合一致，比较时忽略大小写） */
+const REQUIRED_HEADERS = [
+    'x-content-type-options',
+    'x-frame-options',
+    'referrer-policy',
+    'cache-control',
+    'content-security-policy',
+]
+
+/** 六字段包络 */
+const ENVELOPE_FIELDS = ['ok', 'requestId', 'action', 'data', 'error', 'meta']
+
+/**
+ * 构造探针事件：http 形态打到其挂载路径，event 形态走根路径。
+ * @param {{ isWeb: boolean, routePath: string | null }} config 函数配置
+ */
+function buildProbeEvent(config) {
+    return { httpMethod: 'GET', path: config.isWeb ? config.routePath : '/', headers: {} }
+}
+
+/**
+ * 校验响应形状。
+ * @param {unknown} response 函数返回的 HttpResponse
+ * @returns {{ statusCode: number | null, problems: string[] }}
+ */
+function assessResponse(response) {
+    if (response === null || typeof response !== 'object') {
+        return { statusCode: null, problems: ['响应不是对象'] }
+    }
+    const problems = []
+    const statusCode = typeof response.statusCode === 'number' ? response.statusCode : null
+    if (statusCode === null) {
+        problems.push('缺少 statusCode')
+    } else if (statusCode >= 500) {
+        problems.push(`状态码 ${String(statusCode)} 属于服务端错误`)
+    }
+
+    const headers = typeof response.headers === 'object' && response.headers !== null ? response.headers : {}
+    const headerNames = Object.keys(headers).map((key) => key.toLowerCase())
+    const missingHeaders = REQUIRED_HEADERS.filter((name) => !headerNames.includes(name))
+    if (missingHeaders.length > 0) {
+        problems.push(`缺少安全响应头：${missingHeaders.join('、')}`)
+    }
+
+    let payload = null
+    try {
+        payload = JSON.parse(response.body)
+    } catch {
+        problems.push('响应体不是合法 JSON')
+    }
+    if (payload !== null && typeof payload === 'object') {
+        const missingFields = ENVELOPE_FIELDS.filter((field) => !(field in payload))
+        if (missingFields.length > 0) {
+            problems.push(`包络缺少字段：${missingFields.join('、')}`)
+        }
+    }
+    return { statusCode, problems }
+}
+
+/** 本地冒烟 */
+export const smoke = {
+    summary: '本地冒烟：进程内调用每个函数，校验状态码、包络与安全响应头',
+    async run(ctx, { flags }) {
+        const only = readValue(flags, 'only')
+        const { loadFunctionConfig } = await import(
+            pathToFileURL(path.join(ctx.root, 'scripts', 'build', 'lib', 'function-config.mjs')).href
+        )
+        const injectedKeys = await injectProjectEnv(ctx)
+        const names = listFunctionNames(ctx.root, only)
+        if (names.length === 0) {
+            throw new CliError(
+                only === null ? 'cloudfunctions/ 下没有可冒烟的函数' : `函数不存在：${only}`,
+                EXIT.CONFIG,
+                'E_CONFIG',
+            )
+        }
+        log(ctx, `[smoke] .env 已注入 ${String(injectedKeys)} 个键，开始冒烟 ${String(names.length)} 个函数`)
+
+        const outDir = path.join(ctx.root, '.cbf', 'smoke')
+        const results = []
+        for (const name of names) {
+            const functionDir = path.join(ctx.root, 'cloudfunctions', name)
+            const config = loadFunctionConfig(functionDir, name)
+            const module = await loadFunctionMain(ctx, { functionDir, name, outDir })
+            if (typeof module.main !== 'function') {
+                throw new CliError(`${name}/index.ts 未导出 main 函数`, EXIT.CONFIG, 'E_CONFIG')
+            }
+            const event = buildProbeEvent(config)
+            const base = { name, kind: config.isWeb ? 'http' : 'event', probePath: event.path }
+            try {
+                const response = await module.main(event)
+                const { statusCode, problems } = assessResponse(response)
+                results.push({ ...base, statusCode, passed: problems.length === 0, problems })
+            } catch (error) {
+                results.push({
+                    ...base,
+                    statusCode: null,
+                    passed: false,
+                    problems: [`调用抛错：${error instanceof Error ? error.message : String(error)}`],
+                })
+            }
+        }
+
+        for (const item of results) {
+            const mark = item.passed ? '✔' : '✖'
+            log(
+                ctx,
+                `  ${mark} ${item.name.padEnd(10)} ${item.kind.padEnd(5)} GET ${item.probePath} → ${String(item.statusCode ?? '-')}`,
+            )
+            for (const problem of item.problems) {
+                log(ctx, `      - ${problem}`)
+            }
+        }
+
+        const failed = results.filter((item) => !item.passed).length
+        if (failed > 0) {
+            throw new CliError(
+                `冒烟失败：${String(failed)} 个函数未通过`,
+                EXIT.FAILURE,
+                'E_SMOKE',
+                { functions: results, failed },
+            )
+        }
+        emit(ctx, {
+            command: 'smoke',
+            ok: true,
+            exitCode: EXIT.OK,
+            data: { functions: results, failed },
+        })
+        log(ctx, `[smoke] ${String(results.length)} 个函数全部通过`)
+        return EXIT.OK
+    },
+}

@@ -14,6 +14,7 @@ import { CliError, EXIT } from './lib/errors.mjs'
 import { dev, invoke } from './commands/dev.mjs'
 import { build, check, deploy, verify } from './commands/pipeline.mjs'
 import { env, functionCommand, template } from './commands/resources.mjs'
+import { smoke } from './commands/smoke.mjs'
 import { types } from './commands/types.mjs'
 
 const HELP = `cbf <命令> [选项]
@@ -21,6 +22,7 @@ const HELP = `cbf <命令> [选项]
 命令
   dev [--only <fn>] [--port <n>] [-w] 本地多函数网关（按 function.config.ts 的 http 触发转发，-w 热重载）
   invoke <fn> --event <json>   本地调用单个函数（Event 形态调试，event 可写 @文件）
+  smoke [--only <fn>]          本地冒烟：进程内调用每个函数，校验状态码、包络与安全响应头
   types                        生成端点契约（types/endpoints.json + endpoints.d.ts）
   build                        准备 .env 并构建全部云函数产物
   verify                       校验产物结构、依赖与可加载性
@@ -49,18 +51,22 @@ function readVersion() {
     return JSON.parse(readFileSync(manifestPath, 'utf8')).version
 }
 
-/** 命令表：名称即对外命令，run 返回退出码 */
+/**
+ * 命令表：名称即对外命令，run 返回退出码。
+ * usage 只用于 `cbf <命令> --help`，与各命令文件里的 summary 就近维护，避免两套帮助文案漂移。
+ */
 const COMMANDS = {
-    dev,
-    invoke,
-    types,
-    build,
-    verify,
-    check,
-    deploy,
-    env,
-    function: functionCommand,
-    template,
+    dev: { ...dev, usage: 'dev [--only <fn>] [--port <n>] [-w]' },
+    invoke: { ...invoke, usage: 'invoke <函数名> --event <json|@文件>' },
+    smoke: { ...smoke, usage: 'smoke [--only <fn>]' },
+    types: { ...types, usage: 'types' },
+    build: { ...build, usage: 'build [--report] [--update-baseline] [--fail-on-budget]' },
+    verify: { ...verify, usage: 'verify [--allow-empty-env-id]' },
+    check: { ...check, usage: 'check' },
+    deploy: { ...deploy, usage: 'deploy [--dry-run]' },
+    env: { ...env, usage: 'env list' },
+    function: { ...functionCommand, usage: 'function <list|add|remove> [参数]' },
+    template: { ...template, usage: 'template <list|show|scaffold|validate>' },
 }
 
 /**
@@ -74,14 +80,23 @@ async function main(argv) {
         process.stdout.write(`${readVersion()}\n`)
         return EXIT.OK
     }
-    if (flags['help'] !== undefined || flags['h'] !== undefined || positionals.length === 0) {
+    const name = positionals[0]
+    if (name === undefined) {
         process.stdout.write(`${HELP}\n`)
         return EXIT.OK
     }
-    const name = positionals[0]
     const command = COMMANDS[name]
     if (command === undefined) {
+        if (flags['help'] !== undefined || flags['h'] !== undefined) {
+            process.stdout.write(`${HELP}\n`)
+            return EXIT.OK
+        }
         throw new CliError(`未知命令：${name}（可用 cbf --help 查看）`, EXIT.USAGE, 'E_USAGE')
+    }
+    // 命令级帮助：只打印用法，不执行命令（避免 cbf build --help 误触发构建）
+    if (flags['help'] !== undefined || flags['h'] !== undefined) {
+        process.stdout.write(`cbf ${name} — ${command.summary}\n\n用法：cbf ${command.usage}\n`)
+        return EXIT.OK
     }
     const ctx = createContext(flags)
     return await command.run(ctx, { positionals: positionals.slice(1), flags })
