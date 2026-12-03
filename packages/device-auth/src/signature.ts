@@ -59,11 +59,12 @@ export function buildSignatureCanonical(clientId: string, timestamp: string, non
     return [clientId, timestamp, nonce, bodyDigest].join('\n')
 }
 
-/** 用任一凭据校验签名，命中即返回 true */
+/** 用任一凭据校验签名，命中即返回 true；收到的大写十六进制统一小写后比较 */
 export function isSignatureValid(input: SignatureRequestInput, secrets: readonly string[], bodyDigest: string): boolean {
     const canonical = buildSignatureCanonical(input.clientId, input.timestamp, input.nonce, bodyDigest)
+    const received = input.signature.toLowerCase()
     for (const secret of secrets) {
-        if (isEqualDigest(hmacSha256Hex(secret, canonical), input.signature)) return true
+        if (isEqualDigest(hmacSha256Hex(secret, canonical), received)) return true
     }
     return false
 }

@@ -3,13 +3,14 @@
  * 复用约定：签名规范化串与客户端 proxySigner 逐字符一致；摘要比较走 middleware 的
  * isEqualDigest；滑动窗口计数器与会话活跃时间更新复用公共能力和生命周期服务。
  * 关键约束：签名失败错误粗粒度，不区分密钥错与签名错；锁定维度是 clientId 与来源 IP 组合；
- * 动作授权默认拒绝，裸 `*` 视为非法配置。
+ * 重放（nonce 冲突）不计入签名失败，避免截获重放即可锁定合法设备；动作授权默认拒绝，
+ * 裸 `*` 视为非法配置并直接拒绝该设备；档案降级时写操作必须经 assertNotDegraded 拦截。
  */
 import { hasIllegalWildcard, isAccountAllowed, isActionAllowed } from './authorization'
 import { LOCK_DURATION_MS } from './constants'
-import { authForbidden, authInvalid, rateLimited } from './errors'
+import { DeviceAuthError, authForbidden, authInvalid, rateLimited } from './errors'
 import { createSignatureLockout, resetSignatureLockout } from './lockout'
-import { SIGNATURE_MESSAGES, SESSION_MESSAGES } from './messages'
+import { AUTH_MESSAGES, SESSION_MESSAGES, SIGNATURE_MESSAGES } from './messages'
 import { assertSignatureShape, isSignatureValid, readClientSecrets } from './signature'
 import type { DeviceAuthLifecycle } from './service'
 import type { ClientRecord, DeviceAuthConfig, DeviceAuthStore, SignatureRequestInput, SessionRequestInput, AuthContext, SessionAuthContext, SessionRecord } from './types'
@@ -28,12 +29,31 @@ export interface DeviceAuthVerification {
 /** 收口设备可用性与动作/账号授权判定，签名与会话两个校验通道共用同一口径 */
 function assertClientUsable(client: ClientRecord, action: string | null, account: string | null): void {
     if (client.status !== 'active') throw authForbidden(SIGNATURE_MESSAGES.deviceDisabled)
+    // 裸 `*` 属人工改坏的配置：默认拒绝会让设备静默失去全部权限，直接拒绝更早暴露问题
+    if (hasIllegalWildcard(client.actions)) throw authForbidden(SIGNATURE_MESSAGES.illegalActions)
     if (action !== null && !isActionAllowed(client.actions, action)) {
         throw authForbidden(SESSION_MESSAGES.actionForbidden(action))
     }
     if (account !== null && !isAccountAllowed(client.accounts, account)) {
         throw authForbidden(SESSION_MESSAGES.accountForbidden(account))
     }
+}
+
+/**
+ * 降级拦截：档案读取降级时禁止写操作。
+ * 降级意味着当前用的是过期缓存，据此签发会话或变更设备状态可能作用在已失效的档案上。
+ */
+export function assertNotDegraded(context: AuthContext): void {
+    if (!context.isDegraded) {
+        return
+    }
+    throw new DeviceAuthError({
+        code: 'INTERNAL_ERROR',
+        message: AUTH_MESSAGES.degradedWriteBlocked,
+        status: 503,
+        retryable: true,
+        kind: 'internal',
+    })
 }
 
 /** 把会话原始文档收窄为 SessionRecord，已校验的 clientId 与 expiresAt 由调用方传入 */
@@ -106,7 +126,7 @@ export function createDeviceAuthVerification(
                 expireAt,
             })
             if (!isNonceFresh) {
-                lockout.noteFailure(key)
+                // 重放不累计失败：否则截获一次合法请求反复重放即可把正常设备锁死
                 throw authInvalid(SIGNATURE_MESSAGES.nonceReplay)
             }
             lockout.clear(key)
@@ -116,7 +136,6 @@ export function createDeviceAuthVerification(
                 client,
                 session: null,
                 bodyDigest,
-                isConfigIllegal: hasIllegalWildcard(client.actions),
                 isDegraded: clientRead.isDegraded,
             }
         },
@@ -148,7 +167,6 @@ export function createDeviceAuthVerification(
                 client,
                 session,
                 bodyDigest: '',
-                isConfigIllegal: hasIllegalWildcard(client.actions),
                 isDegraded: clientRead.isDegraded,
             }
         },

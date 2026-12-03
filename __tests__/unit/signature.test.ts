@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { hmacSha256Hex, isEqualDigest, randomHex, sha256Hex } from '../../packages/device-auth/src/crypto'
-import { buildSignatureCanonical } from '../../packages/device-auth/src/signature'
+import { buildSignatureCanonical, isSignatureValid } from '../../packages/device-auth/src/signature'
 
 const CLIENT_ID = 'dev-a1b2c3'
 const SECRET = 'f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff00'
@@ -61,6 +61,30 @@ describe('签名规范化串', () => {
     it('body 摘要基于原始字节而非重新序列化', () => {
         const reordered = '{"action":"demo.action","account":"acct-demo","body":{}}'
         expect(sha256Hex(RAW_BODY)).not.toBe(sha256Hex(reordered))
+    })
+})
+
+describe('签名大小写', () => {
+    /** 构造签名请求入参 */
+    function buildInput(signature: string) {
+        return {
+            clientId: CLIENT_ID,
+            timestamp: TIMESTAMP,
+            nonce: NONCE,
+            signature,
+            rawBody: RAW_BODY,
+            clientIp: null,
+        }
+    }
+
+    it('大写十六进制签名按小写比较后仍通过', () => {
+        const signature = sign(CLIENT_ID, TIMESTAMP, NONCE, RAW_BODY, SECRET)
+        expect(isSignatureValid(buildInput(signature.toUpperCase()), [SECRET], sha256Hex(RAW_BODY))).toBe(true)
+    })
+
+    it('篡改后的签名不通过', () => {
+        const signature = sign(CLIENT_ID, TIMESTAMP, NONCE, `${RAW_BODY} `, SECRET)
+        expect(isSignatureValid(buildInput(signature), [SECRET], sha256Hex(RAW_BODY))).toBe(false)
     })
 })
 

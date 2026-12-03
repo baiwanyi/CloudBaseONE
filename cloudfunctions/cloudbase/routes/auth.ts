@@ -78,8 +78,8 @@ const revokeDeviceRoute: RouteDefinition<RouteScope, DeviceAuthPayload> = {
         ctx.scope.action = UNKNOWN_ACTION
         assertMethodAllowed(ctx.request.method, ['DELETE'], methodMessageOf(ctx.request.method))
         ctx.scope.action = 'device.auth/device/revoke'
-        const relativePath = ctx.request.path.slice(DEVICE_ROOT.length)
-        return handleRevokeDevice(ctx.request, ctx.scope, ctx.scope.action, relativePath)
+        // 通配段参数已由路由器统一解码，直接取 rest，不再从原始路径切分后二次解码
+        return handleRevokeDevice(ctx.request, ctx.scope, ctx.scope.action, ctx.params['rest'] ?? '')
     },
 }
 

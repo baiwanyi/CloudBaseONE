@@ -73,6 +73,7 @@ export const createSession: DeviceAuthLifecycle['createSession'] = (...args) => 
 export const refreshSession: DeviceAuthLifecycle['refreshSession'] = (...args) => getDeviceAuth().refreshSession(...args)
 export const revokeSession: DeviceAuthLifecycle['revokeSession'] = (...args) => getDeviceAuth().revokeSession(...args)
 export const disableClient: DeviceAuthLifecycle['disableClient'] = (...args) => getDeviceAuth().disableClient(...args)
+export const readClient: DeviceAuthLifecycle['readClient'] = (...args) => getDeviceAuth().readClient(...args)
 export const listDevices: DeviceAuthLifecycle['listDevices'] = (...args) => getDeviceAuth().listDevices(...args)
 export const issuePairingCode: DeviceAuthLifecycle['issuePairingCode'] = (...args) => getDeviceAuth().issuePairingCode(...args)
 
@@ -97,3 +98,6 @@ export function resetDeviceAuthForTest(): void {
     instance = null
     verification = null
 }
+
+/** 降级拦截：写操作前置校验，直接转出共享域实现，不在本层重复判断 */
+export { assertNotDegraded } from '../../../packages/device-auth/src'

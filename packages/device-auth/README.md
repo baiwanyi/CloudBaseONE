@@ -18,6 +18,7 @@ packages/device-auth/
 
 - **不读取 `process.env`**：主密钥、签名窗口、默认动作由云函数的 `lib/config.ts` 注入。
 - 不引用 `cloudfunctions/`，也不被 `packages/runtime` 反向引用。
+- 档案读取降级（`AuthContext.isDegraded`）只影响写操作：签发会话、续期、登出、吊销设备等调用方必须先调用 `assertNotDegraded`，只读端点可直接放行。
 - 集合名与错误文案以现网口径为准；`DeviceAuthConfig.defaultActions` 已支持注入。
 
 ## 接入

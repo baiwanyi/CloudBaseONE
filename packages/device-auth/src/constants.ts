@@ -12,6 +12,8 @@ export const DEFAULT_DEVICE_ACTIONS = ['cloudbase.*'] as const
 export const SESSION_TTL_SECONDS = 7200
 export const REFRESH_TTL_SECONDS = 2_592_000
 export const PAIRING_TTL_MS = 10 * 60 * 1000
+/** 轮换宽限期：旧 refreshToken 在此窗口内重复提交视为客户端未收到响应，不按泄露处理 */
+export const REFRESH_GRACE_MS = 60 * 1000
 export const MAX_SESSIONS_PER_DEVICE = 3
 export const TOUCH_INTERVAL_MS = 60_000
 
@@ -22,6 +24,8 @@ export const MAX_SIGNATURE_FAILURES = 5
 export const MAX_FAILURE_ENTRIES = 10_000
 export const NONCE_LENGTH = 32
 export const SIGNATURE_LENGTH = 64
+/** 设备名长度上限：按清洗后的码点计 */
+export const DEVICE_NAME_MAX_LENGTH = 40
 export const CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 export const TIMESTAMP_PATTERN = /^\d{1,12}$/
 

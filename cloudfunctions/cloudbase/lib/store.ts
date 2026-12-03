@@ -176,6 +176,13 @@ export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
         })
     }
 
+    async function countDocs(collection: string, condition: Record<string, unknown>): Promise<number> {
+        return withCollection(collection, async () => {
+            const result = await service().collection(collection).where(condition).count()
+            return result.total
+        })
+    }
+
     async function setDoc(collection: string, id: string, data: Record<string, unknown>): Promise<void> {
         await withCollection(collection, () => service().collection(collection).doc(id).set(data))
     }
@@ -226,6 +233,7 @@ export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
     return {
         getDoc,
         queryDocs,
+        countDocs,
         setDoc,
         insertDoc,
         updateDoc,

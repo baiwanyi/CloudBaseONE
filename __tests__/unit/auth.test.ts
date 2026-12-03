@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClientRecord, DeviceAuthStore } from '../../packages/device-auth/src'
-import { buildSignatureCanonical, createDeviceAuthLifecycle, createDeviceAuthVerification, encryptSecret, resetFailureTable } from '../../packages/device-auth/src'
+import { assertNotDegraded, buildSignatureCanonical, createDeviceAuthLifecycle, createDeviceAuthVerification, encryptSecret, resetFailureTable } from '../../packages/device-auth/src'
 import { isActionAllowed } from '../../packages/device-auth/src/authorization'
 import { hmacSha256Hex, randomHex, sha256Hex } from '../../packages/device-auth/src/crypto'
 
@@ -22,6 +22,7 @@ const WINDOW_SECONDS = 300
 const getDoc = vi.fn()
 const getClient = vi.fn()
 const queryDocs = vi.fn()
+const countDocs = vi.fn()
 const setDoc = vi.fn()
 const insertDoc = vi.fn()
 const updateDoc = vi.fn()
@@ -31,6 +32,7 @@ const invalidateClientCache = vi.fn()
 const store: DeviceAuthStore = {
     getDoc,
     queryDocs,
+    countDocs,
     setDoc,
     insertDoc,
     updateDoc,
@@ -229,5 +231,34 @@ describe('动作授权命名', () => {
     it('cloudbase.* 授权点分动作 cloudbase.info，但不授权斜杠路径 cloudbase/info', () => {
         expect(isActionAllowed(['cloudbase.*'], 'cloudbase.info')).toBe(true)
         expect(isActionAllowed(['cloudbase.*'], 'cloudbase/info')).toBe(false)
+    })
+})
+
+describe('降级与非法配置', () => {
+    it('档案动作含裸 * 时直接拒绝该设备', async () => {
+        getClient.mockResolvedValue({ record: { ...makeClient(), actions: ['*'] }, isDegraded: false })
+
+        await expect(verifySignatureRequest(buildInput(currentTimestamp(), randomHex(16)))).rejects.toMatchObject({
+            code: 'AUTH_FORBIDDEN',
+        })
+    })
+
+    it('档案降级时 assertNotDegraded 拒绝写操作', async () => {
+        getClient.mockResolvedValue({ record: makeClient(), isDegraded: true })
+        getDoc.mockResolvedValue(makeSessionRecord(Date.now()))
+
+        const auth = await verifySessionRequest({ sessionToken: 'c'.repeat(64), action: null, account: null })
+
+        expect(auth.isDegraded).toBe(true)
+        expect(() => assertNotDegraded(auth)).toThrow('读取降级')
+    })
+
+    it('档案正常时 assertNotDegraded 放行', async () => {
+        getDoc.mockResolvedValue(makeSessionRecord(Date.now()))
+
+        const auth = await verifySessionRequest({ sessionToken: 'd'.repeat(64), action: null, account: null })
+
+        expect(auth.isDegraded).toBe(false)
+        expect(() => assertNotDegraded(auth)).not.toThrow()
     })
 })

@@ -10,6 +10,7 @@ export const AUTH_MESSAGES = {
     internal: '设备鉴权服务异常，请稍后重试',
     configMissing: '设备鉴权配置缺失，请检查服务端配置',
     credentialUndecryptable: '设备凭据无法解密，请检查主密钥配置或重新配对',
+    degradedWriteBlocked: '设备档案读取降级，暂不可执行写操作，请稍后重试',
     cipherFormat: '凭据密文格式不合法',
     cipherUndecryptable: '凭据密文无法解密',
     keyLength: (expected: number, actual: number): string => `主密钥长度须为 ${expected} 字节，当前为 ${actual} 字节`,
@@ -24,6 +25,7 @@ export const SIGNATURE_MESSAGES = {
     nonceReplay: '重复的请求标识，疑似重放',
     deviceDisabled: '该设备已被停用，请重新配对',
     signatureLocked: '签名连续失败次数过多，请稍后重试',
+    illegalActions: '设备动作配置含非法通配项，请联系管理员重新配对',
 } as const
 
 /** 会话校验文案 */
@@ -49,6 +51,7 @@ export const LIFECYCLE_MESSAGES = {
     refreshIncomplete: '会话记录不完整，请重新建立会话',
     refreshReused: '刷新令牌疑似泄露，该设备全部会话已吊销',
     refreshConcurrent: '会话正在轮换，该设备全部会话已吊销',
+    deviceDisabled: '该设备已被停用，请重新配对',
     refreshExpired: '刷新令牌已过期，请重新建立会话',
     touchClient: '更新设备活跃时间失败',
     touchSession: '更新会话活跃时间失败',

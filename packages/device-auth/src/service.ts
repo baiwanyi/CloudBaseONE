@@ -5,12 +5,13 @@
  * 关键约束：配对码与刷新令牌只以摘要落库；refresh 轮换后立即作废旧会话；旧刷新令牌重用
  * 一律按泄露处理，吊销该设备全部会话。
  */
-import { DEFAULT_DEVICE_ACTIONS, PAIRING_TTL_MS } from './constants'
+import { DEFAULT_DEVICE_ACTIONS, DEVICE_NAME_MAX_LENGTH, PAIRING_TTL_MS } from './constants'
 import { createToken, encryptSecret, randomHex, sha256Hex } from './crypto'
 import { authInvalid, badRequest, internalError } from './errors'
 import { LIFECYCLE_MESSAGES } from './messages'
 import { createSessionManager } from './session-manager'
-import type { DeviceAuthConfig, DeviceAuthStore, DeviceDescriptor, PairingResult, SessionGrant } from './types'
+import type { ClientRecord, DeviceAuthConfig, DeviceAuthStore, DeviceDescriptor, PairingResult, SessionGrant } from './types'
+import { sanitizeText } from '../../runtime/src/middleware'
 
 /** 设备鉴权生命周期接口 */
 export interface DeviceAuthLifecycle {
@@ -21,6 +22,8 @@ export interface DeviceAuthLifecycle {
     readonly revokeSession: (sessionId: string) => Promise<void>
     readonly revokeAllSessions: (clientId: string) => Promise<void>
     readonly disableClient: (clientId: string) => Promise<void>
+    /** 读取单个设备档案：供归属校验使用，走调用方注入的档案缓存 */
+    readonly readClient: (clientId: string) => Promise<ClientRecord | null>
     readonly touchSession: (sessionId: string, lastSeenAt: number) => Promise<void>
     readonly listDevices: (group: string, limit: number, cursor: number | null) => Promise<readonly DeviceDescriptor[]>
     readonly ensureActions: (clientId: string, actions: readonly string[]) => Promise<boolean>
@@ -59,7 +62,9 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
         async pairDevice(pairingCode, deviceName): Promise<PairingResult> {
             const normalizedCode = pairingCode.trim()
             if (normalizedCode.length !== 8) throw badRequest(LIFECYCLE_MESSAGES.pairingLength)
-            if (deviceName.trim().length === 0 || deviceName.length > 40) throw badRequest(LIFECYCLE_MESSAGES.deviceNameInvalid)
+            // 设备名会进库并回显到设备列表：剔除控制字符并按码点截断，避免日志注入与半代理对
+            const normalizedName = sanitizeText(deviceName, DEVICE_NAME_MAX_LENGTH)
+            if (normalizedName.length === 0) throw badRequest(LIFECYCLE_MESSAGES.deviceNameInvalid)
             const pairingId = sha256Hex(normalizedCode)
             const pairing = await store.getDoc(config.collections.pairings, pairingId)
             if (pairing === null) throw authInvalid(LIFECYCLE_MESSAGES.pairingInvalid)
@@ -83,7 +88,7 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
                 deviceId: `device-${randomHex(6)}`,
                 group,
                 role: 'member',
-                deviceName: deviceName.trim(),
+                deviceName: normalizedName,
                 status: 'active',
                 secretCipher: encryptSecret(clientSecret, masterKey),
                 secretCipherNext: null,
@@ -123,17 +128,27 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
             await sessions.revokeAllSessions(clientId)
         },
 
+        async readClient(clientId): Promise<ClientRecord | null> {
+            const read = await store.getClient(clientId)
+            return read.record
+        },
+
         touchSession: sessions.touchSession,
 
+        /** 按偏移分页：cursor 为下一页起始偏移（0 起），排序稳定字段为 lastSeenAt */
         async listDevices(group, limit, cursor): Promise<readonly DeviceDescriptor[]> {
             const rows = await store.queryDocs(
                 config.collections.clients,
                 { group },
-                { limit: 1000, orderByField: 'lastSeenAt', orderDirection: 'desc' },
+                {
+                    limit,
+                    skip: cursor === null ? 0 : cursor,
+                    orderByField: 'lastSeenAt',
+                    orderDirection: 'desc',
+                },
             )
-            const startIndex = cursor === null ? 0 : rows.findIndex((row) => row['lastSeenAt'] === cursor) + 1
             const descriptors: DeviceDescriptor[] = []
-            for (const row of rows.slice(startIndex)) {
+            for (const row of rows) {
                 const id = row['_id']
                 if (typeof id !== 'string') continue
                 const numericLastSeen = typeof row['lastSeenAt'] === 'number' ? row['lastSeenAt'] : null
@@ -144,9 +159,11 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
                     deviceName: typeof deviceName === 'string' ? deviceName : id,
                     status: typeof status === 'string' ? status : 'unknown',
                     lastSeenAt: numericLastSeen,
-                    activeSessions: (await sessions.listActiveSessions(id, 'desc')).length,
+                    activeSessions: await store.countDocs(config.collections.sessions, {
+                        clientId: id,
+                        status: 'active',
+                    }),
                 })
-                if (descriptors.length >= limit) break
             }
             return descriptors
         },

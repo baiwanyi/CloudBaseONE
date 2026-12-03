@@ -137,7 +137,7 @@ export interface AuthContext {
     readonly client: ClientRecord
     readonly session: SessionRecord | null
     readonly bodyDigest: string
-    readonly isConfigIllegal: boolean
+    /** 档案读取降级：使用过期缓存回源失败，写操作必须经 assertNotDegraded 拦截 */
     readonly isDegraded: boolean
 }
 
@@ -168,6 +168,8 @@ export interface DeviceAuthConfig {
 export interface DeviceAuthStore {
     readonly getDoc: (collection: string, id: string) => Promise<Record<string, unknown> | null>
     readonly queryDocs: (collection: string, condition: Record<string, unknown>, options: QueryOptions) => Promise<Record<string, unknown>[]>
+    /** 按条件统计文档数：设备列表用它统计活跃会话，避免拉全量再求长度 */
+    readonly countDocs: (collection: string, condition: Record<string, unknown>) => Promise<number>
     readonly setDoc: (collection: string, id: string, data: Record<string, unknown>) => Promise<void>
     readonly insertDoc: (collection: string, id: string, data: Record<string, unknown>) => Promise<boolean>
     readonly updateDoc: (collection: string, id: string, patch: Record<string, unknown>) => Promise<number>

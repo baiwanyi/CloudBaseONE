@@ -1,24 +1,31 @@
 /**
- * 会话停用单元测试：设备停用后档案缓存必须立即失效。
+ * 会话停用单元测试：设备停用后档案缓存必须立即失效，设备列表按偏移分页且会话计数下推存储。
  * 复用约定：直接构造独立 device-auth 域的生命周期服务，用 vi.fn 注入 store 验证写库顺序与缓存失效时机。
- * 关键约束：档案缓存 60 秒 TTL 不能拖慢停用生效；即使吊销会话中途失败，缓存也必须已经失效。
+ * 关键约束：档案缓存 60 秒 TTL 不能拖慢停用生效；即使吊销会话中途失败，缓存也必须已经失效；
+ * 设备列表不得退回「拉全量再内存分页」，会话计数必须走 countDocs。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDeviceAuthLifecycle, type DeviceAuthStore } from '../../packages/device-auth/src'
 
+const getDoc = vi.fn()
+const getClient = vi.fn()
 const queryDocs = vi.fn()
+const countDocs = vi.fn()
+const setDoc = vi.fn()
+const insertDoc = vi.fn()
 const updateDoc = vi.fn()
 const updateWhere = vi.fn()
 const invalidateClientCache = vi.fn()
 
 const store: DeviceAuthStore = {
-    getDoc: vi.fn(),
+    getDoc,
     queryDocs,
-    setDoc: vi.fn(),
-    insertDoc: vi.fn(),
+    countDocs,
+    setDoc,
+    insertDoc,
     updateDoc,
     updateWhere,
-    getClient: vi.fn(),
+    getClient,
     invalidateClientCache,
 }
 
@@ -73,5 +80,138 @@ describe('disableClient', () => {
             { status: 'revoked' },
         )
         expect(updateDoc).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe('listDevices', () => {
+    it('按偏移分页，活跃会话计数下推给存储层', async () => {
+        queryDocs.mockResolvedValueOnce([
+            { _id: 'dev-1', deviceName: '客厅', status: 'active', lastSeenAt: 100 },
+            { _id: 'dev-2', deviceName: '书房', status: 'disabled', lastSeenAt: null },
+        ])
+        countDocs.mockResolvedValueOnce(2).mockResolvedValueOnce(0)
+
+        const devices = await lifecycle.listDevices('home', 20, 40)
+
+        expect(queryDocs).toHaveBeenCalledWith(
+            TEST_COLLECTIONS.clients,
+            { group: 'home' },
+            { limit: 20, skip: 40, orderByField: 'lastSeenAt', orderDirection: 'desc' },
+        )
+        expect(countDocs).toHaveBeenCalledWith(TEST_COLLECTIONS.sessions, { clientId: 'dev-1', status: 'active' })
+        expect(countDocs).toHaveBeenCalledWith(TEST_COLLECTIONS.sessions, { clientId: 'dev-2', status: 'active' })
+        expect(devices.map((item) => item.activeSessions)).toEqual([2, 0])
+        expect(devices.map((item) => item.deviceName)).toEqual(['客厅', '书房'])
+    })
+
+    it('首页游标为空时从第 0 条开始，且空页不触发会话计数', async () => {
+        queryDocs.mockResolvedValueOnce([])
+
+        const devices = await lifecycle.listDevices('home', 20, null)
+
+        expect(queryDocs).toHaveBeenCalledWith(
+            TEST_COLLECTIONS.clients,
+            { group: 'home' },
+            { limit: 20, skip: 0, orderByField: 'lastSeenAt', orderDirection: 'desc' },
+        )
+        expect(devices).toEqual([])
+        expect(countDocs).not.toHaveBeenCalled()
+    })
+})
+
+describe('refreshSession', () => {
+    /** 构造一条续期可用的会话记录 */
+    const activeSession = () => ({
+        _id: 'session-1',
+        clientId: 'dev-1',
+        deviceId: 'device-1',
+        status: 'active',
+        refreshExpiresAt: Date.now() + 60_000,
+    })
+
+    it('先写新会话再撤销旧会话，避免中途失败把用户强制登出', async () => {
+        queryDocs.mockResolvedValueOnce([activeSession()])
+        getClient.mockResolvedValueOnce({ record: { _id: 'dev-1', status: 'active' }, isDegraded: false })
+        updateWhere.mockResolvedValueOnce(1)
+
+        const grant = await lifecycle.refreshSession('refresh-token', 'ua')
+
+        expect(grant.sessionToken).toHaveLength(64)
+        expect(grant.refreshToken).toHaveLength(64)
+        expect(updateWhere).toHaveBeenCalledWith(
+            TEST_COLLECTIONS.sessions,
+            { _id: 'session-1', status: 'active' },
+            expect.objectContaining({ status: 'revoked' }),
+        )
+        // 旧会话只需保留到宽限期结束：expireAt 应接近当前时间而非 30 天后
+        const patch = updateWhere.mock.calls[0]?.[2]
+        const expireAt = patch === undefined ? undefined : patch['expireAt']
+        expect(typeof expireAt).toBe('number')
+        expect(expireAt).toBeLessThanOrEqual(Date.now() + 61_000)
+        expect(setDoc.mock.invocationCallOrder[0]).toBeLessThan(updateWhere.mock.invocationCallOrder[0] ?? 0)
+    })
+
+    it('轮换宽限期内重复提交按安全重试处理，不吊销全部会话', async () => {
+        queryDocs.mockResolvedValueOnce([{
+            ...activeSession(),
+            status: 'revoked',
+            rotatedAt: Date.now() - 1_000,
+        }])
+        getClient.mockResolvedValueOnce({ record: { _id: 'dev-1', status: 'active' }, isDegraded: false })
+
+        const grant = await lifecycle.refreshSession('refresh-token', 'ua')
+
+        expect(grant.refreshToken).toHaveLength(64)
+        expect(updateWhere).not.toHaveBeenCalled()
+    })
+
+    it('超出宽限期的旧令牌重用吊销该设备全部会话', async () => {
+        queryDocs.mockResolvedValueOnce([{
+            ...activeSession(),
+            status: 'revoked',
+            rotatedAt: Date.now() - 120_000,
+        }])
+
+        await expect(lifecycle.refreshSession('refresh-token', 'ua')).rejects.toThrow('疑似泄露')
+        expect(updateWhere).toHaveBeenCalledWith(
+            TEST_COLLECTIONS.sessions,
+            { clientId: 'dev-1', status: 'active' },
+            { status: 'revoked' },
+        )
+    })
+
+    it('设备被停用时拒绝续期且不写新会话', async () => {
+        queryDocs.mockResolvedValueOnce([activeSession()])
+        getClient.mockResolvedValueOnce({ record: { _id: 'dev-1', status: 'disabled' }, isDegraded: false })
+
+        await expect(lifecycle.refreshSession('refresh-token', 'ua')).rejects.toThrow('已被停用')
+        expect(setDoc).not.toHaveBeenCalled()
+    })
+
+    it('并发轮换失败时撤销刚写入的新会话并吊销全部', async () => {
+        queryDocs.mockResolvedValueOnce([activeSession()])
+        getClient.mockResolvedValueOnce({ record: { _id: 'dev-1', status: 'active' }, isDegraded: false })
+        updateWhere.mockResolvedValueOnce(0).mockResolvedValueOnce(1)
+
+        await expect(lifecycle.refreshSession('refresh-token', 'ua')).rejects.toThrow('正在轮换')
+        expect(updateDoc).toHaveBeenCalledWith(TEST_COLLECTIONS.sessions, expect.any(String), { status: 'revoked' })
+    })
+})
+
+describe('pairDevice', () => {
+    it('设备名剔除控制字符后落库', async () => {
+        getDoc.mockResolvedValueOnce({ group: 'home', expiresAt: Date.now() + 60_000 })
+        updateWhere.mockResolvedValueOnce(1)
+        insertDoc.mockResolvedValueOnce(true)
+
+        await lifecycle.pairDevice('ABCD2345', '  客厅\r\nX  ')
+
+        const clientDoc = insertDoc.mock.calls[0]?.[2]
+        expect(clientDoc).toMatchObject({ deviceName: '客厅  X' })
+    })
+
+    it('设备名清洗后为空时拒绝，且不消耗配对码', async () => {
+        await expect(lifecycle.pairDevice('ABCD2345', '  \r\n  ')).rejects.toThrow('设备名')
+        expect(updateWhere).not.toHaveBeenCalled()
     })
 })

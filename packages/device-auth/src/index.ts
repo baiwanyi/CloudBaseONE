@@ -8,7 +8,7 @@ export { DeviceAuthError } from './errors'
 export { decryptSecret, encryptSecret, parseMasterKey } from './crypto'
 export { buildSignatureCanonical } from './signature'
 export { createDeviceAuthLifecycle, type DeviceAuthLifecycle } from './service'
-export { createDeviceAuthVerification, resetFailureTable, type DeviceAuthVerification } from './verify'
+export { assertNotDegraded, createDeviceAuthVerification, resetFailureTable, type DeviceAuthVerification } from './verify'
 export { DEFAULT_DEVICE_ACTIONS } from './constants'
 export type {
     AuthContext,
