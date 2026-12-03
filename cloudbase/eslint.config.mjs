@@ -14,9 +14,9 @@ import tseslint from 'typescript-eslint'
 
 export default defineConfig([
     // 检查各云函数与 packages/runtime：runtime 是各云函数复用的源码包，必须同口径 lint；
-    // 仅排除构建产物、构建失败时隔离的旧产物目录与 node_modules；
+    // 仅排除构建产物、构建失败时隔离的旧产物目录、本地调试临时打包目录（.cbf/）与 node_modules；
     // 测试已迁到根 __tests__/cloudbase（见 vitest.config.mts 的说明），由根工程的 lint 规则覆盖
-    globalIgnores(['node_modules/**', 'dist/**', 'dist.stale-*/**']),
+    globalIgnores(['node_modules/**', 'dist/**', 'dist.stale-*/**', '.cbf/**']),
     js.configs.recommended,
     tseslint.configs.recommendedTypeChecked,
     {

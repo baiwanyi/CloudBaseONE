@@ -27,13 +27,13 @@ const REQUIRED_FILES = ['index.ts', 'function.config.ts', 'package.json', 'tscon
 /** 允许读取 process.env 的唯一文件（相对函数目录） */
 const ENV_READER = path.join('lib', 'config.ts')
 
-/** 递归收集指定后缀的文件（相对路径） */
-function listSourceFiles(directory, collected = []) {
+/** 递归收集指定后缀的文件（默认 .ts；CLI 主体是 .mjs，需显式传后缀） */
+function listSourceFiles(directory, collected = [], extensions = ['.ts']) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
         const fullPath = path.join(directory, entry.name)
         if (entry.isDirectory()) {
-            listSourceFiles(fullPath, collected)
-        } else if (entry.isFile() && entry.name.endsWith('.ts')) {
+            listSourceFiles(fullPath, collected, extensions)
+        } else if (entry.isFile() && extensions.some((extension) => entry.name.endsWith(extension))) {
             collected.push(fullPath)
         }
     }
@@ -306,6 +306,56 @@ function checkManifest() {
     return problems
 }
 
+/**
+ * 规则 9：关键脚本必须经 CLI。
+ * build / deploy / verify:bundle / check:standards 若绕过 cbf 直连脚本，
+ * 会丢掉统一退出码、`--json` 契约与失败时的脱敏输出，CI 判定与本地行为随之分叉。
+ */
+function checkScriptEntry() {
+    const manifestPath = path.join(projectRoot, 'package.json')
+    if (!existsSync(manifestPath)) {
+        return ['package.json 不存在']
+    }
+    let scripts
+    try {
+        scripts = JSON.parse(readFileSync(manifestPath, 'utf8')).scripts ?? {}
+    } catch (error) {
+        return [`package.json 不是合法 JSON：${error instanceof Error ? error.message : String(error)}`]
+    }
+    const problems = []
+    for (const name of ['build', 'deploy', 'verify:bundle', 'check:standards']) {
+        const command = scripts[name]
+        if (typeof command !== 'string') {
+            problems.push(`package.json 缺少脚本 ${name}`)
+            continue
+        }
+        if (!command.includes('packages/cli/src/index.mjs')) {
+            problems.push(`脚本 ${name} 未经 cbf 执行：${command}`)
+        }
+    }
+    return problems
+}
+
+/**
+ * 规则 10：CLI 不得依赖业务代码。
+ * `packages/cli` 一旦 import `cloudfunctions/**`，工具链就与具体业务绑死，换项目复用时必然失败；
+ * 它只应依赖 `scripts/` 的通用工具与 `packages/runtime` 的类型。
+ */
+function checkCliBoundary() {
+    const cliRoot = path.join(projectRoot, 'packages', 'cli', 'src')
+    if (!existsSync(cliRoot)) {
+        return ['packages/cli/src/ 目录不存在']
+    }
+    const problems = []
+    for (const file of listSourceFiles(cliRoot, [], ['.mjs', '.ts'])) {
+        const content = readFileSync(file, 'utf8')
+        if (/from\s+'[^']*cloudfunctions\//u.test(content) || /import\(\s*'[^']*cloudfunctions\//u.test(content)) {
+            problems.push(`${path.relative(projectRoot, file)}：CLI 不得引用 cloudfunctions（工具链须与业务解耦）`)
+        }
+    }
+    return problems
+}
+
 /** 执行全部规则并输出结果 */
 const RULES = [
     ['目录结构', checkStructure],
@@ -318,6 +368,8 @@ const RULES = [
     ['目录命名', checkNaming],
     ['函数间隔离', checkFunctionIsolation],
     ['清单有效性', checkManifest],
+    ['脚本入口', checkScriptEntry],
+    ['CLI 边界', checkCliBoundary],
     ['模板注册表', validateTemplates],
 ]
 
