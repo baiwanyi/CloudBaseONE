@@ -76,8 +76,8 @@ function splitRequestUrl(url: string): { path: string; query: Record<string, str
     return { path: rawPath === '' ? '/' : rawPath, query }
 }
 
-/** 把 Node 请求转为平台事件形状 */
-async function toHttpEvent(request: IncomingMessage): Promise<HttpEvent> {
+/** 把 Node 请求转为平台事件形状（本地网关复用同一份归一，保证本地与云端同源） */
+export async function toHttpEvent(request: IncomingMessage): Promise<HttpEvent> {
     const { path, query } = splitRequestUrl(request.url === undefined || request.url === '' ? '/' : request.url)
     const body = await readRequestBody(request)
     return {
@@ -92,7 +92,7 @@ async function toHttpEvent(request: IncomingMessage): Promise<HttpEvent> {
 }
 
 /** 写回业务响应：状态码、头集合与 body 原样透出 */
-function writeResponse(response: ServerResponse, result: HttpResponse): void {
+export function writeResponse(response: ServerResponse, result: HttpResponse): void {
     response.statusCode = result.statusCode
     for (const [key, value] of Object.entries(result.headers)) {
         response.setHeader(key, value)

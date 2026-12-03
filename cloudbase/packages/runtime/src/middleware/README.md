@@ -1,4 +1,4 @@
-# 云函数中间件（cloudbase/middleware）
+# 云函数中间件（cloudbase/packages/runtime/src/middleware）
 
 云函数共享源码层：顶层提供 HTTP 传输能力（事件归一、请求解析、统一响应、来源 IP、前置守卫链、入口编排）与通用安全原语（摘要 / HMAC / 常量时间比较 / 随机标识 / 日志脱敏 / 实例滑动窗口计数 / TTL 缓存 / 副作用安全执行 / 认证头解析 / 请求方法校验）；子目录 `device/` 承载共享设备鉴权域（配对、会话、验签、授权）。业务函数直接 import 复用，不得各自再实现一份主流程或安全工具。
 
@@ -40,9 +40,9 @@ middleware/
 
 - 运行时依赖：仅 Node 内置 `node:crypto`（请求标识、摘要、HMAC、常量时间比较）、`node:http`（Web 函数直连适配层）与 `Buffer`，无第三方包，`package.json` 无需新增依赖。
 - 构建依赖：无需改动 `scripts/build/build-functions.mjs`；esbuild 的 `bundle` 会自动把相对路径 import 的 TS 源码内联。
-- 类型检查：`cloudbase/tsconfig.json` 的 `include` 已加入 `middleware/**/*.ts`（含 `device/`）；函数自身的 `tsconfig.json` 按所在层级把 `rootDir` 指向 `cloudbase/`。
+- 类型检查：`cloudbase/tsconfig.json` 的 `include` 已加入 `packages/runtime/src/middleware/**/*.ts`（含 `device/`）；函数自身的 `tsconfig.json` 按所在层级把 `rootDir` 指向 `cloudbase/`。
 - 环境变量：中间件自身不读取任何环境变量；需要环境配置的能力（体积上限、来源 IP 字段名、设备鉴权主密钥与签名窗口）由业务通过配置对象或选项注入。
-- 设备鉴权域：`device/types.ts` 只从 `shared/envelope` 取 `EnvelopeError` 类型作为契约，不引入业务包络构造器；实例的失败计数与锁表随函数实例隔离。
+- 设备鉴权域：`device/types.ts` 只从 `packages/runtime/src/shared/envelope` 取 `EnvelopeError` 类型作为契约，不引入业务包络构造器；实例的失败计数与锁表随函数实例隔离。
 
 ## 接入方式
 
@@ -56,7 +56,7 @@ import {
     type DispatchResult,
     parseJsonObject,
     type ScopeSeed,
-} from '../../middleware'
+} from '../../packages/runtime/src/middleware'
 
 interface Scope extends ScopeSeed {
     clientIp: string | null
@@ -100,7 +100,7 @@ export const main = createHttpFunction<Scope, MyPayload>({
 - 错误归一由业务注入：中间件只抛 `HttpInputError`（解析 400、方法 405、体积 413），业务负责映射成自己的错误码与文案。
 - 请求体不在工厂内强制解析：需要 JSON 的分支自行调用 `parseJsonObject`，因此健康检查等无 body 端点不会被 body 解析拖慢。
 - 请求头对象保持可变（业务解析阶段可写入标记），其余请求字段只读。
-- 中间件不得反向 import 任何云函数的 `lib`/`types`，否则会把某个函数的业务代码带进其它函数的部署包；`device/` 只从 `shared/envelope` 取错误类型，不引入业务包络构造器。
+- 中间件不得反向 import 任何云函数的 `lib`/`types`，否则会把某个函数的业务代码带进其它函数的部署包；`device/` 只从 `packages/runtime/src/shared/envelope` 取错误类型，不引入业务包络构造器。
 
 ## 设备鉴权域（middleware/device）
 

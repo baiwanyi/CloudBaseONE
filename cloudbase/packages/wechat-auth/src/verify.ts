@@ -13,7 +13,7 @@ import { SIGNATURE_MESSAGES, SESSION_MESSAGES } from './messages'
 import { assertSignatureShape, isSignatureValid, readClientSecrets } from './signature'
 import type { DeviceAuthLifecycle } from './service'
 import type { ClientRecord, DeviceAuthConfig, DeviceAuthStore, SignatureRequestInput, SessionRequestInput, AuthContext, SessionAuthContext, SessionRecord } from './types'
-import { sha256Hex } from '..'
+import { sha256Hex } from '../../runtime/src/middleware'
 
 /** 设备鉴权校验接口 */
 export interface DeviceAuthVerification {

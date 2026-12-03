@@ -9,7 +9,7 @@ import { CryptoFormatError, SecretDecryptError, decryptSecret } from './crypto'
 import { DeviceAuthError, authInvalid, badRequest, internalError } from './errors'
 import { AUTH_MESSAGES, SIGNATURE_MESSAGES } from './messages'
 import type { ClientRecord, SignatureRequestInput } from './types'
-import { hmacSha256Hex, isEqualDigest } from '..'
+import { hmacSha256Hex, isEqualDigest } from '../../runtime/src/middleware'
 
 /** 固定长度的十六进制串 */
 function isHexOfLength(value: string, length: number): boolean {

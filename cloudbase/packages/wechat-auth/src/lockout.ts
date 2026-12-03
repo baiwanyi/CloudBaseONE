@@ -4,7 +4,7 @@
  * 关键约束：锁表容量有上限，超限淘汰最早条目；成功验签须立即清零，避免历史失败累积误锁。
  */
 import { FAILURE_WINDOW_MS, LOCK_DURATION_MS, MAX_FAILURE_ENTRIES, MAX_SIGNATURE_FAILURES } from './constants'
-import { createWindowCounter } from '..'
+import { createWindowCounter } from '../../runtime/src/middleware'
 
 /** 签名锁定状态机 */
 export interface SignatureLockout {

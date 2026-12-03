@@ -10,7 +10,7 @@ import { HttpInputError } from '../errors'
 
 /**
  * 创建体积守卫。
- * 参数 maxBytes 由业务从配置注入（如 CLOUDBASE_MAX_BODY_BYTES），可传函数延迟读取，
+ * 参数 maxBytes 由业务从配置注入（如 MAX_BODY_BYTES），可传函数延迟读取，
  * 避免模块加载期就要求配置就绪；中间件自身不读取环境变量。
  */
 export function createBodySizeGuard<TScope>(maxBytes: number | (() => number)): HttpGuard<TScope> {

@@ -1,0 +1,39 @@
+/**
+ * 中间件管道：以 `next()` 组成洋葱模型，前置逻辑在 handler 之前、后置逻辑在之后执行。
+ * 复用约定：中间件只操作请求与作用域，不负责写响应；中断靠抛错，由入口工厂的错误归一统一映射；
+ * 与既有 HttpGuard 并存——守卫在管道之前串行执行，管道负责需要「环绕」能力的横切逻辑。
+ * 关键约束：`next()` 不可重复调用（重入直接抛错，避免后置逻辑执行两次）；
+ * 管道不吞异常，任何中间件抛错都向调用方冒泡。
+ */
+import type { CloudFunctionRequest } from '../middleware/http/types'
+
+/** 管道上下文：请求快照与业务作用域 */
+export interface PipelineContext<TScope> {
+    readonly request: CloudFunctionRequest
+    readonly scope: TScope
+}
+
+/** 中间件：调用 `next()` 表示继续，抛错表示中断 */
+export type PipelineMiddleware<TScope> = (ctx: PipelineContext<TScope>, next: () => Promise<void>) => Promise<void>
+
+/** 串行执行中间件管道 */
+export async function runPipeline<TScope>(
+    middlewares: readonly PipelineMiddleware<TScope>[],
+    ctx: PipelineContext<TScope>,
+): Promise<void> {
+    let lastIndex = -1
+
+    async function dispatch(position: number): Promise<void> {
+        if (position <= lastIndex) {
+            throw new Error('中间件 next() 被重复调用')
+        }
+        lastIndex = position
+        const middleware = middlewares[position]
+        if (middleware === undefined) {
+            return
+        }
+        await middleware(ctx, () => dispatch(position + 1))
+    }
+
+    await dispatch(0)
+}

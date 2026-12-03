@@ -5,7 +5,7 @@
  * 关键约束：令牌与刷新令牌只在库内保存摘要，客户端档案只存密文；动作授权默认拒绝，
  * 裸 `*` 视为非法配置。
  */
-import type { EnvelopeError } from '../../shared/envelope'
+import type { EnvelopeError } from '../../runtime/src/shared/envelope'
 
 /** 设备鉴权错误码：与平台统一错误码保持同名子集 */
 export type DeviceAuthErrorCode =

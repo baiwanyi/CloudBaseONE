@@ -9,7 +9,7 @@ import { createToken, sha256Hex } from './crypto'
 import { DeviceAuthError, authInvalid } from './errors'
 import { LIFECYCLE_MESSAGES } from './messages'
 import type { DeviceAuthStore, SessionGrant } from './types'
-import { runSideEffectSafely } from '..'
+import { runSideEffectSafely } from '../../runtime/src/middleware'
 
 /** 会话管理能力：签名与生命周期服务共同委托的会话簇 */
 export interface SessionManager {
