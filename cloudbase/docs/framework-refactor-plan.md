@@ -1,7 +1,7 @@
 # 云函数开发框架重构方案（cloudbase → 可复用框架）
 
 编制日期：2026-12-03
-状态：批次 12 已执行（阶段 0 + 1 + 2 + 3-A…3-G，见第 16 节）；决策 2 已由 POC 判定（不采用 tcb-ff）
+状态：批次 13 已执行（阶段 0 + 1 + 2 + 3-A…3-H，见第 16 节）；决策 2 已由 POC 判定（不采用 tcb-ff）
 范围：本目录（`cloudbase/`）与 `E:\Git\Projects\webianone` 的 `cloudbase/`、`cli/` 现状对比分析
 
 ---
@@ -1003,3 +1003,30 @@ CI 中增加「`cbf types` 后 `git diff --exit-code`」作为第二道漂移防
 **本轮修复**：初版把 `emit` 留在失败分支，导致入口 `catch` 又 emit 一次——`--json` 下 stdout 出现两个对象，破坏「只输出一个结果对象」的契约。改为由 `CliError.details` 携带明细、入口统一输出。
 
 **未做（批次 13）**：`cbf init`（依赖框架可发布）、`cbf route`（依赖 test 环境实测）、CI 中加 `cbf types && git diff --exit-code`。
+
+### 批次 13 — 2026-12-03：体积基线门禁（阶段 3-H）
+
+**范围与目标**：把 §12.2 的体积回归门禁落成命令——`buildAll` 产出逐函数体积，`cbf build --report`
+与 `baseline.json` 对比，超过 110% 告警、超过 130% 阻断。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 体积采集 | `buildAll` 返回 `functions: [{ name, indexBytes, indexGzipBytes, serverBytes, serverGzipBytes }]`（gzip 为准，原始体积随 minify 版本漂移） |
+| 基线读写 | 新增 `packages/cli/src/lib/size-report.mjs`：`readBaseline` / `writeBaseline` / `compareSizes` / `renderReport` |
+| 命令参数 | `cbf build --report` 输出对比表；`--update-baseline` 重建基线；`--fail-on-budget` 在超 130% 时以 `E_BUILD`(5) 退出 |
+| 基线入库 | 生成 `cloudbase/baseline.json`（3 函数 / 5 项指标：cloudbase index、health index+server、wechat index+server） |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| 无基线时 `--report` | 提示「执行 cbf build --update-baseline 建立基线」，不阻断（exit 0） |
+| `--update-baseline` | 生成 `baseline.json`，含 23959 / 5125+5663 / 88856+89559 字节 |
+| `--report --fail-on-budget`（自对比） | 5 项全 `+0.0%`，超预算 0 项，exit 0 |
+| 负向（把 health index 基线改为 3000） | `✖ health index 2.9 KiB → 5.0 KiB +70.8%`，超预算 1 项，**exit 5** |
+| 恢复基线 | 0 项，exit 0 |
+| `tsc` / `eslint` / 单测 / `cbf check` | 0 / 0 / 240 全通过 / 11 项 0 问题 |
+
+**未做（批次 14）**：`cbf init`（依赖框架可发布）、`cbf route`（依赖 tcb 登录态与 test 环境）、CI 中加 `cbf types && git diff --exit-code` 与 `cbf build --report --fail-on-budget`。
