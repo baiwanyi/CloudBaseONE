@@ -17,8 +17,10 @@ import {
     DEFAULT_MAX_BODY_BYTES,
     extractBearerToken,
     HttpInputError,
+    normalizeIp,
     readUserAgent,
     renderResponse,
+    resolveClientIp,
     resolveCorsHeaders,
     resolvePreflightHeaders,
     runSideEffectDetached,
@@ -100,6 +102,42 @@ describe('CORS 预检与空体响应', () => {
         expect(response.isBase64Encoded).toBe(false)
         expect(response.headers['Access-Control-Max-Age']).toBe('600')
         expect(response.headers['X-Content-Type-Options']).toBe('nosniff')
+    })
+})
+
+describe('来源 IP 解析', () => {
+    it('候选字段命中时返回规范化后的值', () => {
+        expect(resolveClientIp({ requestContext: { sourceIp: '001.002.003.004' } })).toBe('1.2.3.4')
+    })
+
+    it('候选字段值非法时继续尝试下一个候选', () => {
+        expect(resolveClientIp({ requestContext: { sourceIp: 'unknown', clientIp: '10.0.0.1' } })).toBe('10.0.0.1')
+    })
+
+    it('候选全不命中时按值兜底识别，并折叠 IPv4-mapped 地址', () => {
+        const event = { requestContext: { appId: 'env-xxx', upstreamSourceIp: '::ffff:192.168.1.1' } }
+        expect(resolveClientIp(event)).toBe('192.168.1.1')
+    })
+
+    it('指定字段时只认该字段，不做兜底', () => {
+        const event = { requestContext: { sourceIp: '10.0.0.1', otherIp: '10.0.0.2' } }
+        expect(resolveClientIp(event, 'otherIp')).toBe('10.0.0.2')
+        expect(resolveClientIp(event, 'missing')).toBeNull()
+    })
+
+    it('没有合法 IP 时返回 null', () => {
+        expect(resolveClientIp({ requestContext: { appId: 'env', requestId: 'abc' } })).toBeNull()
+        expect(resolveClientIp({})).toBeNull()
+        expect(resolveClientIp(null)).toBeNull()
+    })
+
+    it('绝不读取请求头中的转发字段', () => {
+        const event = { headers: { 'x-forwarded-for': '1.2.3.4' }, requestContext: {} }
+        expect(resolveClientIp(event)).toBeNull()
+    })
+
+    it('规范化 IPv6 时统一小写并去掉 zone id', () => {
+        expect(normalizeIp('FE80::1%eth0')).toBe('fe80::1')
     })
 })
 

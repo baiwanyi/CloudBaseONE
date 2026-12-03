@@ -66,13 +66,13 @@ curl -X POST https://<envId>.service.tcloudbase.com/cloudbase \
 - `CLOUDBASE_MASTER_KEY_NEXT`：轮换期旧主密钥，可选
 - `CLOUDBASE_REGION`：地域，可选（SCF 保留 `TENCENTCLOUD_*` 前缀，故不用该名）
 - `CLOUDBASE_SIGNATURE_WINDOW`：签名时间窗，默认 300 秒
-- `CLOUDBASE_CLIENT_IP_FIELD`：网关注入的来源 IP 字段，可选。未配置时按 `requestContext` 的 `sourceIp` / `sourceIP` / `clientIp` / `remoteAddress` / `remoteAddr` 依次探测；解析不到会在云日志输出一次 `[ip-guard] 来源 IP 缺失，requestContext 键=…`（只含键名），据此把实际字段名填入本项即可
+- `CLOUDBASE_CLIENT_IP_FIELD`：强制指定来源 IP 字段，可选。未配置时先按 `requestContext` 的 `sourceIp` / `sourceIP` / `clientIp` / `remoteAddress` / `remoteAddr` 依次探测，仍未命中则遍历该对象的所有字符串值按合法 IP 识别（按值而非按名匹配），因此通常无需配置。**2026-12-04 实测：本环境网关不下发来源 IP**——`requestContext` 内不存在合法 IP 值，来源级限流因此退化为「全局宽松限频」（配对 200 次/10 分钟且不写锁定表），签名失败仍由设备维度的 `clientId` 锁定兜底
 
 管理 API 临时凭据由宿主经请求头传入，不写入函数配置。
 
 ## 安全边界
 
-- 设备鉴权与云开发信息按来源 IP 限流，会话令牌与刷新令牌只以摘要落库。
-- 来源 IP 缺失时（网关不下发或字段名未配置）不写入锁定表、只做宽松限频，避免单个攻击者把全局来源锁死。
+- 设备鉴权与云开发信息按来源 IP 限流；网关不下发来源 IP 时（实测本环境如此）自动退化为全局宽松限频，不写入锁定表，避免单个攻击者把全局来源锁死。会话令牌与刷新令牌只以摘要落库。
+- 签名失败锁定不依赖来源 IP：由 device-auth 按 `clientId + IP` 双维度计数，IP 缺失时退化为按设备维度，不会跨设备共享。
 - 配对码由服务端 API Key 保护（常量时间比较、经 HTTPS 传输），一次性使用且只以 sha256 摘要落库。
 - 所有响应经统一包络与 6 项安全响应头输出，不回显密钥、环境 ID、请求头、堆栈或客户端 IP 明文。

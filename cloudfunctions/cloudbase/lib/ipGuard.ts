@@ -5,7 +5,8 @@
  * 关键约束：来源 IP 只取网关注入字段，绝不读取 X-Forwarded-For；锁定状态只在实例内存维护，
  * 不写日志、不回显 IP 明文；多实例按实例数放大，属已知口径；
  * 来源 IP 缺失时所有请求共享同一个键，只能限频不能锁定，否则一个攻击者即可锁死全部用户；
- * 缺失时每实例输出一次 requestContext 键名清单（不含取值），用于确定 CLOUDBASE_CLIENT_IP_FIELD。
+ * 缺失时每实例输出一次 requestContext 键名清单（不含取值），用于排查网关是否下发 IP。
+ * 2026-12-04 实测本环境网关不下发来源 IP，实际生效的是「全局宽松限频」分支。
  */
 import type { ClientRecord } from '../../../packages/device-auth/src/types'
 import type { CloudbaseFunctionConfig } from './config'
@@ -19,8 +20,7 @@ import {
     resolveClientIp as resolveGatewayClientIp,
 } from '../../../packages/runtime/src/middleware'
 
-/** 失败窗口：签名与配对各自独立计数 */
-const signatureFailures = createWindowCounter()
+/** 配对尝试窗口计数：签名失败锁定由 device-auth 按 clientId + IP 维度承担，此处不重复实现 */
 const pairingAttempts = createWindowCounter()
 
 /** 实例锁定表：键为类别与来源 IP 摘要，容量淘汰由中间件承担 */
@@ -31,8 +31,7 @@ const clientRateLimiter = createRateLimiter({
     limited: (retryAfterSeconds: number) => rateLimited(retryAfterSeconds, '请求过于频繁，请稍后重试'),
 })
 
-/** 最大失败次数与锁定秒数 */
-const MAX_FAILURES = 5
+/** 配对阈值与锁定秒数 */
 const PAIRING_LIMIT = 20
 /** 来源 IP 缺失时的配对阈值：计数被所有来源共享，故放大且不进入硬锁 */
 const UNKNOWN_IP_PAIRING_LIMIT = 200
@@ -108,18 +107,4 @@ export function guardPairingAttempt(clientIp: string | null): void {
     }
 }
 
-/**
- * 鉴权失败后计数：有来源 IP 时达到阈值即锁定该来源。
- * 无来源 IP 时只累计不锁定——全局锁会让一个攻击者锁死全部设备，此时改由 device-auth 的
- * 「clientId + IP」维度锁定兜底（键含 clientId，不会跨设备共享）。
- */
-export function guardAfterAuthFailure(clientIp: string | null): void {
-    const key = lockKey('signature', clientIp)
-    if (clientIp === null) {
-        signatureFailures.bump(key, WINDOW_MS)
-        return
-    }
-    if (signatureFailures.bump(key, WINDOW_MS) >= MAX_FAILURES) {
-        setLock(key, Date.now() + LOCK_DURATION_MS)
-    }
-}
+

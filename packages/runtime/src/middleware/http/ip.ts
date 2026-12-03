@@ -53,7 +53,9 @@ export function normalizeIp(raw: string): string | null {
 
 /**
  * 解析来源 IP。
- * fieldOverride 非空时只认该字段（用于网关字段实测后固化），否则按候选字段顺序探测；
+ * fieldOverride 非空时只认该字段（用于网关字段实测后固化），否则先按候选字段顺序探测；
+ * 候选全不命中时再遍历 requestContext 的字符串值，取第一个能规范化为合法 IP 的值——
+ * 这样网关字段名不在候选列表内也能拿到来源，属「按值识别」而非「按名猜测」；
  * 只读 requestContext 下的一层字符串字段，不遍历嵌套结构与请求头。
  */
 export function resolveClientIp(event: unknown, fieldOverride: string | null = null): string | null {
@@ -70,8 +72,22 @@ export function resolveClientIp(event: unknown, fieldOverride: string | null = n
     }
     for (const field of CLIENT_IP_FIELDS) {
         const value = context[field]
-        if (typeof value === 'string' && value.length > 0) {
-            return normalizeIp(value)
+        if (typeof value !== 'string' || value.length === 0) {
+            continue
+        }
+        const normalized = normalizeIp(value)
+        if (normalized !== null) {
+            return normalized
+        }
+    }
+    // 按值兜底：requestContext 由网关注入、客户端无法伪造，命中合法 IP 即可作为来源
+    for (const value of Object.values(context)) {
+        if (typeof value !== 'string' || value.length === 0) {
+            continue
+        }
+        const normalized = normalizeIp(value)
+        if (normalized !== null) {
+            return normalized
         }
     }
     return null
