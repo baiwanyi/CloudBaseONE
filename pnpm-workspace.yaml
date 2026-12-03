@@ -1,11 +1,13 @@
+# 本仓库即云函数工程根：单包安装，此文件只承载 pnpm 的构建脚本放行配置。
+# allowBuilds 是 pnpm 11 的写法，onlyBuiltDependencies 是 pnpm 12 的写法，两者并存以兼容不同版本。
 packages:
-    - cloudbase
+    - '.'
 
-# pnpm 12 起构建脚本需显式放行：esbuild 需要 postinstall 安装原生二进制
 allowBuilds:
-  core-js-pure: set this to true or false
-  esbuild: set this to true or false
+    # esbuild 安装时下载预编译二进制，构建与 vitest 都依赖它
+    esbuild: true
+    # core-js-pure 的安装脚本仅打印赞助信息，无构建产物需求
+    core-js-pure: false
 
 onlyBuiltDependencies:
     - esbuild
-    - core-js-pure

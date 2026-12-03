@@ -1,7 +1,0 @@
-# cloudbase/ 是独立 Node 包，不纳入根 pnpm workspace，故自带一份 workspace 配置。
-# 该文件只承载本项目自己的依赖构建策略：pnpm 11 起 allowBuilds 统一存放于此。
-allowBuilds:
-    # esbuild 安装时下载预编译二进制，构建与 vitest 都依赖它
-    esbuild: true
-    # core-js-pure 的安装脚本仅打印赞助信息，无构建产物需求
-    core-js-pure: false

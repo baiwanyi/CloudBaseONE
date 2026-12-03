@@ -7,12 +7,6 @@ settings:
 importers:
 
   .:
-    devDependencies:
-      vitest:
-        specifier: 5.1.2
-        version: 5.1.2(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15))
-
-  cloudbase:
     dependencies:
       '@cloudbase/js-sdk':
         specifier: 3.11.2
