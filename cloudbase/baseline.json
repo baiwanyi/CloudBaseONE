@@ -1,0 +1,17 @@
+{
+    "generatedBy": "cbf build --update-baseline",
+    "functions": {
+        "cloudbase": {
+            "indexGzipBytes": 23959,
+            "serverGzipBytes": null
+        },
+        "health": {
+            "indexGzipBytes": 5125,
+            "serverGzipBytes": 5663
+        },
+        "wechat": {
+            "indexGzipBytes": 88856,
+            "serverGzipBytes": 89559
+        }
+    }
+}

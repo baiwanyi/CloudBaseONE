@@ -93,6 +93,9 @@ if (functionDirs.length === 0) {
 
 const functionNames = functionDirs.map((dir) => path.basename(dir))
 
+/** 逐函数产物体积：供 CLI 体积报告与基线对比（gzip 字节数为准，原始体积随 minify 版本漂移） */
+const builtFunctions = []
+
 // 配置即代码：先加载全部函数配置，构建循环与根配置都以此为准（缺失或非法即中止）
 const functionConfigs = new Map(
     functionDirs.map((dir) => {
@@ -242,6 +245,13 @@ for (const functionName of functionNames) {
     log(
         `[build] ${functionName}/ 完成（index.js ${(indexGzip.rawBytes / 1024).toFixed(1)} KiB，${gzipSummary}，依赖 ${dependencySummary}，manifest ${manifestHash}）`,
     )
+    builtFunctions.push({
+        name: functionName,
+        indexBytes: indexGzip.rawBytes,
+        indexGzipBytes: indexGzip.gzBytes,
+        serverBytes: serverGzip === null ? null : serverGzip.rawBytes,
+        serverGzipBytes: serverGzip === null ? null : serverGzip.gzBytes,
+    })
 }
 
 // 根目录 cloudbaserc.json：声明函数清单与统一函数的网关路由（供声明式部署与工具读取）。
@@ -264,7 +274,7 @@ log(`[build] cloudbaserc.json 已生成，包含 ${functionNames.length} 个函�
 
 return {
     manifestHash,
-    functions: functionNames.map((name) => ({ name })),
+    functions: builtFunctions,
 }
 }
 

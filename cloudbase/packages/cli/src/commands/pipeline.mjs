@@ -10,6 +10,7 @@ import { emit, log } from '../lib/context.mjs'
 import { readFlag } from '../lib/args.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { runScript } from '../lib/exec.mjs'
+import { compareSizes, readBaseline, renderReport, writeBaseline } from '../lib/size-report.mjs'
 
 /**
  * 执行构建：环境准备仍走脚本，构建主体直接调用导出的 `buildAll`（少一层进程，
@@ -37,11 +38,32 @@ async function runBuild(ctx) {
     }
 }
 
-/** 构建 */
+/** 构建：可选输出体积报告并与基线对比 */
 export const build = {
-    summary: '准备 .env 并构建全部云函数产物',
-    async run(ctx) {
+    summary: '准备 .env 并构建全部云函数产物（--report 对比体积基线）',
+    async run(ctx, { flags }) {
         const result = await runBuild(ctx)
+
+        if (readFlag(flags, 'update-baseline')) {
+            writeBaseline(ctx.root, result.functions)
+            log(ctx, '[sizes] 体积基线已更新：baseline.json')
+        }
+        if (readFlag(flags, 'report')) {
+            const baseline = readBaseline(ctx.root)
+            const rows = compareSizes(result.functions, baseline)
+            for (const line of renderReport(rows, baseline !== null)) {
+                log(ctx, line)
+            }
+            if (readFlag(flags, 'fail-on-budget') && rows.some((row) => row.status === 'fail')) {
+                throw new CliError(
+                    '产物体积超出预算（>130% 基线）',
+                    EXIT.BUILD,
+                    'E_BUILD',
+                    { functions: rows },
+                )
+            }
+        }
+
         emit(ctx, { command: 'build', ok: true, exitCode: EXIT.OK, data: result })
         log(ctx, '构建完成')
         return EXIT.OK
