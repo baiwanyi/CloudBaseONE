@@ -1059,6 +1059,38 @@ CI 中增加「`cbf types` 后 `git diff --exit-code`」作为第二道漂移防
 **未做（批次 15）**：`cbf init`（依赖框架可发布）、`cbf route`（依赖 tcb 登录态与 test 环境）、
 CI 中加 `cbf types && git diff --exit-code`、`cbf build --report --fail-on-budget` 与 `cbf smoke` 三道门禁。
 
+### 批次 18 — 2026-12-03：默认函数同步与拆分决策（阶段 4-A）
+
+**范围与目标**：为「`cloudbase/` 整体抽出为独立仓库、`cloudfunctions/` 作为框架默认函数」做准备——
+先落地函数的同步策略与 `cbf sync`，使消费方可以按需拉取框架自带函数。
+
+**决策（已定）**
+
+- 拆分单位是**整个 `cloudbase/`**（框架 + 业务一起走），不是只抽 `packages/`。
+- 新仓库布局为 `cloudbase/` 与 `__tests__/cloudbase/` 平级，**相对路径零改动**（vitest 的 `root: '..'`、
+  测试里的 `../../../cloudbase/...`、tsconfig 的 `../__tests__/cloudbase/**` 全部保持原样）。
+- `cloudfunctions/` 作为框架默认函数：`health` 为 `required`（必选），`cloudbase` / `wechat` 为 `optional`（按需）。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 同步策略字段 | `function.config.ts` 新增 `sync: 'required' \| 'optional'`（缺省 `optional`）；`health` = required，`cloudbase` / `wechat` = optional |
+| 校验与归一 | `function-config.mjs` 校验取值并归一到统一结构；`function-contract.mjs` 的契约增加 `sync`，`types/endpoints.json` 重新生成 |
+| 类型声明 | `packages/cli/src/config.ts` 的 `FunctionConfig` 增加 `sync` 可选字段 |
+| 同步命令 | 新增 `cbf sync`：`--list` 列策略、`--to` 指定目标、`--functions` 选 optional、`--force` 覆盖已存在；`required` 始终同步；复制时跳过 `node_modules` / `.git` / `dist` |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| `cbf sync --list` | `required health（必选）`、`optional cloudbase（可选）`、`optional wechat（可选）` |
+| `cbf sync --to <临时目录> --functions wechat` | `✔ health 已同步`、`✔ wechat 已同步`、`- cloudbase 未选中`；两函数的五件套完整 |
+| `cbf types` / `cbf check` | 契约含 `sync`；13 项 0 问题 |
+| `tsc` / `eslint` / 单测 | 0 / 0 / 241 全通过 |
+
+**未做（批次 19）**：执行仓库拆分。需确认新仓库路径、是否保留 git 历史（`git filter-repo`）、是否推送到远程。
+
 ### 批次 15 — 2026-12-03：脚本入口一致性门禁（阶段 3-J）
 
 **范围与目标**：把 §12.7 实现约束第 5 条落成规则——`build` / `deploy` / `verify:bundle` / `check:standards`
