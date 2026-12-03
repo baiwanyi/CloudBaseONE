@@ -1,15 +1,18 @@
 /**
- * 本地冒烟：进程内加载每个函数并调用一次探针事件，校验响应未 5xx、包络六字段齐全、安全响应头齐备。
- * 复用约定：加载复用 bundle.mjs、环境注入复用 env-inject、形态判定复用 function-config——
- * 与 dev / build 同一套口径，冒烟结果才具备发布前参考价值。
- * 关键约束：只验证「服务可达且形状正确」，不校验业务数据（那属于集成测试）；
- * 4xx 视为通过（鉴权失败、路由不存在都是正常的服务响应），5xx 与包络缺失才失败。
+ * 冒烟检查，两种模式：
+ * - 缺省（本地）：进程内加载每个函数并调用一次探针事件，校验响应未 5xx、包络六字段齐全、安全响应头齐备；
+ * - `--device`（线上）：对已部署环境跑完整设备链路，覆盖签名协议、网关透传、会话轮换与吊销。
+ * 复用约定：本地模式加载复用 bundle.mjs、环境注入复用 env-inject、形态判定复用 function-config——
+ * 与 dev / build 同一套口径；线上模式的流程实现落在 lib/device-flow.mjs。
+ * 关键约束：本地模式只验证「服务可达且形状正确」（4xx 视为通过，5xx 与包络缺失才失败）；
+ * 线上模式会创建一条临时设备并在末尾自行吊销，且只输出状态码与错误码，不打印任何令牌明文。
  */
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { readValue } from '../lib/args.mjs'
+import { readFlag, readValue } from '../lib/args.mjs'
 import { loadFunctionMain } from '../lib/bundle.mjs'
 import { emit, functionsRoot, log, packageRoot } from '../lib/context.mjs'
+import { runDeviceFlow } from '../lib/device-flow.mjs'
 import { injectProjectEnv } from '../lib/env-inject.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { listFunctionNames } from '../lib/functions.mjs'
@@ -73,10 +76,51 @@ function assessResponse(response) {
     return { statusCode, problems }
 }
 
-/** 本地冒烟 */
+/**
+ * 线上设备链路冒烟：签发配对码 → 配对 → 会话 → 列表 → 续期 → 宽限重试 → 吊销 → 失效校验。
+ * @param {import('../lib/context.mjs').CliContext} ctx CLI 上下文
+ * @param {Record<string, unknown>} flags 已解析的命令行参数
+ */
+async function runDeviceSmoke(ctx, flags) {
+    const injectedKeys = await injectProjectEnv(ctx)
+    const base = readValue(flags, 'base') ?? process.env['CLOUDBASE_GATEWAY_BASE'] ?? null
+    if (base === null || base.trim() === '') {
+        throw new CliError(
+            '缺少网关基址：用 --base 指定，或在 .env 配置 CLOUDBASE_GATEWAY_BASE（形如 https://<envId>-<appid>.<region>.app.tcloudbase.com）',
+            EXIT.USAGE,
+            'E_USAGE',
+        )
+    }
+    const apiKey = process.env['CLOUDBASE_APIKEY'] ?? ''
+    if (apiKey.trim() === '') {
+        throw new CliError('缺少 CLOUDBASE_APIKEY，无法签发配对码', EXIT.CONFIG, 'E_CONFIG')
+    }
+    const group = readValue(flags, 'group') ?? `e2e-${Date.now().toString(36)}`
+    log(ctx, `[smoke] .env 已注入 ${String(injectedKeys)} 个键，开始设备链路探测（group=${group}）`)
+
+    const result = await runDeviceFlow({ base, apiKey, group })
+    for (const step of result.steps) {
+        log(ctx, `  ${step.isOk ? '✔' : '✖'} ${step.name} — ${step.detail}`)
+    }
+    if (!result.isAllPassed) {
+        const failed = result.steps.filter((step) => !step.isOk).length
+        throw new CliError(`设备链路探测失败：${String(failed)} 步未通过`, EXIT.FAILURE, 'E_SMOKE', {
+            steps: result.steps,
+            failed,
+        })
+    }
+    emit(ctx, { command: 'smoke', mode: 'device', ok: true, exitCode: EXIT.OK, data: { steps: result.steps } })
+    log(ctx, `[smoke] 设备链路 ${String(result.steps.length)} 步全部通过`)
+    return EXIT.OK
+}
+
+/** 冒烟：缺省本地进程内，`--device` 走线上设备链路 */
 export const smoke = {
-    summary: '本地冒烟：进程内调用每个函数，校验状态码、包络与安全响应头',
+    summary: '冒烟：缺省进程内校验各函数形态，--device 跑线上设备链路端到端',
     async run(ctx, { flags }) {
+        if (readFlag(flags, 'device')) {
+            return runDeviceSmoke(ctx, flags)
+        }
         const only = readValue(flags, 'only')
         const { loadFunctionConfig } = await import(
             pathToFileURL(path.join(packageRoot, 'scripts', 'build', 'lib', 'function-config.mjs')).href

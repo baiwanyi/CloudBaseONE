@@ -24,6 +24,7 @@ const HELP = `cbf <命令> [选项]
   dev [--only <fn>] [--port <n>] [-w] 本地多函数网关（按 function.config.ts 的 http 触发转发，-w 热重载）
   invoke <fn> --event <json>   本地调用单个函数（Event 形态调试，event 可写 @文件）
   smoke [--only <fn>]          本地冒烟：进程内调用每个函数，校验状态码、包络与安全响应头
+  smoke --device [--base <url>] 线上冒烟：跑完整设备链路（签发→配对→会话→续期→吊销）
   sync [--list]                列出框架自带云函数（随包分发，无需复制到消费端）
   types                        生成端点契约（types/endpoints.json + endpoints.d.ts）
   build                        准备 .env 并构建全部云函数产物
@@ -60,7 +61,7 @@ function readVersion() {
 const COMMANDS = {
     dev: { ...dev, usage: 'dev [--only <fn>] [--port <n>] [-w]' },
     invoke: { ...invoke, usage: 'invoke <函数名> --event <json|@文件>' },
-    smoke: { ...smoke, usage: 'smoke [--only <fn>]' },
+    smoke: { ...smoke, usage: 'smoke [--only <fn>] | smoke --device [--base <url>] [--group <g>]' },
     sync: { ...sync, usage: 'sync [--from <dir>] [--list]' },
     types: { ...types, usage: 'types' },
     build: { ...build, usage: 'build [--report] [--update-baseline] [--fail-on-budget]' },
