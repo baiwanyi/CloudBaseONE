@@ -13,16 +13,14 @@
 | `cbf dev [--only <fn>] [--port <n>] [-w]` | 本地多函数网关：按 `function.config.ts` 的 http 触发转发；端口占用自动顺延；`-w` 监听变更并热重载；每次请求打印一行 `方法 路径 → 函数 状态码（耗时）` |
 | `cbf invoke <fn> --event <json\|@文件>` | 本地单次调用（Event 形态调试）；响应状态码 ≥400 时退出码为 1 |
 | `cbf smoke [--only <fn>]` | 本地冒烟：进程内调用每个函数，校验状态码未 5xx、五项安全响应头与六字段包络；4xx 视为通过 |
-| `cbf sync [--list] [--to <dir>] [--functions a,b] [--force]` | 同步框架默认云函数：`required`（`health`）始终同步，`optional`（`cloudbase`）按 `--functions` 选择 |
+| `cbf sync [--list] [--from <dir>]` | 列出框架自带云函数及其同步策略；`--to` / `--functions` / `--force` 已停用并显式拒绝（源码随包分发，不再复制到消费端） |
 | `cbf types` | 生成端点契约 `types/endpoints.json` 与 `types/endpoints.d.ts`（幂等，可入 CI 比对） |
-| `cbf build [--report] [--update-baseline] [--fail-on-budget]` | 准备 `.env` 并构建；`--report` 与 `baseline.json` 对比（告警 >110%、超预算 >130%），`--update-baseline` 重建基线 |
+| `cbf build [--report] [--update-baseline] [--fail-on-budget]` | 准备 `.env` 并构建；`--report` 与 `baseline.json` 对比（告警 >110%、超预算 >130%），`--fail-on-budget` 必须与 `--report` 同用，`--update-baseline` 重建基线 |
 | `cbf verify [--allow-empty-env-id]` | 产物结构、依赖与可加载性自检 |
 | `cbf check` | 规范门禁（目录 / 配置收口 / 包络 / 边界 / 运行时纯净 / 模板） |
 | `cbf deploy [--dry-run]` | 构建后逐函数部署（需先 `tcb login`）；`--dry-run` 只打印命令清单，不做云端查询与上传 |
 | `cbf env list` | 环境变量清单（只显示是否填写） |
-| `cbf function list` | 函数清单与结构性标记 |
-| `cbf function add <name> [--template <id>]` | 按模板生成函数 |
-| `cbf function remove <name> --yes` | 删除函数 |
+| `cbf function list` | 函数清单与结构性标记（`add` / `remove` 已停用：源码由框架仓库维护，请在仓库端用 `cbf template scaffold`） |
 | `cbf template <子命令>` | 转发模板注册表 |
 
 ## 全局选项
@@ -30,7 +28,7 @@
 | 选项 | 说明 |
 |---|---|
 | `--json` | stdout 只输出一个结果对象 `{ command, ok, exitCode, data?, error? }` |
-| `--dry-run` | 只打印将要执行的动作（当前仅 `function remove` 支持） |
+| `--dry-run` | 只打印将要执行的动作（当前仅 `deploy` 支持：构建后打印部署命令清单，不上传） |
 | `--verbose` | 输出更详细日志 |
 | `-h, --help` | 全局帮助；`cbf <命令> --help` 只打印该命令的用法，不执行命令 |
 | `-v, --version` | 版本 |

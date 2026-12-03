@@ -42,6 +42,10 @@ async function runBuild(ctx) {
 export const build = {
     summary: '准备 .env 并构建全部云函数产物（--report 对比体积基线）',
     async run(ctx, { flags }) {
+        // 预算门禁依赖体积报告：未开 --report 时静默失效会让 CI 误判为通过
+        if (readFlag(flags, 'fail-on-budget') && !readFlag(flags, 'report')) {
+            throw new CliError('--fail-on-budget 必须与 --report 同时使用', EXIT.USAGE, 'E_USAGE')
+        }
         const result = await runBuild(ctx)
 
         if (readFlag(flags, 'update-baseline')) {

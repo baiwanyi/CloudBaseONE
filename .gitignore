@@ -7,6 +7,7 @@ dist.stale-*/
 coverage/
 coverage-unit/
 coverage-integration/
+coverage-merged/
 
 # 本地调试临时打包产物（cbf dev / invoke / smoke）
 .cbf/

@@ -31,6 +31,14 @@ function readSourceFunctions(from, loadConfig) {
 export const sync = {
     summary: '列出框架自带的云函数（随包分发，无需复制到消费端）',
     async run(ctx, { flags }) {
+        const unsupported = ['to', 'functions', 'force'].filter((name) => flags[name] !== undefined)
+        if (unsupported.length > 0) {
+            throw new CliError(
+                `sync 不支持 ${unsupported.map((name) => `--${name}`).join('、')}：云函数随包分发，无需同步到消费端`,
+                EXIT.USAGE,
+                'E_USAGE',
+            )
+        }
         const { loadFunctionConfig } = await import(
             pathToFileURL(path.join(packageRoot, 'scripts', 'build', 'lib', 'function-config.mjs')).href
         )
