@@ -2,13 +2,13 @@
  * 云开发信息处理：对外提供 GET /cloudbase/info，返回环境、套餐与资源点用量。
  * 复用约定：会话校验来自共享 device-auth 域，业务数据来自 lib/usage.service.ts，
  * 响应由 lib/response 统一组装；路径与方法判定由统一入口的路由表承担，本模块只处理业务。
- * 关键约束：未通过设备会话校验不得读取用量；通过后按设备 qps/burst 限流；响应只含白名单 DTO，
- * 不回显令牌、密钥、环境原始响应或堆栈。
+ * 关键约束：未通过设备会话校验不得读取用量；通过后过设备访问闸门（qps/burst 与日配额）；
+ * 响应只含白名单 DTO，不回显令牌、密钥、环境原始响应或堆栈。
  */
 import { type DispatchResult, extractBearerToken, type CloudFunctionRequest } from '../../../packages/runtime/src/middleware'
 import { getConfig } from '../lib/config'
 import { verifyCloudbaseInfoSession } from '../lib/deviceAuth'
-import { guardClientRate } from '../lib/ipGuard'
+import { guardDeviceAccess } from '../lib/quotaGuard'
 import { failResult, okResult, type RoutePayload, type RouteScope } from '../lib/response'
 import { CloudbaseInfoService, type CloudbaseInfoData } from '../lib/usage.service'
 
@@ -32,8 +32,8 @@ export async function handleInfo(
         return failResult<CloudbaseInfoData>(scope, ACTION, 401, 'AUTH_INVALID', '缺少或错误的会话凭据')
     }
     const config = getConfig()
-    const auth = await verifyCloudbaseInfoSession(config, token)
-    guardClientRate(auth.client)
+    const auth = await verifyCloudbaseInfoSession(token)
+    await guardDeviceAccess(auth.client, ACTION)
     scope.clientId = auth.client._id
     const secretId = request.headers['x-zhai-tc-secret-id']
     const secretKey = request.headers['x-zhai-tc-secret-key']

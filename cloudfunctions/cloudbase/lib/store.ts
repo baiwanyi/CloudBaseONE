@@ -4,9 +4,10 @@
  * 关键约束：环境变量只在 lib/config.ts 读取；文档不存在返回 null，连接失败上抛由入口归一；
  * 用量快照集合名是对外缓存契约，变更须同步前端轮询口径。
  */
+import { getConfig } from './config'
 import { CLOUDBASE_COLLECTIONS } from './constants'
-import type { CacheReadResult, ClientRecord, DeviceAuthStore, QueryOptions } from '../../../packages/device-auth/src'
 import type { CloudbaseFunctionConfig } from './config'
+import { DEFAULT_DAILY_QUOTA, type CacheReadResult, type ClientRecord, type DeviceAuthStore, type QueryOptions } from '../../../packages/device-auth/src'
 import { createTtlCache, isRecord } from '../../../packages/runtime/src/middleware'
 import { CloudBaseApp, DatabaseService } from '../../../sdk'
 
@@ -115,20 +116,37 @@ function toClientRecord(raw: Record<string, unknown>): ClientRecord | null {
         accounts,
         qps: readNonNegative(raw['qps'], 5),
         burst: readNonNegative(raw['burst'], 10),
+        // 缺失配额字段按标准额度补齐：历史档案没有该字段，若补 0 会被配额闸门判为「禁止」
         dailyQuota: {
-            read: readNonNegative(dailyQuota['read'], 0),
-            write: readNonNegative(dailyQuota['write'], 0),
-            upload: readNonNegative(dailyQuota['upload'], 0),
-            publish: readNonNegative(dailyQuota['publish'], 0),
+            read: readNonNegative(dailyQuota['read'], DEFAULT_DAILY_QUOTA.read),
+            write: readNonNegative(dailyQuota['write'], DEFAULT_DAILY_QUOTA.write),
+            upload: readNonNegative(dailyQuota['upload'], DEFAULT_DAILY_QUOTA.upload),
+            publish: readNonNegative(dailyQuota['publish'], DEFAULT_DAILY_QUOTA.publish),
         },
         createdAt: typeof raw['createdAt'] === 'number' ? raw['createdAt'] : 0,
         lastSeenAt: typeof raw['lastSeenAt'] === 'number' ? raw['lastSeenAt'] : null,
     }
 }
 
-/** 设备鉴权存储：在共享域适配器之上补充运维与测试所需的删除原语 */
+/** 设备鉴权存储：在共享域适配器之上补充运维所需的删除原语与日配额所需的原子自增 */
 export interface CloudbaseStore extends DeviceAuthStore {
     readonly removeDoc: (collection: string, id: string) => Promise<number>
+    /** 原子自增：文档不存在时先按 initial 建初值 */
+    readonly incDoc: (
+        collection: string,
+        id: string,
+        field: string,
+        delta: number,
+        initial: Record<string, unknown>,
+    ) => Promise<void>
+    /** 条件自增判限：命中返回 1，超限返回 0 */
+    readonly incWhereLessThan: (
+        collection: string,
+        id: string,
+        field: string,
+        delta: number,
+        limit: number,
+    ) => Promise<number>
 }
 
 /** 构造统一存储适配器 */
@@ -212,6 +230,40 @@ export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
         return result.deleted
     }
 
+    /**
+     * 原子自增：文档不存在时先按 initial 建初值再自增，避免并发下首次自增丢字段。
+     * insertDoc 对已存在的文档返回 false，属正常分支。
+     */
+    async function incDoc(
+        collection: string,
+        id: string,
+        field: string,
+        delta: number,
+        initial: Record<string, unknown>,
+    ): Promise<void> {
+        await insertDoc(collection, id, { ...initial, [field]: 0 })
+        await withCollection(collection, () => service().collection(collection).doc(id).update({
+            [field]: service().fieldUpdate('inc', delta),
+        }))
+    }
+
+    /**
+     * 条件自增：仅当 field + delta 不超过 limit 时自增，返回受影响行数。
+     * 判限与自增在同一条 where.update 里完成，避免「先读后写」的并发超发。
+     */
+    async function incWhereLessThan(
+        collection: string,
+        id: string,
+        field: string,
+        delta: number,
+        limit: number,
+    ): Promise<number> {
+        const result = await withCollection(collection, () => service().collection(collection)
+            .where({ _id: id, [field]: service().compare('lt', limit) })
+            .update({ [field]: service().fieldUpdate('inc', delta) }))
+        return result.updated
+    }
+
     async function getClient(clientId: string): Promise<CacheReadResult<ClientRecord>> {
         const cached = clientCache.read(clientId)
         if (cached.fresh !== null) return { record: cached.fresh, isDegraded: false }
@@ -239,7 +291,25 @@ export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
         updateDoc,
         updateWhere,
         removeDoc,
+        incDoc,
+        incWhereLessThan,
         getClient,
         invalidateClientCache: (clientId: string): void => clientCache.invalidate(clientId),
     }
+}
+
+/** 进程内共享存储实例：档案缓存与数据库句柄共用，避免各处新建导致缓存各自失效 */
+let sharedStore: CloudbaseStore | null = null
+
+/** 取得共享存储实例（首次调用时按当前配置构造） */
+export function getStore(): CloudbaseStore {
+    if (sharedStore === null) {
+        sharedStore = createStore(getConfig())
+    }
+    return sharedStore
+}
+
+/** 仅供测试重置共享实例 */
+export function resetStoreForTest(): void {
+    sharedStore = null
 }

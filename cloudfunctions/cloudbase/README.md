@@ -50,7 +50,7 @@ curl -X POST https://<envId>.service.tcloudbase.com/cloudbase \
 
 ## 平台初始化
 
-新环境首次启用时调用，建齐设备鉴权、账号、请求日志、用量缓存与元数据集合，并写入平台元数据；重复调用幂等。
+新环境首次启用时调用，建齐设备鉴权、账号、请求日志、用量缓存、日配额与元数据集合，并写入平台元数据；重复调用幂等。
 
 ```bash
 curl -X POST https://<envId>.service.tcloudbase.com/cloudbase \
@@ -74,5 +74,7 @@ curl -X POST https://<envId>.service.tcloudbase.com/cloudbase \
 
 - 设备鉴权与云开发信息按来源 IP 限流；网关不下发来源 IP 时（实测本环境如此）自动退化为全局宽松限频，不写入锁定表，避免单个攻击者把全局来源锁死。会话令牌与刷新令牌只以摘要落库。
 - 签名失败锁定不依赖来源 IP：由 device-auth 按 `clientId + IP` 双维度计数，IP 缺失时退化为按设备维度，不会跨设备共享。
+- 设备级日配额按 UTC 日窗口在 `cb_quotas` 计数，用条件自增把「判限 + 扣减」收进一条语句，并发下不会超发。档位映射：`device.auth/devices` 与 `cloudbase/info` 归 `read`，`session` / `refresh` / `logout` / `device/revoke` 归 `write`，未登记动作按 `write` 计（新增端点不会绕过）；`upload` / `publish` 为保留档位，当前无对应动作。
+- 配额按调用次数计费（失败重试同样计入，避免用错误绕过）。设备档案缺失 `dailyQuota` 字段时按标准额度补齐（read 5000 / write 300 / upload 100 / publish 5），**显式写 0 才表示该档位禁止**。
 - 配对码由服务端 API Key 保护（常量时间比较、经 HTTPS 传输），一次性使用且只以 sha256 摘要落库。
 - 所有响应经统一包络与 6 项安全响应头输出，不回显密钥、环境 ID、请求头、堆栈或客户端 IP 明文。

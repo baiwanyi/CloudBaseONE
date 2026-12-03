@@ -6,7 +6,7 @@
  */
 import { defaultActions, getConfig } from './config'
 import { CLOUDBASE_COLLECTIONS, DEVICE_AUTH_COLLECTIONS } from './constants'
-import { createStore } from './store'
+import { getStore } from './store'
 import type { DeviceAuthLifecycle, DeviceAuthStore, DeviceAuthVerification } from '../../../packages/device-auth/src'
 import type { CloudbaseFunctionConfig } from './config'
 import { createDeviceAuthLifecycle, createDeviceAuthVerification } from '../../../packages/device-auth/src'
@@ -38,7 +38,8 @@ async function listAccountHints(store: DeviceAuthStore, group: string): Promise<
 function getDeviceAuth(config?: CloudbaseFunctionConfig): DeviceAuthApi {
     if (instance !== null) return instance
     const resolved = config ?? getConfig()
-    const store = createStore(resolved)
+    // 存储走进程内共享实例：档案缓存与配额计数必须共用同一份缓存与句柄
+    const store = getStore()
     const authConfig = {
         masterKeys: resolved.masterKeys,
         signatureWindowSeconds: resolved.signatureWindowSeconds,
@@ -53,9 +54,9 @@ function getDeviceAuth(config?: CloudbaseFunctionConfig): DeviceAuthApi {
 }
 
 /** 取得云开发信息会话校验器：只需要会话验签，不加载签名主密钥 */
-function getInfoVerification(config: CloudbaseFunctionConfig): DeviceAuthVerification {
+function getInfoVerification(): DeviceAuthVerification {
     if (verification !== null) return verification
-    const store = createStore(config)
+    const store = getStore()
     const authConfig = {
         masterKeys: [] as readonly Buffer[],
         signatureWindowSeconds: 300,
@@ -81,12 +82,11 @@ export const issuePairingCode: DeviceAuthLifecycle['issuePairingCode'] = (...arg
 export const verifySignatureRequest: DeviceAuthVerification['verifySignatureRequest'] = (...args) => getDeviceAuth().verifySignatureRequest(...args)
 export const verifySessionRequest: DeviceAuthVerification['verifySessionRequest'] = (...args) => getDeviceAuth().verifySessionRequest(...args)
 
-/** 校验云开发信息读取会话 */
+/** 校验云开发信息读取会话：只需要令牌，存储与配置统一走进程内共享实例 */
 export function verifyCloudbaseInfoSession(
-    config: CloudbaseFunctionConfig,
     sessionToken: string,
 ): Promise<Awaited<ReturnType<DeviceAuthVerification['verifySessionRequest']>>> {
-    return getInfoVerification(config).verifySessionRequest({
+    return getInfoVerification().verifySessionRequest({
         sessionToken,
         action: 'cloudbase.info',
         account: null,

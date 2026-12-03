@@ -4,11 +4,18 @@
  * 所有数值沿用现网行为，避免改变既有鉴权语义。
  * 关键约束：本文件只放编译期常量，不持有进程内缓存、窗口计数器或运行时状态。
  */
+import type { DailyQuota } from './types'
 
 /** 新配对设备默认动作：业务动作由调用方追加，设备鉴权本身不认识具体业务动作 */
 export const DEFAULT_DEVICE_ACTIONS = ['cloudbase.*'] as const
 
 /** 会话与配对有效期 */
+/**
+ * 日配额默认值：新配对设备按此额度落库，历史档案缺失字段时也按此补齐。
+ * 语义上「未配置」等于「标准额度」而不是「禁止」，显式写 0 才表示该档位禁止调用。
+ */
+export const DEFAULT_DAILY_QUOTA: DailyQuota = { read: 5000, write: 300, upload: 100, publish: 5 }
+
 export const SESSION_TTL_SECONDS = 7200
 export const REFRESH_TTL_SECONDS = 2_592_000
 export const PAIRING_TTL_MS = 10 * 60 * 1000

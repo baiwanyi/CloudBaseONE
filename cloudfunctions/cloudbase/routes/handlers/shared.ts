@@ -3,14 +3,14 @@
  * 复用约定：令牌语法由 middleware 解析，会话校验复用 lib/deviceAuth 的装配，
  * 作用域字段由 lib/response 的 RouteScope 收窄；本模块只做读取与前置校验，不编排业务。
  * 关键约束：会话校验结果必须回填 scope.clientId 供日志使用；缺凭据与畸形凭据统一为 AUTH_INVALID；
- * 会话通过后必须再过设备级 QPS 限流，阈值取自设备档案的 qps/burst。
+ * 会话通过后必须再过设备访问闸门：qps/burst 限流与日配额扣减都取自设备档案。
  */
 import type { RouteScope } from '../../lib/response'
 import { DeviceAuthError } from '../../../../packages/device-auth/src'
 import { extractBearerToken, readUserAgent, type CloudFunctionRequest } from '../../../../packages/runtime/src/middleware'
 import { verifySessionRequest } from '../../lib/deviceAuth'
-import { guardClientRate } from '../../lib/ipGuard'
 import { ENDPOINT_MESSAGES } from '../../lib/messages'
+import { guardDeviceAccess } from '../../lib/quotaGuard'
 
 /** 签名头四元组 */
 export interface SignatureHeaders {
@@ -65,7 +65,7 @@ export async function readVerifiedSession(
 ): Promise<Awaited<ReturnType<typeof verifySessionRequest>>> {
     const token = readBearer(request.headers)
     const auth = await verifySessionRequest({ sessionToken: token, action: null, account: null })
-    guardClientRate(auth.client)
+    await guardDeviceAccess(auth.client, scope.action)
     scope.clientId = auth.client._id
     return auth
 }

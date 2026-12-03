@@ -6,6 +6,7 @@
  * 其余请求必须继续得到冲突而不是重复执行；配额必须条件自增判限，被拒请求不得吃掉额度。
  */
 import { describe, expect, it } from 'vitest'
+import { tierOfAction } from '../../cloudfunctions/cloudbase/lib/quotaTiers'
 import { createCircuitBreaker, createIdempotencyManager, createQuotaManager, HttpInputError } from '../../packages/runtime/src/middleware'
 
 /** 存储文档形状 */
@@ -226,6 +227,25 @@ describe('幂等管理器', () => {
             kind: 'conflict',
             retryAfterSeconds: 1,
         })
+    })
+})
+
+describe('日配额档位映射', () => {
+    it('只读端点归 read，避免把高频查询算进 write 额度', () => {
+        expect(tierOfAction('device.auth/devices')).toBe('read')
+        expect(tierOfAction('cloudbase/info')).toBe('read')
+    })
+
+    it('状态变更端点归 write', () => {
+        expect(tierOfAction('device.auth/session')).toBe('write')
+        expect(tierOfAction('device.auth/refresh')).toBe('write')
+        expect(tierOfAction('device.auth/logout')).toBe('write')
+        expect(tierOfAction('device.auth/device/revoke')).toBe('write')
+    })
+
+    it('未登记的动作按最严档位 write 计，不留绕过口', () => {
+        expect(tierOfAction('device.auth/unknown')).toBe('write')
+        expect(tierOfAction('')).toBe('write')
     })
 })
 

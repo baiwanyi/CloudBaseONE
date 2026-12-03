@@ -7,7 +7,8 @@
  */
 import type { ClientRecord } from '../../packages/device-auth/src'
 import { getConfig } from '../../cloudfunctions/cloudbase/lib/config'
-import { createStore, resetDatabaseHandle } from '../../cloudfunctions/cloudbase/lib/store'
+import { createStore, resetDatabaseHandle, resetStoreForTest } from '../../cloudfunctions/cloudbase/lib/store'
+import { resetDeviceAuthForTest } from '../../cloudfunctions/cloudbase/lib/deviceAuth'
 import { SHARED_COLLECTIONS } from '../../packages/runtime/src/shared/collections'
 import { resetFailureTable } from '../../packages/device-auth/src'
 import { encryptSecret, randomHex } from '../../packages/device-auth/src/crypto'
@@ -28,6 +29,9 @@ export function applyTestConfig(): void {
     process.env['CLOUDBASE_ENV_ID'] = TEST_ENV_ID
     process.env['CLOUDBASE_MASTER_KEY'] = Buffer.alloc(32, 7).toString('base64')
     resetDatabaseHandle()
+    // 配置变更后共享实例必须重建，否则仍指向上一轮的数据库句柄与档案缓存
+    resetDeviceAuthForTest()
+    resetStoreForTest()
 }
 
 /** 生成唯一后缀，避免用例之间相互覆盖 */
@@ -110,4 +114,7 @@ export async function createTestClient(
 export function resetRuntimeState(): void {
     resetFailureTable()
     resetDatabaseHandle()
+    // 档案缓存与配额计数都挂在共享存储实例上，必须一并重置，否则跨用例会读到上一轮的配置与限流状态
+    resetDeviceAuthForTest()
+    resetStoreForTest()
 }

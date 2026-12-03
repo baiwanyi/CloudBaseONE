@@ -13,6 +13,7 @@ export const CLOUDBASE_COLLECTIONS = {
     accounts: 'cb_accounts',
     logs: 'cb_request_logs',
     usage: 'cb_usage',
+    quotas: 'cb_quotas',
     meta: 'cb_meta',
 } as const
 

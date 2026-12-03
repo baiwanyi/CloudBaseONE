@@ -5,7 +5,7 @@
  * 关键约束：配对码与刷新令牌只以摘要落库；refresh 轮换后立即作废旧会话；旧刷新令牌重用
  * 一律按泄露处理，吊销该设备全部会话。
  */
-import { DEFAULT_DEVICE_ACTIONS, DEVICE_NAME_MAX_LENGTH, PAIRING_TTL_MS } from './constants'
+import { DEFAULT_DAILY_QUOTA, DEFAULT_DEVICE_ACTIONS, DEVICE_NAME_MAX_LENGTH, PAIRING_TTL_MS } from './constants'
 import { createToken, encryptSecret, randomHex, sha256Hex } from './crypto'
 import { authInvalid, badRequest, internalError } from './errors'
 import { LIFECYCLE_MESSAGES } from './messages'
@@ -96,7 +96,7 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
                 accounts: [],
                 qps: 5,
                 burst: 10,
-                dailyQuota: { read: 5000, write: 300, upload: 100, publish: 5 },
+                dailyQuota: { ...DEFAULT_DAILY_QUOTA },
                 createdAt: now,
                 lastSeenAt: null,
             }
