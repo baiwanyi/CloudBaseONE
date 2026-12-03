@@ -7,7 +7,7 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { collectFunctionContracts } from '../build/lib/function-contract.mjs'
 import { loadFunctionConfig } from '../build/lib/function-config.mjs'
 import { validateTemplates } from '../template/template.mjs'
@@ -321,18 +321,33 @@ const RULES = [
     ['模板注册表', validateTemplates],
 ]
 
-let failed = 0
-for (const [label, check] of RULES) {
-    const problems = check()
-    if (problems.length === 0) {
-        console.log(`✔ ${label}`)
-        continue
+/**
+ * 执行全部规则并输出结果。
+ * @param {{ log?: (line: string) => void }} options log 由调用方注入，JSON 模式下用于静默
+ * @returns {{ passed: boolean, failed: number, rules: Array<{ label: string, problems: string[] }> }}
+ */
+export function runStandards({ log = console.log } = {}) {
+    const rules = []
+    let failed = 0
+    for (const [label, check] of RULES) {
+        const problems = check()
+        rules.push({ label, problems })
+        if (problems.length === 0) {
+            log(`✔ ${label}`)
+            continue
+        }
+        failed += problems.length
+        log(`✖ ${label}`)
+        for (const problem of problems) {
+            log(`   - ${problem}`)
+        }
     }
-    failed += problems.length
-    console.log(`✖ ${label}`)
-    for (const problem of problems) {
-        console.log(`   - ${problem}`)
-    }
+    log(`\n[standards] ${RULES.length} 项规则，问题 ${failed} 处`)
+    return { passed: failed === 0, failed, rules }
 }
-console.log(`\n[standards] ${RULES.length} 项规则，问题 ${failed} 处`)
-process.exitCode = failed === 0 ? 0 : 1
+
+/** 作为脚本直接执行时输出结果并设置退出码 */
+const isMainModule = process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url
+if (isMainModule) {
+    process.exitCode = runStandards().passed ? 0 : 1
+}

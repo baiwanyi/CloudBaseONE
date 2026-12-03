@@ -98,10 +98,12 @@ try {
         ? error
         : new CliError(error instanceof Error ? error.message : String(error), EXIT.FAILURE, 'E_INTERNAL')
     logError(`${cliError.code}: ${cliError.message}`)
+    // 失败也只输出一个结果对象：明细由命令通过 CliError.details 携带，避免与命令内的 emit 重复
     emit(context, {
         command: activeCommand,
         ok: false,
         exitCode: cliError.exitCode,
+        ...(cliError.details === undefined ? {} : { data: cliError.details }),
         error: { code: cliError.code, message: cliError.message },
     })
     process.exitCode = cliError.exitCode

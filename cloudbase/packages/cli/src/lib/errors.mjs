@@ -20,13 +20,15 @@ export const EXIT = {
 export class CliError extends Error {
     /**
      * @param {string} message 面向开发者的中文说明
-     * @param {number} exitCode 退程退出码
+     * @param {number} exitCode 进程退出码
      * @param {string} code 稳定错误码（E_ 前缀）
+     * @param {unknown} [details] 结构化明细（如逐条检查结果），由入口统一并入结果对象
      */
-    constructor(message, exitCode = EXIT.USAGE, code = 'E_USAGE') {
+    constructor(message, exitCode = EXIT.USAGE, code = 'E_USAGE', details = undefined) {
         super(message)
         this.name = 'CliError'
         this.exitCode = exitCode
         this.code = code
+        this.details = details
     }
 }

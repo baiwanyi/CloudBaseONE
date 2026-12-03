@@ -48,41 +48,51 @@ export const build = {
     },
 }
 
-/** 产物自检 */
+/** JSON 模式下用于吞掉人类可读输出 */
+const silentLog = () => undefined
+
+/** 产物自检：内联调用 verifyBundles，明细随 --json 进入 data */
 export const verify = {
     summary: '校验产物结构、依赖与可加载性',
-    run(ctx, { flags }) {
-        const argv = []
-        if (readFlag(flags, 'allow-empty-env-id')) {
-            argv.push('--allow-empty-env-id')
-        }
-        const result = runScript(ctx, 'scripts/build/verify-bundle.mjs', argv)
-        const ok = result.status === EXIT.OK
-        emit(ctx, {
-            command: 'verify',
-            ok,
-            exitCode: result.status,
-            stdout: result.stdout,
-            stderr: result.stderr,
+    async run(ctx, { flags }) {
+        const moduleUrl = pathToFileURL(path.join(ctx.root, 'scripts', 'build', 'verify-bundle.mjs')).href
+        const { verifyBundles } = await import(moduleUrl)
+        const result = verifyBundles({
+            allowEmptyEnvId: readFlag(flags, 'allow-empty-env-id'),
+            log: ctx.json ? silentLog : (line) => process.stdout.write(`${line}\n`),
         })
-        if (!ok) {
-            throw new CliError('产物自检未通过', EXIT.BUILD, 'E_BUILD')
+        if (!result.passed) {
+            throw new CliError(
+                `产物自检未通过：失败 ${String(result.failed)} 项`,
+                EXIT.BUILD,
+                'E_BUILD',
+                result,
+            )
         }
+        emit(ctx, { command: 'verify', ok: true, exitCode: EXIT.OK, data: result })
         log(ctx, '产物自检通过')
         return EXIT.OK
     },
 }
 
-/** 规范门禁 */
+/** 规范门禁：内联调用 runStandards，逐条结果随 --json 进入 data */
 export const check = {
     summary: '规范门禁：目录、配置收口、包络、边界与模板',
-    run(ctx) {
-        const result = runScript(ctx, 'scripts/gate/check-standards.mjs')
-        const ok = result.status === EXIT.OK
-        emit(ctx, { command: 'check', ok, exitCode: result.status, stdout: result.stdout, stderr: result.stderr })
-        if (!ok) {
-            throw new CliError('规范门禁未通过', EXIT.CHECK, 'E_CHECK')
+    async run(ctx) {
+        const moduleUrl = pathToFileURL(path.join(ctx.root, 'scripts', 'gate', 'check-standards.mjs')).href
+        const { runStandards } = await import(moduleUrl)
+        const result = runStandards({
+            log: ctx.json ? silentLog : (line) => process.stdout.write(`${line}\n`),
+        })
+        if (!result.passed) {
+            throw new CliError(
+                `规范门禁未通过：问题 ${String(result.failed)} 处`,
+                EXIT.CHECK,
+                'E_CHECK',
+                result,
+            )
         }
+        emit(ctx, { command: 'check', ok: true, exitCode: EXIT.OK, data: result })
         log(ctx, '规范门禁通过')
         return EXIT.OK
     },
@@ -95,11 +105,18 @@ export const deploy = {
         await runBuild(ctx)
         // --dry-run 透传给部署脚本：只打印命令、不做云端查询与上传，因此无需登录
         const result = runScript(ctx, 'scripts/deploy/deploy-functions.mjs', ctx.dryRun ? ['--dry-run'] : [])
-        const ok = result.status === EXIT.OK
-        emit(ctx, { command: 'deploy', ok, exitCode: result.status, stdout: result.stdout, stderr: result.stderr })
-        if (!ok) {
-            throw new CliError('部署失败：请查看上方输出', EXIT.FAILURE, 'E_DEPLOY')
+        if (result.status !== EXIT.OK) {
+            throw new CliError('部署失败：请查看上方输出', EXIT.FAILURE, 'E_DEPLOY', {
+                stdout: result.stdout,
+                stderr: result.stderr,
+            })
         }
+        emit(ctx, {
+            command: 'deploy',
+            ok: true,
+            exitCode: EXIT.OK,
+            data: { stdout: result.stdout, stderr: result.stderr },
+        })
         log(ctx, ctx.dryRun ? '部署预演完成（未上传任何文件）' : '部署完成')
         return EXIT.OK
     },

@@ -186,10 +186,10 @@ function measure(directory) {
  * 供部署脚本在 spawn CLI 之前调用，避免把坏包推上云端。
  */
 export function verifyBundles(options = {}) {
-    const { allowEmptyEnvId = false } = options
+    const { allowEmptyEnvId = false, log = console.log } = options
     if (!existsSync(distRoot)) {
         console.error('[verify] dist/ 不存在，请先执行 build')
-        return false
+        return { passed: false, failed: 1, functions: [] }
     }
     const functionNames = readdirSync(distRoot, { withFileTypes: true })
         .filter((entry) => entry.isDirectory())
@@ -197,28 +197,29 @@ export function verifyBundles(options = {}) {
         .sort()
     if (functionNames.length === 0) {
         console.error('[verify] dist/ 下没有函数目录，请先执行 build')
-        return false
+        return { passed: false, failed: 1, functions: [] }
     }
 
     let failed = 0
+    const functions = []
     for (const functionName of functionNames) {
-        console.log(`\n[verify] ${functionName}`)
+        log(`\n[verify] ${functionName}`)
         const { checks } = verifyOne(functionName, { allowEmptyEnvId })
+        functions.push({ name: functionName, checks })
         for (const check of checks) {
-            console.log(`  ${check.passed ? '✔' : '✖'} ${check.name}：${check.detail}`)
+            log(`  ${check.passed ? '✔' : '✖'} ${check.name}：${check.detail}`)
         }
         const localFailures = checks.filter((check) => !check.passed).length
         failed += localFailures
-        console.log(`  ${localFailures === 0 ? '通过' : `失败 ${localFailures} 项`}`)
+        log(`  ${localFailures === 0 ? '通过' : `失败 ${localFailures} 项`}`)
     }
-    console.log(`\n[verify] 汇总：${functionNames.length} 个函数，失败 ${failed} 项`)
-    return failed === 0
+    log(`\n[verify] 汇总：${functionNames.length} 个函数，失败 ${failed} 项`)
+    return { passed: failed === 0, failed, functions }
 }
 
 /** 作为脚本直接执行时输出结果并设置退出码 */
 const isMainModule = process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url
 if (isMainModule) {
     const allowEmptyEnvId = process.argv.includes('--allow-empty-env-id')
-    const passed = verifyBundles({ allowEmptyEnvId })
-    process.exitCode = passed ? 0 : 1
+    process.exitCode = verifyBundles({ allowEmptyEnvId }).passed ? 0 : 1
 }
