@@ -1167,3 +1167,29 @@ CI 中加 `cbf types && git diff --exit-code`、`cbf build --report --fail-on-bu
 | `cbf check` | 13 项 0 问题 |
 
 **未做（批次 16）**：`cbf init`、`cbf route`、CI 三道门禁；§6 P1 的中间件能力（idempotency / rateLimit / timeout / 轻量 schema / 日志脱敏）。
+
+### 补充 — 2026-12-04：统一函数改为 Web 形态
+
+**背景**：`cloudbase` 此前为 Event 形态，`SCF_ROUTE_BINDINGS = {}` 使根配置 `gateway.routes` 为空；
+部署脚本只给带 `scf_bootstrap` 的 Web 函数建路由，导致 `/cloudbase` 网关路由从未建立，
+客户端请求落到非包络响应并报「云开发服务器响应结构异常」。
+
+**变更**：
+- `cloudfunctions/cloudbase/function.config.ts`：`triggers` 改为 `{ type: 'http', path: '/cloudbase' }`。
+- `scripts/build/build-functions.mjs`：删除 `SCF_ROUTE_BINDINGS` 与 `gatewayRoutes`，根配置不再声明 `gateway.routes`。
+- `scripts/build/lib/env-config.mjs`：`buildRootConfig` 移除 `gatewayRoutes` 参数与输出。
+- `scripts/deploy/deploy-functions.mjs`：删除 `deployGateway`，部署结果只按逐函数路由校正判定。
+- 配对码签发从 `tcb fn invoke` 改为 `POST /cloudbase`（body 带服务端 API Key 凭据），由插件侧接入。
+
+**影响**：上文批次 7/11/14 中标注 `cloudbase` 为 Event 的记录为当时状态；当前三个函数均为 Web 形态。
+
+**验证**
+| 检查项 | 结果 |
+|---|---|
+| `typecheck` / `lint` / 单元测试 | 通过（16 文件 / 241 用例） |
+| `cbf types` + `check:standards` | 通过（13 项 0 问题） |
+| 消费端 `cbf build` | 三函数均产出 `server.js` + `scf_bootstrap` |
+| `cbf verify` | 3 函数 0 失败 |
+| `cbf smoke --only cloudbase` | 通过（GET `/cloudbase` → 404 包络） |
+| 线上 `routes list` | 三条均 `WEB_SCF` + `$LATEST` + 路径透传 |
+| 线上设备端点只读请求 | `401` / `ok=false` / `requestId` 存在 / `AUTH_INVALID` |

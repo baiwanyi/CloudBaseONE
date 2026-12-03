@@ -120,24 +120,6 @@ function listGatewayRoutes(cliEntry, envId) {
     return routes
 }
 
-/** 声明式部署网关路由：仅当根配置声明了 gateway.routes 时执行，避免收敛掉 Web 函数自建的路由 */
-function deployGateway(cliEntry, envId) {
-    let config
-    try {
-        config = JSON.parse(readFileSync(rootConfigPath, 'utf8'))
-    } catch (error) {
-        console.error(`[deploy] 解析根配置失败：${error instanceof Error ? error.message : String(error)}`)
-        return 1
-    }
-    const routes = config?.gateway?.routes
-    if (!Array.isArray(routes) || routes.length === 0) {
-        console.log('[deploy] 根配置未声明 gateway.routes，跳过声明式网关收敛')
-        return 0
-    }
-    const result = runCli(cliEntry, ['deploy', '--only', 'gateway', '-e', envId, '--json'], projectRoot)
-    return result.status ?? 1
-}
-
 /**
  * 校正单个 Web 路由：先查询部署后的实际状态，存在则 edit 校正类型/版本/透传，不存在才 add。
  * fn deploy --path 会以 SCF 类型自动建路由，而通配域名 * 的 routes add 会被云端拒绝，
@@ -183,9 +165,6 @@ function deployAll(functionNames, cliEntry, envId, isDryRun = false) {
             console.log(`  [${name}] tcb ${args.join(' ')}`)
             console.log(`           cwd = .cloudbase/${name}（${isWebBundle ? 'Web 函数' : 'Event 函数'}）`)
         }
-        // 环境 ID 属于敏感标识：只回显前 8 位，避免日志与终端历史泄露完整值
-        const maskedEnvId = envId.length > 8 ? `${envId.slice(0, 8)}…` : '***'
-        console.log(`  [网关] tcb routes ... -e ${maskedEnvId}（Web 函数部署成功后收敛路由）`)
         console.log('[dry-run] 产物自检已通过；实际部署请去掉 --dry-run')
         return
     }
@@ -226,9 +205,6 @@ function deployAll(functionNames, cliEntry, envId, isDryRun = false) {
         })
     }
 
-    const allDeployed = results.every((result) => result.status === 0)
-    const gatewayStatus = allDeployed ? deployGateway(cliEntry, envId) : 'skipped'
-
     console.log('\n===== 部署结果汇总 =====')
     for (const result of results) {
         const label = result.status !== 0
@@ -242,12 +218,7 @@ function deployAll(functionNames, cliEntry, envId, isDryRun = false) {
             : `，路由${result.routeStatus.action}${result.routeStatus.ok ? '✔' : '✖'}`
         console.log(`${result.status === 0 ? '✔' : '✖'} ${result.name}: ${label}${cleanup}${routeLabel}`)
     }
-    if (gatewayStatus === 'skipped') {
-        console.log('⊘ 网关声明式收敛: 未执行（前置部署失败）')
-    } else {
-        console.log(`${gatewayStatus === 0 ? '✔' : '✖'} 网关声明式收敛: ${gatewayStatus === 0 ? '已收敛' : `失败（exit ${gatewayStatus}）`}`)
-    }
-    if (results.some((result) => result.status !== 0) || (gatewayStatus !== 'skipped' && gatewayStatus !== 0)) {
+    if (results.some((result) => result.status !== 0)) {
         process.exitCode = 1
     }
 }

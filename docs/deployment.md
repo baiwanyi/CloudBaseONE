@@ -34,25 +34,40 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 5. 部署一个临时函数请求 `https://ifconfig.me`（或任意回显出口 IP 的服务），确认返回的是该 EIP；验证完成后立即删除该临时函数
 6. 公众号后台填入该 EIP，此后不再改动
 
-## 2. 集合与索引（12 个）
+## 2. 集合与索引
 
-创建下列集合，字段口径以方案 5.4「关键字段定义」为准。所有集合权限设为「仅管理端可读写」，
-禁止客户端 SDK 直连。
+共用设备鉴权集合由 cloudbase 函数管理，统一放在公共设置 `SHARED_COLLECTIONS`（`cb_*`）；
+公众号函数只消费这套集合做会话校验，不再持有自己的客户端、会话、配对与 nonce 集合。
+公众号专属集合以 `wx_*` 命名。函数访问集合时若尚未创建会先执行创建，无需手工预建；
+索引与 TTL 仍按下列口径配置。所有集合权限设为「仅管理端可读写」，禁止客户端 SDK 直连。
+
+### cloudbase 函数管理的集合
+
+| 集合 | 归属 | 索引与 TTL |
+|------|------|------------|
+| `cb_clients` | 共用 | 主键 `_id` = clientId；组合索引 `group + status` |
+| `cb_pairings` | 共用 | 主键 `_id` = sha256(code)；TTL 索引 `expireAt` |
+| `cb_sessions` | 共用 | 主键 `_id` = sha256(sessionToken)；TTL `expireAt`；唯一索引 `refreshHash`；组合 `clientId + status` |
+| `cb_nonces` | 共用 | 主键；TTL `expireAt` |
+| `cb_accounts` | cloudbase 专属 | 主键 `_id` = 别名；唯一索引 `appid` |
+| `cb_request_logs` | cloudbase 专属 | 主键；TTL 30 天；组合 `clientId + createdAt`；`eventType` |
+| `cb_usage` | cloudbase 专属 | 主键 `_id = current`；仅管理端读写；保存 15 分钟用量快照 |
+| `cb_meta` | cloudbase 专属 | 主键 `_id = cloudbase-platform`；平台元数据 |
+
+### 公众号函数专属集合
 
 | 集合 | 索引与 TTL |
 |------|------------|
-| `wx_clients` | 主键 `_id` = clientId；组合索引 `group + status` |
-| `wx_pairings` | 主键 `_id` = sha256(code)；TTL 索引 `expireAt` |
-| `wx_sessions` | 主键 `_id` = sha256(sessionToken)；TTL `expireAt`；唯一索引 `refreshHash`；组合 `clientId + status` |
-| `wx_accounts` | 主键 `_id` = 别名；唯一索引 `appid` |
-| `wx_tokens` | 主键 `_id` = appid（`version` 供抢刷新权 CAS） |
-| `wx_nonces` | 主键；TTL `expireAt` |
-| `wx_idempotency` | 主键；TTL `expireAt`；组合 `status + createdAt` |
-| `wx_quota` | 主键 `clientId:日期:档位`；TTL 35 天 |
-| `wx_ip_guard` | 主键 = sha256(`ip:v1:` + IP)；TTL `expireAt` |
-| `wx_circuits` | 主键 `account:动作范围`；无 TTL |
-| `wx_request_logs` | 主键；TTL 30 天；组合 `clientId + createdAt`；`eventType` |
-| `zhai_cloudbase_info` | 主键 `_id = current`；仅管理端读写；保存 15 分钟用量快照 |
+| `cb_wechat_accounts` | 主键 `_id` = 别名；唯一索引 `appid` |
+| `cb_wechat_account_profiles` | 主键 `_id` = 别名；只存业务元数据，密钥留在 `cb_wechat_accounts` |
+| `cb_wechat_tokens` | 主键 `_id` = appid（`version` 供抢刷新权 CAS） |
+| `cb_wechat_idempotency` | 主键；TTL `expireAt`；组合 `status + createdAt` |
+| `cb_wechat_quota` | 主键 `clientId:日期:档位`；TTL 35 天 |
+| `cb_wechat_ip_guard` | 主键 = sha256(`ip:v1:` + IP)；TTL `expireAt` |
+| `cb_wechat_circuits` | 主键 `account:动作范围`；无 TTL |
+| `cb_wechat_request_logs` | 主键；TTL 30 天；组合 `clientId + createdAt`；`eventType` |
+
+> 集合名统一由 `packages/runtime/src/shared/collections.ts` 定义，wechat 与 cloudbase 链式代理共用同一份。
 
 > 上线前先手工写入一条 `allow`（自家出口 IP），避免部署期误封。
 >
@@ -101,7 +116,7 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 |------|------|------|------|
 | `health` | HTTP（Web 函数） | `server.js` + `scf_bootstrap` | 无数据库依赖，经 `https://<env>.service.tcloudbase.com/health` 直连，已实测 `200` |
 | `wechat` | HTTP（Web 函数） | `server.js` + `scf_bootstrap` | 经 `https://<env>.service.tcloudbase.com/wechat` 直连，只承载公众号业务端点 |
-| `cloudbase` | Event（统一函数） | 无 `server.js`，对外路由由网关声明 | 经 `/cloudbase` 路由承载全部 HTTP API：`/cloudbase/device/auth.*` 设备鉴权、`GET /cloudbase/info` 用量查询；配对码签发由 CLI 登录态经根路径 POST body 提交 `action=pairingCode.issue`，不对外暴露独立路径 |
+| `cloudbase` | HTTP（Web 函数） | `server.js` + `scf_bootstrap` | 经 `/cloudbase` 路由承载全部 HTTP API：`/cloudbase/device/auth.*` 设备鉴权、`GET /cloudbase/info` 用量查询；根路径 POST body 的 `action=pairingCode.issue` 签发配对码、`action=platform.init` 初始化集合，均以服务端 API Key 凭据鉴权 |
 
 构建时若 `function.config.ts` 声明了 http 触发，会自动产出 `server.js` 并生成 `scf_bootstrap`；
 部署脚本按「产物含 `scf_bootstrap`」判定 Web 形态。`--httpFn` 只在函数首次创建时传（形态创建后锁定），
@@ -112,8 +127,9 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 缺失则补建、类型漂移则校正，避免按事件模式转发的隐患。路由版本接受 `$LATEST` 或平台默认（`$DEFAULT`）：
 `routes edit` 无法补写原本缺失的版本字段，单版本函数两者等价。
 
-构建期生成的 Web 入口复用 `index.ts` 的 `main`，Web 入口与 `fn invoke` 的事件入口共用同一份业务逻辑；
-配对码签发只由 CLI 登录态保护。旧的 `/device-auth`、`/cloudbase-info` 路由不再由脚本接管，
+构建期生成的 Web 入口复用 `index.ts` 的 `main`，所有函数共用同一份业务逻辑；
+配对码签发与平台初始化均由服务端 API Key 常量时间比较保护，集合初始化不再依赖 CLI 数据库权限。
+旧的 `/device-auth`、`/cloudbase-info` 路由不再由脚本接管，
 需按第 6 节手工删除。首次上线需删除云端旧的 `device-auth`、`cloudbase-info`、`pairing-code-issuer`
 三个函数，否则它们仍占用配置与日志资源。
 

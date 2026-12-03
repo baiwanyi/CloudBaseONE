@@ -1,13 +1,14 @@
 /**
  * 旧设备动作回填：为已配对设备追加 `cloudbase.*`，使云开发信息读取无需重新配对。
- * 复用约定：直接操作现有 `wx_clients` 集合，仅追加缺失动作，不修改其它字段；幂等可重复执行。
+ * 复用约定：集合名取自 cloudbase 函数常量，仅追加缺失动作，不修改其它字段；幂等可重复执行。
  * 关键约束：凭证只从运维环境变量读取，不打印密钥、令牌或完整设备档案；执行结果只输出更新条数。
  * 运行方式：`CLOUDBASE_OPS_MODE=1 pnpm --dir cloudbase exec tsx scripts/ops/backfill-device-actions.ts`
  */
+import { CLOUDBASE_COLLECTIONS } from '../../cloudfunctions/cloudbase/lib/constants'
 import { CloudBaseApp, DatabaseService } from '../../sdk'
 
 /** 目标集合与动作 */
-const COLLECTION = 'wx_clients'
+const COLLECTION = CLOUDBASE_COLLECTIONS.clients
 const ACTION = 'cloudbase.*'
 const BATCH_SIZE = 200
 

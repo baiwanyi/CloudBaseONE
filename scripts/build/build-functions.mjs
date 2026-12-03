@@ -50,9 +50,6 @@ const rootRequire = createRequire(path.join(projectRoot, 'package.json'))
 /** 不打进 bundle、由 node_modules 承载的运行时依赖：与下方 esbuild external 保持一致 */
 const externalPackages = ['@cloudbase/js-sdk']
 
-/** 需经 gateway.routes 声明式建路由的函数：当前全部为 Web 函数，首次部署的 --httpFn 已自动建路由，故为空 */
-const SCF_ROUTE_BINDINGS = {}
-
 /** 所有函数共用的运行参数默认值；函数可在 function.config.ts 覆盖 timeout / memorySize / runtime */
 const functionDefaults = {
     timeout: 60,
@@ -286,20 +283,14 @@ for (const functionName of functionNames) {
     })
 }
 
-// 根目录 cloudbaserc.json：声明函数清单与统一函数的网关路由（供声明式部署与工具读取）。
-// Web 函数（health/wechat）的访问路径由首次部署的 `--httpFn --path` 自动创建，不在此重复声明；
-// 统一函数（cloudbase）是 Event 形态，其 /cloudbase 路由改由 gateway.routes 声明式创建，
-// 因为 CLI 3.9.5 的 routes add 已拒绝在通配域名 * 下手工新建路由。
+// 根目录 cloudbaserc.json：只声明函数清单与运行参数，供部署与工具读取。
+// 各 Web 函数的网关路径由首次部署的 `--httpFn --path` 自动创建，不在此重复声明；
 // 根配置不承载 envVariables：展开值会把真实主密钥带进版本库，模板又会被声明式部署当作字面量，
 // 环境变量统一由 .cloudbase/<函数名>/cloudbaserc.json（构建期展开、不入版本库）提供。
-const gatewayRoutes = Object.entries(SCF_ROUTE_BINDINGS).flatMap(([name, paths]) =>
-    paths.map((routePath) => ({ path: routePath, target: `function:${name}` })),
-)
 const config = buildRootConfig({
     envId: expandedEnvId,
     functionConfigs: [...functionConfigs.values()],
     functionDefaults,
-    gatewayRoutes,
 })
 writeFileSync(configPath, `${JSON.stringify(config, null, 4)}\n`, 'utf8')
 log(`[build] cloudbaserc.json 已生成，包含 ${functionNames.length} 个函数`)

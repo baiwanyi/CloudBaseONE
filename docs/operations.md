@@ -34,7 +34,7 @@ export TENCENTCLOUD_SECRETKEY=<secretKey>
 | `scripts/ops/revoke-device.ts` | 停用设备并吊销其全部会话 |
 | `scripts/ops/resolve-idempotency.ts` | 人工核对后处置超时的幂等占位 |
 
-每次运行都会向 `wx_request_logs` 写一条 `eventType: 'audit'` 记录。
+每次运行都会向 `cb_wechat_request_logs` 写一条 `eventType: 'audit'` 记录。
 
 ## 门禁
 

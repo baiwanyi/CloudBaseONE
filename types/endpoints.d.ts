@@ -7,7 +7,7 @@
 export type FunctionName = 'cloudbase' | 'health' | 'wechat'
 
 /** 对外 HTTP 挂载路径（event 形态不占用路径） */
-export type HttpRoute = '/health' | '/wechat'
+export type HttpRoute = '/cloudbase' | '/health' | '/wechat'
 
 /** 单个函数的对外契约 */
 export interface FunctionDescriptor {

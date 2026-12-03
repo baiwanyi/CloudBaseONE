@@ -69,20 +69,18 @@ export function buildFunctionEnvVariables(envTemplate, allowList, expand) {
 }
 
 /**
- * 构造根 cloudbaserc：只含函数清单、运行参数与声明式网关路由，刻意不写 envVariables。
- * @param {{ envId: string, functionNames: string[], functionDefaults: Record<string, unknown>, gatewayRoutes?: Array<{ path: string, target: string }> }} input
+ * 构造根 cloudbaserc：只含函数清单与运行参数，刻意不写 envVariables 与网关路由。
+ * @param {{ envId: string, functionConfigs: Array<{ name: string, timeout: number, memorySize: number, runtime: string }>, functionDefaults: Record<string, unknown> }} input
  */
-export function buildRootConfig({ envId, functionConfigs, functionDefaults, gatewayRoutes }) {
+export function buildRootConfig({ envId, functionConfigs, functionDefaults }) {
     const rootFunctionDefaults = Object.fromEntries(
         Object.entries(functionDefaults).filter(([key]) => key !== 'envVariables'),
     )
     return {
         envId,
         version: '2.1',
-        // 固定地域：网关路由的增删改必须能定位地域，缺失时 CLI 会拒绝执行
         region: 'ap-shanghai',
         functionRoot: 'dist',
-        ...(Array.isArray(gatewayRoutes) && gatewayRoutes.length > 0 ? { gateway: { routes: gatewayRoutes } } : {}),
         functions: functionConfigs.map((config) => ({
             name: config.name,
             // handler 相对 dist/<函数名>/，产物入口固定是 index.js；与 dist 内侧配置保持一致

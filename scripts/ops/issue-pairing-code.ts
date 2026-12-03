@@ -1,5 +1,5 @@
 ﻿/**
- * 签发一次性配对码：生成 8 位码并写入 `wx_pairings`（库里只存 sha256），明文只在终端显示一次。
+ * 签发一次性配对码：生成 8 位码并写入 `cb_pairings`（库里只存 sha256），明文只在终端显示一次。
  * 复用约定：与云函数共用 issuePairingCode，保证「码的算法、TTL、落库形态」与校验侧一致。
  * 关键约束：配对码不落日志、不进审计详情；每次运行都写一条 eventType: 'audit' 的审计事件。
  * 运行方式：`pnpm --dir cloudbase exec tsx scripts/ops/issue-pairing-code.ts [group]`

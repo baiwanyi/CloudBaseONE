@@ -11,6 +11,7 @@ import { getPrimaryMasterKey } from '../../cloudfunctions/wechat/lib/config'
 import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
 import { logEvent } from '../../cloudfunctions/wechat/lib/logger'
 import { setDoc } from '../../cloudfunctions/wechat/lib/repository'
+import { SHARED_COLLECTIONS } from '../../packages/runtime/src/shared/collections'
 import { createRequestId, createToken, encryptSecret } from '../../packages/wechat-auth/src/crypto'
 
 const [clientId, deviceName, accountAlias, appid, appSecret] = process.argv.slice(2)
@@ -32,7 +33,7 @@ const masterKey = getPrimaryMasterKey()
 const clientSecret = createToken()
 const now = Date.now()
 
-await setDoc(COLLECTIONS.clients, clientId, {
+await setDoc(SHARED_COLLECTIONS.clients, clientId, {
     deviceId: `script-${clientId}`,
     group: 'home',
     role: 'owner',
