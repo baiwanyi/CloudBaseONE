@@ -38,6 +38,10 @@ cd cloudbase && cp .env.example .env    # 填写 CLOUDBASE_ENV_ID 等必填项
 pnpm run build
 ```
 
+> pnpm 12 首次安装可能提示 `ERR_PNPM_IGNORED_BUILDS`（esbuild 的 postinstall 默认被拦）。
+> `pnpm-workspace.yaml` 已声明 `onlyBuiltDependencies`；若仍报错，执行一次 `pnpm approve-builds` 选择 esbuild。
+> 该提示不影响依赖可用性——`build` / `test` / `check` / `verify` 已在本仓库实测通过。
+
 常用命令（`cloudbase/` 下）：
 
 | 命令 | 作用 |
