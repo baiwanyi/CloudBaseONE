@@ -1,9 +1,25 @@
 {
     "name": "cloudbaseone",
-    "private": true,
     "type": "module",
     "version": "0.1.0",
     "description": "腾讯云开发云函数框架与默认云函数：根目录统一安装依赖，多函数统一构建",
+    "files": [
+        "packages/",
+        "scripts/",
+        "cloudfunctions/",
+        "skills/",
+        "types/",
+        "sdk/",
+        "tsconfig.json",
+        ".env.example",
+        "README.md"
+    ],
+    "bin": {
+        "cbf": "packages/cli/src/index.mjs"
+    },
+    "exports": {
+        "./config": "./packages/cli/src/config.ts"
+    },
     "scripts": {
         "prepare:env": "node scripts/build/prepare-env.mjs",
         "typecheck": "tsc --noEmit -p tsconfig.json",
