@@ -1,10 +1,10 @@
 # `@cbf/cli` — 云函数开发命令行
 
 单一入口 `cbf`，把构建、自检、门禁、部署、本地调试与资源管理收敛为一套命令。
-`build` 已**内联**（直接调用 `scripts/build/build-functions.mjs` 导出的 `buildAll`，少一层进程）；
-`verify` / `check` / `deploy` 仍**转发**既有脚本（行为零差异）；
+`build` / `verify` / `check` 已**内联**（直接调用脚本导出的函数，少一层进程；`--json` 下明细进入 `data`）；
+`deploy` 仍**转发**既有脚本（行为零差异，需 `tcb` 登录态）；
 `dev` / `invoke` / `types` 为自研实现，其中 `dev` 复用 runtime 的 event 归一，保证本地与云端同源。
-后续阶段补 `init` / `route`，并把其余转发实现内联。
+后续阶段补 `init` / `route`。
 
 ## 命令
 
@@ -49,7 +49,8 @@
 
 - **不接收凭据参数**：envId、API Key、主密钥只从 `.env` 或进程环境读取，禁止 `--token` 类参数。
 - **不打印取值**：`env list` 只输出键名与是否填写。
-- **未实现的能力显式拒绝**：如 `deploy --dry-run` 返回 `E_USAGE`，不静默忽略。
+- **失败也只输出一个对象**：`--json` 下成功与失败都只有一个结果对象；失败时逐条明细由 `data` 携带，错误由 `error` 携带，不重复写 stdout。
+- **未实现的能力显式拒绝**：命令未支持的能力一律返回 `E_USAGE` 并说明原因，不静默降级。
 - **与 `pnpm run` 并存**：`cloudbase/package.json` 的 `build` / `verify:bundle` / `check:standards` /
   `deploy` 已指向 CLI，命令与脚本两套入口行为一致。
 

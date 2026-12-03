@@ -1,7 +1,7 @@
 # 云函数开发框架重构方案（cloudbase → 可复用框架）
 
 编制日期：2026-12-03
-状态：批次 11 已执行（阶段 0 + 1 + 2 + 3-A…3-F，见第 16 节）；决策 2 已由 POC 判定（不采用 tcb-ff）
+状态：批次 12 已执行（阶段 0 + 1 + 2 + 3-A…3-G，见第 16 节）；决策 2 已由 POC 判定（不采用 tcb-ff）
 范围：本目录（`cloudbase/`）与 `E:\Git\Projects\webianone` 的 `cloudbase/`、`cli/` 现状对比分析
 
 ---
@@ -971,3 +971,35 @@ CI 中增加「`cbf types` 后 `git diff --exit-code`」作为第二道漂移防
 
 **未做（批次 12）**：`verify` / `check` 内联（`--json` 输出改为结构化）；`cbf init`（依赖框架可发布）；
 `cbf route`（依赖 test 环境实测）；CI 中加 `cbf types && git diff --exit-code`。
+
+### 批次 12 — 2026-12-03：verify / check 内联与单一结果对象（阶段 3-G）
+
+**范围与目标**：把 `verify` / `check` 从「spawn 脚本 + 捕获 stdout」改为「import 导出的函数」，
+使 `--json` 的明细真正结构化；同时修正失败路径输出两个结果对象的契约缺陷。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 自检导出 | `verify-bundle.mjs` 的 `verifyBundles({ allowEmptyEnvId, log })` 返回 `{ passed, failed, functions }`，逐函数含 `checks` |
+| 门禁导出 | `check-standards.mjs` 新增 `runStandards({ log })`，返回 `{ passed, failed, rules: [{ label, problems }] }`；入口改为 main guard |
+| 日志注入 | 两个脚本的 `console.log` 改为注入的 `log`；直接执行时默认 `console.log`，行为不变 |
+| CLI 内联 | `cbf verify` / `cbf check` 直接 import 调用；JSON 模式传静默 `log`，明细进 `data` |
+| 单一结果对象 | `CliError` 增加 `details`；失败时**不再在命令内 emit**，由入口统一输出一个对象（`data` + `error`） |
+| deploy 同步 | 失败分支改为抛 `CliError(details)`，成功分支才 emit |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| 直接执行两个脚本 | 输出与退出码与改造前一致（`3 个函数，失败 0 项` / `11 项规则，问题 0 处`） |
+| `cbf check` / `cbf verify`（非 JSON） | 逐项 ✔、汇总行、成功提示与改造前一致 |
+| `cbf check --json` 成功 | stdout **1 行**，`data.rules` 含 11 条规则的 `problems` |
+| `cbf verify --json` 成功 | stdout **1 行**，`data.functions[].checks` 含逐项 `passed` / `detail` |
+| `cbf check --json` 失败（改配置不重生成契约） | stdout **1 行**，`data` 含失败明细 + `error.code=E_CHECK`，退出码 4 |
+| `tsc` / `eslint` / 单测 | 0 / 0 / 240 全通过 |
+| `cbf check` / `cbf verify` 恢复后 | 通过（11 项 0 问题 / 3 函数 0 失败） |
+
+**本轮修复**：初版把 `emit` 留在失败分支，导致入口 `catch` 又 emit 一次——`--json` 下 stdout 出现两个对象，破坏「只输出一个结果对象」的契约。改为由 `CliError.details` 携带明细、入口统一输出。
+
+**未做（批次 13）**：`cbf init`（依赖框架可发布）、`cbf route`（依赖 test 环境实测）、CI 中加 `cbf types && git diff --exit-code`。
