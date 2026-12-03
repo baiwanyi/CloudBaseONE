@@ -6,6 +6,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
+import { packageRoot } from './context.mjs'
 import { CliError, EXIT } from './errors.mjs'
 
 /**
@@ -16,7 +17,7 @@ import { CliError, EXIT } from './errors.mjs'
  * @returns {{ status: number, stdout: string, stderr: string }}
  */
 export function runScript(ctx, relativeScript, argv = []) {
-    const scriptPath = path.join(ctx.root, relativeScript)
+    const scriptPath = path.join(packageRoot, relativeScript)
     const result = spawnSync(process.execPath, [scriptPath, ...argv], {
         cwd: ctx.root,
         encoding: 'utf8',

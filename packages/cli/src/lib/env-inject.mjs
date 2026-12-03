@@ -6,6 +6,7 @@
  */
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { packageRoot } from './context.mjs'
 
 /**
  * 注入项目 `.env`。
@@ -13,7 +14,7 @@ import { pathToFileURL } from 'node:url'
  * @returns {Promise<number>} 注入的键数量
  */
 export async function injectProjectEnv(ctx) {
-    const envConfigUrl = pathToFileURL(path.join(ctx.root, 'scripts', 'build', 'lib', 'env-config.mjs')).href
+    const envConfigUrl = pathToFileURL(path.join(packageRoot, 'scripts', 'build', 'lib', 'env-config.mjs')).href
     const { loadEnvFile } = await import(envConfigUrl)
     const values = loadEnvFile(path.join(ctx.root, '.env'))
     let count = 0

@@ -9,8 +9,9 @@ import { mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { build } from 'esbuild'
+import { packageRoot } from './context.mjs'
 
-/** 本地加载不内联、由项目 node_modules 提供的运行时依赖 */
+/** 本地加载不内联、由框架包 node_modules 提供的运行时依赖 */
 const EXTERNAL_PACKAGES = ['@cloudbase/js-sdk']
 
 /**
@@ -32,7 +33,7 @@ export async function loadTsModule(ctx, { entry, outfile, externals = [] }) {
         logLevel: 'silent',
         external: [...externals],
     })
-    const projectRequire = createRequire(path.join(ctx.root, 'package.json'))
+    const projectRequire = createRequire(path.join(packageRoot, 'package.json'))
     const resolved = projectRequire.resolve(outfile)
     delete projectRequire.cache[resolved]
     return projectRequire(resolved)
@@ -58,7 +59,7 @@ export async function loadFunctionMain(ctx, { functionDir, name, outDir }) {
  */
 export async function loadRuntimeServer(ctx, outDir) {
     return loadTsModule(ctx, {
-        entry: path.join(ctx.root, 'packages', 'runtime', 'src', 'middleware', 'http', 'server.ts'),
+        entry: path.join(packageRoot, 'packages', 'runtime', 'src', 'middleware', 'http', 'server.ts'),
         outfile: path.join(outDir, 'runtime-server.cjs'),
     })
 }

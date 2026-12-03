@@ -1,7 +1,8 @@
 /**
  * 环境准备脚本：首次运行时从 .env.example 创建 .env，空的主密钥自动生成，并按模板补齐缺失键。
  * 复用约定：只依赖 Node 内置模块，与 build-functions.mjs 同置于 scripts/；逐行改写 .env 保留注释与已有值。
- * 关键约束：仅在变量为空时写入，绝不覆盖已有配置；模板新增的键会补进旧 .env（否则构建期会残留
+ * 关键约束：.env 写入消费方项目根（CBF_ROOT 优先，否则 cwd），模板从包内 .env.example 读取；
+ * 仅在变量为空时写入，绝不覆盖已有配置；模板新增的键会补进旧 .env（否则构建期会残留
  * {{env.*}} 模板并被部署到云端）；密钥只进被 gitignore 的 .env，日志只提示「已生成」不输出取值；
  * 配置只来自 .env 与进程环境，不读取任何宿主（编辑器/IDE）设置。
  */
@@ -11,10 +12,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseEnvValue } from './lib/env-config.mjs'
 
-const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
-const projectRoot = path.resolve(scriptsDir, '../..')
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const projectRoot = typeof process.env['CBF_ROOT'] === 'string' && process.env['CBF_ROOT'].length > 0
+    ? path.resolve(process.env['CBF_ROOT'])
+    : process.cwd()
 const envPath = path.join(projectRoot, '.env')
-const templatePath = path.join(projectRoot, '.env.example')
+const templatePath = path.join(packageRoot, '.env.example')
 const masterKeyLength = 32
 
 /** 转义正则表达式特殊字符，用于按 key 精确匹配 .env 行 */

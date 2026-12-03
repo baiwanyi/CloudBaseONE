@@ -7,10 +7,10 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
-const projectRoot = path.resolve(scriptsDir, '../..')
+const projectRoot = typeof process.env['CBF_ROOT'] === 'string' && process.env['CBF_ROOT'].length > 0
+    ? path.resolve(process.env['CBF_ROOT'])
+    : process.cwd()
 
 const unitPath = path.join(projectRoot, 'coverage-unit', 'coverage-final.json')
 const integrationPath = path.join(projectRoot, 'coverage-integration', 'coverage-final.json')

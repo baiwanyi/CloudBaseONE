@@ -6,7 +6,7 @@
  */
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { emit, log } from '../lib/context.mjs'
+import { emit, log, packageRoot } from '../lib/context.mjs'
 import { readFlag } from '../lib/args.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { runScript } from '../lib/exec.mjs'
@@ -25,7 +25,7 @@ async function runBuild(ctx) {
             'E_CONFIG',
         )
     }
-    const moduleUrl = pathToFileURL(path.join(ctx.root, 'scripts', 'build', 'build-functions.mjs')).href
+    const moduleUrl = pathToFileURL(path.join(packageRoot, 'scripts', 'build', 'build-functions.mjs')).href
     const { buildAll } = await import(moduleUrl)
     try {
         return await buildAll({ silent: ctx.json })
@@ -77,7 +77,7 @@ const silentLog = () => undefined
 export const verify = {
     summary: '校验产物结构、依赖与可加载性',
     async run(ctx, { flags }) {
-        const moduleUrl = pathToFileURL(path.join(ctx.root, 'scripts', 'build', 'verify-bundle.mjs')).href
+        const moduleUrl = pathToFileURL(path.join(packageRoot, 'scripts', 'build', 'verify-bundle.mjs')).href
         const { verifyBundles } = await import(moduleUrl)
         const result = verifyBundles({
             allowEmptyEnvId: readFlag(flags, 'allow-empty-env-id'),
@@ -101,7 +101,7 @@ export const verify = {
 export const check = {
     summary: '规范门禁：目录、配置收口、包络、边界与模板',
     async run(ctx) {
-        const moduleUrl = pathToFileURL(path.join(ctx.root, 'scripts', 'gate', 'check-standards.mjs')).href
+        const moduleUrl = pathToFileURL(path.join(packageRoot, 'scripts', 'gate', 'check-standards.mjs')).href
         const { runStandards } = await import(moduleUrl)
         const result = runStandards({
             log: ctx.json ? silentLog : (line) => process.stdout.write(`${line}\n`),
