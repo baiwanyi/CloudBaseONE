@@ -11,7 +11,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readFlag, readValue } from '../lib/args.mjs'
 import { loadFunctionMain, loadRuntimeServer } from '../lib/bundle.mjs'
-import { log, logError } from '../lib/context.mjs'
+import { functionsRoot, log, logError, packageRoot } from '../lib/context.mjs'
 import { injectProjectEnv } from '../lib/env-inject.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { listFunctionNames } from '../lib/functions.mjs'
@@ -20,9 +20,9 @@ import { listFunctionNames } from '../lib/functions.mjs'
 const DEFAULT_PORT = 3000
 const MAX_PORT_ATTEMPTS = 20
 
-/** 动态 import 项目内 ESM 模块（避免在 CLI 内硬编码相对层级） */
-async function importProjectModule(ctx, relativePath) {
-    return import(pathToFileURL(path.join(ctx.root, relativePath)).href)
+/** 动态 import 包内 ESM 模块（避免在 CLI 内硬编码相对层级） */
+async function importPackageModule(relativePath) {
+    return import(pathToFileURL(path.join(packageRoot, relativePath)).href)
 }
 
 /**
@@ -64,12 +64,11 @@ export const dev = {
             throw new CliError('--port 必须是 1–65535 的整数', EXIT.USAGE, 'E_USAGE')
         }
 
-        const { loadFunctionConfig } = await importProjectModule(ctx, 'scripts/build/lib/function-config.mjs')
+        const { loadFunctionConfig } = await importPackageModule('scripts/build/lib/function-config.mjs')
         const injectedKeys = await injectProjectEnv(ctx)
         const watchEnabled = readFlag(flags, 'watch') || flags['w'] === true
-        const functionsRoot = path.join(ctx.root, 'cloudfunctions')
 
-        const names = listFunctionNames(ctx.root, only)
+        const names = listFunctionNames(packageRoot, only)
         if (names.length === 0) {
             throw new CliError(
                 only === null ? 'cloudfunctions/ 下没有可加载的函数' : `函数不存在：${only}`,
@@ -90,7 +89,7 @@ export const dev = {
             const nextHttp = []
             const nextEvent = []
             for (const name of names) {
-                const functionDir = path.join(ctx.root, 'cloudfunctions', name)
+                const functionDir = path.join(functionsRoot, name)
                 const config = loadFunctionConfig(functionDir, name)
                 if (!config.isWeb) {
                     nextEvent.push(name)
@@ -188,7 +187,7 @@ export const dev = {
                 }, 300)
             }
             // fs.watch 只接受单个路径：函数目录与框架源码各起一个监听
-            const watchers = [functionsRoot, path.join(ctx.root, 'packages')].map((target) =>
+            const watchers = [functionsRoot, path.join(packageRoot, 'packages')].map((target) =>
                 watch(target, { recursive: true }, onChanged),
             )
             process.on('SIGINT', () => {
@@ -219,7 +218,7 @@ export const invoke = {
         if (rawEvent === null) {
             throw new CliError('必须提供 --event <json 或 @文件>', EXIT.USAGE, 'E_USAGE')
         }
-        const functionDir = path.join(ctx.root, 'cloudfunctions', name)
+        const functionDir = path.join(functionsRoot, name)
         if (!existsSync(path.join(functionDir, 'index.ts'))) {
             throw new CliError(`函数不存在：${name}`, EXIT.CONFIG, 'E_CONFIG')
         }

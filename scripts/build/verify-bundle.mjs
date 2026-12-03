@@ -1,5 +1,5 @@
 /**
- * 部署包自检：在真正上传前验证 dist/<fn>/ 的结构、依赖自洽性、配置完整性与可加载性。
+ * 部署包自检：在真正上传前验证 .cloudbase/<fn>/ 的结构、依赖自洽性、配置完整性与可加载性。
  * 复用约定：只依赖 Node 内置模块，与 build-functions.mjs 同置于 scripts/；既可作为
  * `pnpm run verify:bundle` 单独执行，也导出 verifyBundles() 供部署脚本复用同一套判据。
  * 关键约束：结构问题与依赖缺失一律判定失败并以非零码退出，不做警告放过；
@@ -13,9 +13,11 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
-const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
-const projectRoot = path.resolve(scriptsDir, '../..')
-const distRoot = path.join(projectRoot, 'dist')
+const projectRoot = typeof process.env['CBF_ROOT'] === 'string' && process.env['CBF_ROOT'].length > 0
+    ? path.resolve(process.env['CBF_ROOT'])
+    : process.cwd()
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const distRoot = path.join(projectRoot, '.cloudbase')
 
 /** 允许随包存在的顶层条目：产物三件套 + 依赖目录 + Web 函数启动件 */
 const REQUIRED_FILES = ['index.js', 'package.json', 'cloudbaserc.json']
@@ -113,7 +115,7 @@ function verifyOne(functionName, options) {
     const manifest = readJson(path.join(deployDirectory, 'package.json'))
     const hasDevDependencies = manifest['devDependencies'] !== undefined
     push('manifest 纯生产', !hasDevDependencies, hasDevDependencies ? '仍包含 devDependencies' : '仅含 dependencies')
-    const projectManifest = readJson(path.join(projectRoot, 'package.json'))
+    const projectManifest = readJson(path.join(packageRoot, 'package.json'))
     const expectedDependencies = Object.keys(projectManifest['dependencies'] ?? {}).sort()
     const actualDependencies = Object.keys(manifest['dependencies'] ?? {}).sort()
     const dependenciesAligned = JSON.stringify(expectedDependencies) === JSON.stringify(actualDependencies)

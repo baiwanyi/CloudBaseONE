@@ -2,7 +2,8 @@
  * 云函数规范自检：把 README.md「云函数规范」里的约定固化为可执行检查。
  * 复用约定：只依赖 Node 内置模块，与 build/verify 同置 scripts/；可作为 CLI 单独运行，
  * 也可在 CI 中先于 build 执行，失败即阻断流水线。
- * 关键约束：检查偏「结构可判定」而非语义分析——配置收口只允许 lib/config.ts，
+ * 关键约束：云函数源码与契约来源按包根检查，消费方只保留契约产物与门禁入口；
+ * 检查偏「结构可判定」而非语义分析——配置收口只允许 lib/config.ts，
  * 包络构造禁止 ok 与 requestId 同行手写；新增豁免须在 README 写明理由，不得静默跳过。
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
@@ -12,11 +13,13 @@ import { collectFunctionContracts } from '../build/lib/function-contract.mjs'
 import { loadFunctionConfig } from '../build/lib/function-config.mjs'
 import { validateTemplates } from '../template/template.mjs'
 
-const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
-const projectRoot = path.resolve(scriptsDir, '../..')
-const functionsRoot = path.join(projectRoot, 'cloudfunctions')
-const sharedRoot = path.join(projectRoot, 'packages', 'runtime', 'src', 'shared')
-const templatesRoot = path.join(projectRoot, 'skills', 'templates')
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const projectRoot = typeof process.env['CBF_ROOT'] === 'string' && process.env['CBF_ROOT'].length > 0
+    ? path.resolve(process.env['CBF_ROOT'])
+    : process.cwd()
+const functionsRoot = path.join(packageRoot, 'cloudfunctions')
+const sharedRoot = path.join(packageRoot, 'packages', 'runtime', 'src', 'shared')
+const templatesRoot = path.join(packageRoot, 'skills', 'templates')
 
 /**
  * 函数目录必需文件：配置写部署参数与环境变量，README 写清接口与限制，
@@ -162,7 +165,7 @@ function checkSharedBoundary() {
  * 出现即说明业务语义又下沉回框架层，换项目后会成为死代码。
  */
 function checkRuntimePurity() {
-    const runtimeRoot = path.join(projectRoot, 'packages', 'runtime', 'src')
+    const runtimeRoot = path.join(packageRoot, 'packages', 'runtime', 'src')
     if (!existsSync(runtimeRoot)) {
         return ['packages/runtime/src/ 目录不存在']
     }
@@ -189,7 +192,7 @@ function checkContractDrift() {
     if (!existsSync(contractPath)) {
         return ['types/endpoints.json 不存在：请运行 cbf types 生成']
     }
-    const expected = `${JSON.stringify({ functions: collectFunctionContracts(projectRoot) }, null, 4)}\n`
+    const expected = `${JSON.stringify({ functions: collectFunctionContracts(packageRoot) }, null, 4)}\n`
     // 比对前归一换行：Windows 检出会把契约文件转成 CRLF，与生成器的 LF 不一致会误报漂移
     const actual = readFileSync(contractPath, 'utf8').replace(/\r\n/gu, '\n')
     return expected === actual ? [] : ['types/endpoints.json 与 function.config.ts 不一致：请重新运行 cbf types']
@@ -343,7 +346,7 @@ function checkScriptEntry() {
  * 它只应依赖 `scripts/` 的通用工具与 `packages/runtime` 的类型。
  */
 function checkCliBoundary() {
-    const cliRoot = path.join(projectRoot, 'packages', 'cli', 'src')
+    const cliRoot = path.join(packageRoot, 'packages', 'cli', 'src')
     if (!existsSync(cliRoot)) {
         return ['packages/cli/src/ 目录不存在']
     }

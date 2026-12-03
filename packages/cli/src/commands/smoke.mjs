@@ -9,7 +9,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readValue } from '../lib/args.mjs'
 import { loadFunctionMain } from '../lib/bundle.mjs'
-import { emit, log } from '../lib/context.mjs'
+import { emit, functionsRoot, log, packageRoot } from '../lib/context.mjs'
 import { injectProjectEnv } from '../lib/env-inject.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { listFunctionNames } from '../lib/functions.mjs'
@@ -79,10 +79,10 @@ export const smoke = {
     async run(ctx, { flags }) {
         const only = readValue(flags, 'only')
         const { loadFunctionConfig } = await import(
-            pathToFileURL(path.join(ctx.root, 'scripts', 'build', 'lib', 'function-config.mjs')).href
+            pathToFileURL(path.join(packageRoot, 'scripts', 'build', 'lib', 'function-config.mjs')).href
         )
         const injectedKeys = await injectProjectEnv(ctx)
-        const names = listFunctionNames(ctx.root, only)
+        const names = listFunctionNames(packageRoot, only)
         if (names.length === 0) {
             throw new CliError(
                 only === null ? 'cloudfunctions/ 下没有可冒烟的函数' : `函数不存在：${only}`,
@@ -95,7 +95,7 @@ export const smoke = {
         const outDir = path.join(ctx.root, '.cbf', 'smoke')
         const results = []
         for (const name of names) {
-            const functionDir = path.join(ctx.root, 'cloudfunctions', name)
+            const functionDir = path.join(functionsRoot, name)
             const config = loadFunctionConfig(functionDir, name)
             const module = await loadFunctionMain(ctx, { functionDir, name, outDir })
             if (typeof module.main !== 'function') {

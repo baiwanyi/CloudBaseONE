@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { log } from '../lib/context.mjs'
+import { log, packageRoot } from '../lib/context.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 
 /**
@@ -55,10 +55,10 @@ export const types = {
     summary: '生成端点契约（types/endpoints.json + endpoints.d.ts）',
     async run(ctx) {
         const contractUrl = pathToFileURL(
-            path.join(ctx.root, 'scripts', 'build', 'lib', 'function-contract.mjs'),
+            path.join(packageRoot, 'scripts', 'build', 'lib', 'function-contract.mjs'),
         ).href
         const { collectFunctionContracts } = await import(contractUrl)
-        const functions = collectFunctionContracts(ctx.root)
+        const functions = collectFunctionContracts(packageRoot)
         if (functions.length === 0) {
             throw new CliError('cloudfunctions/ 下没有可导出的函数', EXIT.CONFIG, 'E_CONFIG')
         }

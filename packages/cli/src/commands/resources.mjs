@@ -2,13 +2,12 @@
  * 资源管理命令：env / function / template，覆盖环境变量清单、函数脚手架与模板注册表。
  * 复用约定：读取类命令只输出元信息（键名、是否填写、文件是否存在），绝不回显配置取值；
  * 生成与删除尽量复用 scripts/template 的实现，避免两套脚手架逻辑。
- * 关键约束：删除操作必须显式 `--yes`，且 `--dry-run` 下只打印不执行；
- * `.env` 只解析一次，字段名规范之外的键不被采纳。
+ * 关键约束：云函数源码随包分发、消费端不再持有副本，因此 function list 只读包内函数，
+ * add/remove 这类改动源码的操作显式拒绝；`.env` 只解析一次，字段名规范之外的键不被采纳。
  */
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { readFlag, readValue } from '../lib/args.mjs'
-import { emit, log } from '../lib/context.mjs'
+import { emit, log, packageRoot } from '../lib/context.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { runScript } from '../lib/exec.mjs'
 
@@ -76,13 +75,12 @@ export const env = {
 
 /** 函数脚手架与清单 */
 export const functionCommand = {
-    summary: '函数清单与脚手架：list / add / remove',
-    run(ctx, { positionals, flags }) {
+    summary: '函数清单：list（源码由框架仓库维护）',
+    run(ctx, { positionals }) {
         const action = positionals[0]
-        const name = positionals[1] ?? null
 
         if (action === 'list') {
-            const functions = listFunctions(ctx.root)
+            const functions = listFunctions(packageRoot)
             emit(ctx, { command: 'function list', ok: true, exitCode: EXIT.OK, data: functions })
             log(ctx, '函数      入口   Web 入口  启动脚本  README')
             for (const item of functions) {
@@ -97,40 +95,12 @@ export const functionCommand = {
             return EXIT.OK
         }
 
-        if (action === 'add') {
-            if (name === null) {
-                throw new CliError('用法：cbf function add <name> [--template <id>]', EXIT.USAGE, 'E_USAGE')
-            }
-            const templateId = readValue(flags, 'template')
-            const argv = ['scaffold', name]
-            if (templateId !== null) {
-                argv.push('--template', templateId)
-            }
-            const result = runScript(ctx, 'scripts/template/template.mjs', argv)
-            if (result.status !== EXIT.OK) {
-                throw new CliError('函数生成失败：请查看上方输出', EXIT.FAILURE, 'E_EXEC')
-            }
-            return EXIT.OK
-        }
-
-        if (action === 'remove') {
-            if (name === null) {
-                throw new CliError('用法：cbf function remove <name> --yes', EXIT.USAGE, 'E_USAGE')
-            }
-            if (!readFlag(flags, 'yes')) {
-                throw new CliError('删除函数需显式加 --yes', EXIT.USAGE, 'E_USAGE')
-            }
-            const directory = path.join(ctx.root, 'cloudfunctions', name)
-            if (!existsSync(directory)) {
-                throw new CliError(`函数不存在：${name}`, EXIT.USAGE, 'E_USAGE')
-            }
-            if (ctx.dryRun) {
-                log(ctx, `[dry-run] 将删除 cloudfunctions/${name}`)
-                return EXIT.OK
-            }
-            rmSync(directory, { recursive: true, force: true })
-            log(ctx, `已删除 cloudfunctions/${name}`)
-            return EXIT.OK
+        if (action === 'add' || action === 'remove') {
+            throw new CliError(
+                `cbf function ${action} 已停用：云函数源码由框架仓库维护，请在仓库端使用 cbf template scaffold`,
+                EXIT.USAGE,
+                'E_USAGE',
+            )
         }
 
         throw new CliError('用法：cbf function <list|add|remove> ...', EXIT.USAGE, 'E_USAGE')

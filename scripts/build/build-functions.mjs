@@ -2,15 +2,18 @@
  * CloudBase 云函数统一构建脚本：遍历 cloudfunctions/* 下含 index.ts 的函数，
  * 用 esbuild 产出 Node 24 CJS 单文件，并按「自包含」模式生成独立部署目录。
  *
- * 布局：dist/<fn>/index.js + package.json + cloudbaserc.json + node_modules/（仅外部依赖函数）。
+ * 布局：.cloudbase/<fn>/index.js + package.json + cloudbaserc.json + node_modules/（仅外部依赖函数）。
  * 产物按生产标准压缩（esbuild minify + keepNames），并现场计算 gzip 体积用于评估（不落盘）。
  * 依赖策略：Node 22+ 运行时不再支持云端安装依赖（CLI 3.9 帮助明示 installDependency 会被忽略），
  * 因此构建期必须把生产依赖 dereference 后打进包内，并把 installDependency 固定为 false。
  *
  * 复用约定：依赖闭包、目录治理、env 解析与动作快照分别落在 scripts/build/lib/ 下，
  * 本文件只保留「扫描函数 → 构建 → 写配置」主流程，便于单测与复用。
- * 关键约束：SDK 因 createRequire(import.meta.url) 无法内联，保持 external，由依赖闭包补依赖树；
- * 配置出现未展开的 {{env.*}} 模板即判定构建失败；同名依赖解析到不同真实路径直接失败；
+ * 关键约束：包内函数按 .env 的 CLOUDBASE_FUNCTIONS 白名单选择（required 始终构建），
+ * 消费端 cloudfunctions/ 自建函数全部参与，与包内同名即报错；产物统一落在消费端 .cloudbase/；
+ * .env 与依赖清单以消费方项目根为基准（CBF_ROOT 优先，否则 cwd）；
+ * 动作数量快照写回包内 packages/wechat-auth/src/；SDK 因 createRequire(import.meta.url) 无法内联，保持 external，
+ * 由依赖闭包补依赖树；配置出现未展开的 {{env.*}} 模板即判定构建失败；同名依赖解析到不同真实路径直接失败；
  * 配置一律以 process.env 赋值注入产物 banner，cloudbaserc.json 不带 envVariables
  * （CLI 3.9.5 经该字段部署会触发平台保留环境变量校验），真实密钥只在 .env 与产物中，不进版本库。
  */
@@ -32,13 +35,16 @@ import {
 } from './lib/env-config.mjs'
 import { loadFunctionConfig } from './lib/function-config.mjs'
 
-const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
-const projectRoot = path.resolve(scriptsDir, '../..')
-const functionsRoot = path.join(projectRoot, 'cloudfunctions')
-const distRoot = path.join(projectRoot, 'dist')
-const configPath = path.join(projectRoot, 'cloudbaserc.json')
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const projectRoot = typeof process.env['CBF_ROOT'] === 'string' && process.env['CBF_ROOT'].length > 0
+    ? path.resolve(process.env['CBF_ROOT'])
+    : process.cwd()
+const functionsRoot = path.join(packageRoot, 'cloudfunctions')
+const consumerFunctionsRoot = path.join(projectRoot, 'cloudfunctions')
+const distRoot = path.join(projectRoot, '.cloudbase')
+const configPath = path.join(distRoot, 'cloudbaserc.json')
 
-/** 若依赖本机 require，根 package.json 作为解析基点 */
+/** 若依赖本机 require，消费方项目 package.json 作为解析基点 */
 const rootRequire = createRequire(path.join(projectRoot, 'package.json'))
 
 /** 不打进 bundle、由 node_modules 承载的运行时依赖：与下方 esbuild external 保持一致 */
@@ -81,36 +87,62 @@ exec node server.js
 export async function buildAll({ silent = false } = {}) {
 const log = silent ? (...args) => console.error(...args) : console.log
 
-const functionDirs = readdirSync(functionsRoot, { withFileTypes: true })
-    // 约定：下划线或点开头的目录是模板/草稿，只参与类型检查，不参与构建与部署
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('_') && !entry.name.startsWith('.'))
-    .map((entry) => path.join(functionsRoot, entry.name))
-    .filter((dir) => existsSync(path.join(dir, 'index.ts')))
+const envValues = loadEnvFile(path.join(projectRoot, '.env'))
+const expandEnv = createEnvExpander(envValues)
+
+/** 具名函数：下划线或点开头的目录视为模板/草稿，不参与构建 */
+function collectFunctionDirs(root) {
+    if (!existsSync(root)) {
+        return []
+    }
+    return readdirSync(root, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith('_') && !entry.name.startsWith('.'))
+        .map((entry) => ({ name: entry.name, dir: path.join(root, entry.name) }))
+        .filter((item) => existsSync(path.join(item.dir, 'index.ts')))
+}
+
+const frameworkFunctions = collectFunctionDirs(functionsRoot)
+const consumerFunctions = collectFunctionDirs(consumerFunctionsRoot)
+
+/** 同名冲突直接中止，避免包内与消费端产物互相覆盖 */
+const frameworkNames = new Set(frameworkFunctions.map((item) => item.name))
+const conflicts = consumerFunctions
+    .map((item) => item.name)
+    .filter((name) => frameworkNames.has(name))
+if (conflicts.length > 0) {
+    throw new Error(`[build] 函数名冲突：${conflicts.join('、')} 同时存在于框架包与消费端 cloudfunctions/，请改名后重试`)
+}
+
+/** required 始终构建；optional 必须在 CLOUDBASE_FUNCTIONS 白名单中 */
+const selectedNames = new Set(
+    (envValues['CLOUDBASE_FUNCTIONS'] ?? '')
+        .split(',')
+        .map((name) => name.trim())
+        .filter((name) => name.length > 0),
+)
+// 配置即代码：先加载全部函数配置，筛选、构建循环与根配置都以此为准（缺失或非法即中止）
+const allFunctionConfigs = new Map(
+    [...frameworkFunctions, ...consumerFunctions].map((item) => [item.name, loadFunctionConfig(item.dir, item.name)]),
+)
+const frameworkSelected = frameworkFunctions.filter((item) => {
+    const config = allFunctionConfigs.get(item.name)
+    return config.sync === 'required' || selectedNames.has(item.name)
+})
+const functionDirs = [...frameworkSelected, ...consumerFunctions].map((item) => item.dir)
 
 if (functionDirs.length === 0) {
-    throw new Error('cloudfunctions/ 下未找到含 index.ts 的函数目录')
+    throw new Error('未找到可构建的函数：框架包应至少含 required 函数，消费端可在 cloudfunctions/ 自建函数')
 }
 
 const functionNames = functionDirs.map((dir) => path.basename(dir))
+const functionConfigs = new Map(functionNames.map((name) => [name, allFunctionConfigs.get(name)]))
+const functionDirByName = new Map(functionDirs.map((dir) => [path.basename(dir), dir]))
 
 /** 逐函数产物体积：供 CLI 体积报告与基线对比（gzip 字节数为准，原始体积随 minify 版本漂移） */
 const builtFunctions = []
 
-// 配置即代码：先加载全部函数配置，构建循环与根配置都以此为准（缺失或非法即中止）
-const functionConfigs = new Map(
-    functionDirs.map((dir) => {
-        const name = path.basename(dir)
-        return [name, loadFunctionConfig(dir, name)]
-    }),
-)
-
-// 读取 .env 展开 cloudbaserc 模板：部署脚本在 dist/<fn>/ 子目录执行，CLI 不读父目录 .env，
-// 必须在构建时把 {{env.*}} 替换成实际值，否则云端函数拿不到主密钥等配置。
-const envValues = loadEnvFile(path.join(projectRoot, '.env'))
-const expandEnv = createEnvExpander(envValues)
-
-// 最小 manifest：devDependencies 不上传，生产依赖随包内 node_modules 提供
-const projectManifest = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
+// 最小 manifest：devDependencies 不上传，生产依赖随包内 node_modules 提供；清单取自框架包自身
+const projectManifest = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'))
 const runtimeDependencies = projectManifest.dependencies ?? {}
 const manifestTextOf = (name) => `${JSON.stringify({ name, private: true, dependencies: runtimeDependencies }, null, 4)}\n`
 const manifestHash = createHash('sha256').update(manifestTextOf('runtime')).digest('hex').slice(0, 8)
@@ -122,7 +154,7 @@ if (missingRequiredKeys.length > 0) {
 }
 
 resetDistDirectory(projectRoot, distRoot)
-await generateActionManifest({ functionsRoot, projectRoot, rootRequire, log })
+await generateActionManifest({ functionsRoot, projectRoot: packageRoot, rootRequire, log })
 
 for (const functionName of functionNames) {
     const deployDir = path.join(distRoot, functionName)
@@ -152,7 +184,7 @@ for (const functionName of functionNames) {
     const bundleBanner = `/* runtime-manifest:${manifestHash} */\n${envInjection}\n`
 
     await build({
-        absWorkingDir: path.join(functionsRoot, functionName),
+        absWorkingDir: functionDirByName.get(functionName),
         entryPoints: ['index.ts'],
         outfile: bundlePath,
         bundle: true,
@@ -183,7 +215,7 @@ for (const functionName of functionNames) {
                     'startHttpServer(main)',
                     '',
                 ].join('\n'),
-                resolveDir: path.join(functionsRoot, functionName),
+                resolveDir: functionDirByName.get(functionName),
                 sourcefile: 'server.ts',
                 loader: 'ts',
             },
@@ -259,7 +291,7 @@ for (const functionName of functionNames) {
 // 统一函数（cloudbase）是 Event 形态，其 /cloudbase 路由改由 gateway.routes 声明式创建，
 // 因为 CLI 3.9.5 的 routes add 已拒绝在通配域名 * 下手工新建路由。
 // 根配置不承载 envVariables：展开值会把真实主密钥带进版本库，模板又会被声明式部署当作字面量，
-// 环境变量统一由 dist/<函数名>/cloudbaserc.json（构建期展开、不入版本库）提供。
+// 环境变量统一由 .cloudbase/<函数名>/cloudbaserc.json（构建期展开、不入版本库）提供。
 const gatewayRoutes = Object.entries(SCF_ROUTE_BINDINGS).flatMap(([name, paths]) =>
     paths.map((routePath) => ({ path: routePath, target: `function:${name}` })),
 )
