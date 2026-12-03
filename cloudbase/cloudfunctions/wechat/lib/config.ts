@@ -21,7 +21,7 @@ import {
 } from './constants'
 import { MSG } from './messageTexts'
 import type { ProxyConfig } from '../types'
-import { CryptoFormatError, parseMasterKey } from '../../../middleware/device/crypto'
+import { CryptoFormatError, parseMasterKey } from '../../../packages/wechat-auth/src/crypto'
 
 /** 必填配置缺失 */
 export class ConfigMissingError extends Error {

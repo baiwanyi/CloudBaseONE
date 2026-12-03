@@ -6,7 +6,7 @@
  * Web 函数网关可能剥掉 /cloudbase 前缀，回写路径前必须先补回，否则路由工厂匹配不到端点。
  */
 import { timingSafeEqual } from 'node:crypto'
-import { isRecord } from '../../../middleware'
+import { isRecord } from '../../../packages/runtime/src/middleware'
 
 /** 配对码签发的 Event 动作名 */
 export const PAIRING_ACTION = 'pairingCode.issue'

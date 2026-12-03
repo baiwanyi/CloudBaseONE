@@ -4,10 +4,10 @@
  * 关键约束：环境变量只在 lib/config.ts 读取；文档不存在返回 null，连接失败上抛由入口归一；
  * 用量快照集合名是对外缓存契约，变更须同步前端轮询口径。
  */
-import type { CacheReadResult, ClientRecord, DeviceAuthStore, QueryOptions } from '../../../middleware/device'
+import type { CacheReadResult, ClientRecord, DeviceAuthStore, QueryOptions } from '../../../packages/wechat-auth/src'
 import type { CloudbaseFunctionConfig } from './config'
-import { createTtlCache, isRecord } from '../../../middleware'
-import { DEVICE_AUTH_COLLECTIONS } from '../../../middleware/device'
+import { createTtlCache, isRecord } from '../../../packages/runtime/src/middleware'
+import { DEVICE_AUTH_COLLECTIONS } from '../../../packages/wechat-auth/src'
 import { CloudBaseApp, DatabaseService } from '../../../sdk'
 
 /** 用量快照集合 */

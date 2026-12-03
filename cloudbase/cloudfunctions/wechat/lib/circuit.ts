@@ -19,7 +19,7 @@ import {
 import { circuitOpen } from './errors'
 import { getDoc, removeDoc, setDoc, updateWhere } from './repository'
 import type { CircuitRecord, DeliveryState } from '../types'
-import { createTtlCache } from '../../../middleware'
+import { createTtlCache } from '../../../packages/runtime/src/middleware'
 
 /** 状态缓存：「无熔断记录」也会被缓存，避免每个请求都回源 */
 const cache = createTtlCache<CircuitRecord | null>(CIRCUIT_CACHE_TTL_MS)

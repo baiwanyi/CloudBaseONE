@@ -13,7 +13,7 @@ import {
     trackForCleanup,
     uniqueSuffix,
 } from './harness'
-import { sha256Hex } from '../../../cloudbase/middleware/device/crypto'
+import { sha256Hex } from '../../../cloudbase/packages/wechat-auth/src/crypto'
 import { COLLECTIONS } from '../../../cloudbase/cloudfunctions/wechat/lib/constants'
 import { getDoc } from '../../../cloudbase/cloudfunctions/wechat/lib/repository'
 import {

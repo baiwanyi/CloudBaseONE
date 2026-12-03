@@ -1,10 +1,10 @@
 /**
- * 云函数入口：路径分发、作用域装配、HTTP 层守卫与统一响应出口。
- * 复用约定：五个端点的业务编排分别落在 lib/handlers 与 lib/invokePipeline，本文件只做薄路由；
- * HTTP 适配、请求解析、安全响应头、方法校验与 Bearer 解析由 cloudbase/middleware 承担，
+ * 云函数入口：路由声明、作用域装配、HTTP 层守卫与统一响应出口。
+ * 复用约定：路径分发交给 packages/runtime 的路由表，五个端点的业务编排分别落在 lib/handlers 与
+ * lib/invokePipeline；HTTP 适配、请求解析、安全响应头与 Bearer 解析由 packages/runtime 承担，
  * 异常归一与包络渲染复用 lib/errors 与 lib/requestScope，六字段恒定。
- * 关键约束：本文件不直接调上游、不直接读集合；X-Wx-Action 仅作日志标记，
- * 路由与授权一律以 body 的 action 为准；已认证请求不进入 IP 阶段二。
+ * 关键约束：所有路由以通配方法注册，方法白名单仍由各 handler 断言，保证 405 文案与错误码不变；
+ * 未知路径抛 ProxyError 并交由既有错误归一出包络；已认证请求不进入 IP 阶段二。
  */
 import { allowedMethodsFor } from './api'
 import { getConfig } from './lib/config'
@@ -20,15 +20,14 @@ import { flushLogs, logRequest } from './lib/logger'
 import { MSG } from './lib/messageTexts'
 import { failResult, type RequestScope } from './lib/requestScope'
 import type { ProxyResponse } from './types'
+import { defineFunction, type RouteContext, type RouteDefinition } from '../../packages/runtime/src/core'
 import {
     assertMethodAllowed,
     createBodySizeGuard,
-    createHttpFunction,
-    type CloudFunctionRequest,
     type DispatchResult,
     type ScopeSeed,
-} from '../../middleware'
-import { createRequestId, digestPrefix, sha256Hex } from '../../middleware/device/crypto'
+} from '../../packages/runtime/src/middleware'
+import { createRequestId, digestPrefix, sha256Hex } from '../../packages/wechat-auth/src/crypto'
 
 /** 是否携带任一凭据头：决定该请求能否进入 IP 阶段二 */
 function hasCredentialHeader(headers: Record<string, string>): boolean {
@@ -37,34 +36,6 @@ function hasCredentialHeader(headers: Record<string, string>): boolean {
         headers['x-wx-client-id'] !== undefined ||
         headers['x-wx-signature'] !== undefined
     )
-}
-
-/** 分发请求：按路径交给对应处理器，方法白名单统一在此断言 */
-async function dispatch(
-    method: string,
-    path: string,
-    headers: Record<string, string>,
-    query: Record<string, string>,
-    rawBody: string,
-    scope: RequestScope,
-): Promise<DispatchResult<ProxyResponse>> {
-    if (path === ENDPOINTS.accountsSync) {
-        return handleAccountsSync(method, rawBody, scope, headers)
-    }
-    if (path === ENDPOINTS.actions) {
-        return handleActions(method, scope, headers)
-    }
-    if (path === ENDPOINTS.ips) {
-        return handleIps(method, query, rawBody, scope, headers)
-    }
-    if (path.startsWith(ENDPOINTS.ipsPrefix)) {
-        return handleIpDeletion(method, path, scope, headers)
-    }
-    if (path === ENDPOINTS.invoke) {
-        assertMethodAllowed(method, allowedMethodsFor(ENDPOINTS.invoke), MSG.common.invokePost)
-        return runInvokePipeline(headers, rawBody, scope)
-    }
-    throw new ProxyError({ code: 'NOT_FOUND', message: MSG.common.pathNotFound })
 }
 
 /** 创建业务作用域：只填初始值，来源 IP / 请求体体积与摘要由入口工厂回填 */
@@ -84,13 +55,47 @@ function createRequestScope(seed: ScopeSeed): RequestScope {
     }
 }
 
-/** 分发适配：把归一化请求摊平给业务 dispatch，保持既有路由签名不变 */
-async function dispatchRequest(request: CloudFunctionRequest, scope: RequestScope): Promise<DispatchResult<ProxyResponse>> {
-    return dispatch(request.method, request.path, request.headers, request.query, request.rawBody, scope)
-}
+/**
+ * 路由声明：方法与路径的判定交给路由表，方法白名单留给各 handler。
+ * `/v1/security/ips/*` 对应「注销指定 IP」，通配段保留原路径拼接口径。
+ */
+const routes: readonly RouteDefinition<RequestScope, ProxyResponse>[] = [
+    {
+        method: '*',
+        path: ENDPOINTS.accountsSync,
+        handler: (ctx: RouteContext<RequestScope>): Promise<DispatchResult<ProxyResponse>> =>
+            handleAccountsSync(ctx.request.method, ctx.request.rawBody, ctx.scope, ctx.request.headers),
+    },
+    {
+        method: '*',
+        path: ENDPOINTS.actions,
+        handler: (ctx: RouteContext<RequestScope>): Promise<DispatchResult<ProxyResponse>> =>
+            handleActions(ctx.request.method, ctx.scope, ctx.request.headers),
+    },
+    {
+        method: '*',
+        path: ENDPOINTS.ips,
+        handler: (ctx: RouteContext<RequestScope>): Promise<DispatchResult<ProxyResponse>> =>
+            handleIps(ctx.request.method, ctx.request.query, ctx.request.rawBody, ctx.scope, ctx.request.headers),
+    },
+    {
+        method: '*',
+        path: `${ENDPOINTS.ipsPrefix}*`,
+        handler: (ctx: RouteContext<RequestScope>): Promise<DispatchResult<ProxyResponse>> =>
+            handleIpDeletion(ctx.request.method, ctx.request.path, ctx.scope, ctx.request.headers),
+    },
+    {
+        method: '*',
+        path: ENDPOINTS.invoke,
+        handler: (ctx: RouteContext<RequestScope>): Promise<DispatchResult<ProxyResponse>> => {
+            assertMethodAllowed(ctx.request.method, allowedMethodsFor(ENDPOINTS.invoke), MSG.common.invokePost)
+            return runInvokePipeline(ctx.request.headers, ctx.request.rawBody, ctx.scope)
+        },
+    },
+]
 
-/** 云函数入口：HTTP 层编排交给中间件工厂，本函数只声明作用域、守卫、分发与错误映射 */
-export const main = createHttpFunction<RequestScope, ProxyResponse>({
+/** 云函数入口：HTTP 层编排交给入口工厂，本函数只声明作用域、守卫、路由与错误映射 */
+export const main = defineFunction<RequestScope, ProxyResponse>({
     pathPrefix: API_PREFIX,
     createScope: createRequestScope,
     createRequestId,
@@ -111,7 +116,10 @@ export const main = createHttpFunction<RequestScope, ProxyResponse>({
             await guardBeforeAuth(scope.clientIp, hasCredentialHeader(request.headers))
         },
     ],
-    dispatch: dispatchRequest,
+    routes,
+    onMiss: (): never => {
+        throw new ProxyError({ code: 'NOT_FOUND', message: MSG.common.pathNotFound })
+    },
     normalizeError: (error, scope): DispatchResult<ProxyResponse> => {
         const proxyError = toProxyError(error)
         return failResult(scope.requestId, scope.action, proxyError, {

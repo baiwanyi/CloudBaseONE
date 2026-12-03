@@ -18,7 +18,7 @@ import type {
     DailyQuota,
     QueryOptions,
 } from '../types'
-import { createTtlCache, isRecord, type TtlCache } from '../../../middleware'
+import { createTtlCache, isRecord, type TtlCache } from '../../../packages/runtime/src/middleware'
 import { CloudBaseApp, CloudBaseSdkError, DatabaseService } from '../../../sdk'
 
 /** 数据集合不可用：连接失败或返回结构不可解析，由入口决定降级或 500 */

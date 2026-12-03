@@ -14,8 +14,8 @@ import { MSG } from './messageTexts'
 import { getDoc, insertDoc, setDoc, updateDoc, updateWhere } from './repository'
 import { readErrcode } from './upstream'
 import type { AccountRecord, CachedToken, TokenGrant, TokenRecord } from '../types'
-import { runSideEffectSafely } from '../../../middleware'
-import { decryptSecret, randomHex } from '../../../middleware/device/crypto'
+import { runSideEffectSafely } from '../../../packages/runtime/src/middleware'
+import { decryptSecret, randomHex } from '../../../packages/wechat-auth/src/crypto'
 
 /** 实例标识：写入 refreshedBy，用于排查是谁持有的刷新权 */
 const INSTANCE_ID = randomHex(4)

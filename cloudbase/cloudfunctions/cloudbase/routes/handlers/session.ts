@@ -5,8 +5,8 @@
  * 关键约束：refreshToken 必须是非空字符串；签名覆盖原始请求体，验签前不得重新序列化。
  */
 import { grantPayload, readRequestUserAgent, readSignatureHeaders } from './shared'
-import { type CloudFunctionRequest, type DispatchResult, parseJsonObject } from '../../../../middleware'
-import { DeviceAuthError } from '../../../../middleware/device'
+import { type CloudFunctionRequest, type DispatchResult, parseJsonObject } from '../../../../packages/runtime/src/middleware'
+import { DeviceAuthError } from '../../../../packages/wechat-auth/src'
 import { createSession, refreshSession, verifySignatureRequest } from '../../lib/deviceAuth'
 import { guardAfterAuthFailure } from '../../lib/ipGuard'
 import { ENDPOINT_MESSAGES } from '../../lib/messages'

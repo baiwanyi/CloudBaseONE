@@ -26,7 +26,7 @@ import { getAccount } from './repository'
 import { failResult, okResult, type RequestScope } from './requestScope'
 import { verifySession } from './sessionGuard'
 import type { ProxyRequest, ProxyResponse, ProxyResponseMeta } from '../types'
-import { parseJsonObject, type DispatchResult } from '../../../middleware'
+import { parseJsonObject, type DispatchResult } from '../../../packages/runtime/src/middleware'
 
 /** 解析业务请求体：account / action / query / body / file 五字段 */
 function parseProxyRequest(input: Record<string, unknown>, headers: Record<string, string>): ProxyRequest {

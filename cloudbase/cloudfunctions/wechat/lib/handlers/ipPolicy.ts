@@ -13,7 +13,7 @@ import {
     parseLimitParam,
     parsePositiveIntParam,
     type DispatchResult,
-} from '../../../../middleware'
+} from '../../../../packages/runtime/src/middleware'
 import { allowedMethodsFor } from '../../api'
 import { ENDPOINTS } from '../endpoints'
 import { ProxyError, badRequest } from '../errors'

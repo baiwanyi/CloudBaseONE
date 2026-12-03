@@ -6,7 +6,7 @@
  */
 import type { ProxyResponse } from '../../types'
 import type { RequestScope } from '../requestScope'
-import { assertMethodAllowed, type DispatchResult } from '../../../../middleware'
+import { assertMethodAllowed, type DispatchResult } from '../../../../packages/runtime/src/middleware'
 import { allowedMethodsFor } from '../../api'
 import { ENDPOINTS } from '../endpoints'
 import { badRequest } from '../errors'

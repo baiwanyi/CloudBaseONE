@@ -4,7 +4,7 @@
  * 关键约束：档案缓存 60 秒 TTL 不能拖慢停用生效；即使吊销会话中途失败，缓存也必须已经失效。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createDeviceAuthLifecycle, DEVICE_AUTH_COLLECTIONS, type DeviceAuthStore } from '../../../cloudbase/middleware/device'
+import { createDeviceAuthLifecycle, DEVICE_AUTH_COLLECTIONS, type DeviceAuthStore } from '../../../cloudbase/packages/wechat-auth/src'
 
 const queryDocs = vi.fn()
 const updateDoc = vi.fn()

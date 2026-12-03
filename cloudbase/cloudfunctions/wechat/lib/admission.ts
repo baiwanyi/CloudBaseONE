@@ -20,8 +20,8 @@ import { MSG } from './messageTexts'
 import { nextDayExpiry, quotaId, secondsUntilNextDay } from './quotaWindow'
 import { getDoc, incField, incWhereLessThan, insertDoc, removeDoc, updateDoc, updateWhere } from './repository'
 import type { ActionRule, BucketState, ClientRecord, IdempotencyOutcome, QuotaTier } from '../types'
-import { runSideEffectSafely } from '../../../middleware'
-import { sha256Hex } from '../../../middleware/device/crypto'
+import { runSideEffectSafely } from '../../../packages/runtime/src/middleware'
+import { sha256Hex } from '../../../packages/wechat-auth/src/crypto'
 
 const buckets = new Map<string, BucketState>()
 

@@ -20,7 +20,7 @@ import {
     runSideEffectSafely,
     sanitizeText,
     type CloudFunctionRequest,
-} from '../../../cloudbase/middleware'
+} from '../../../cloudbase/packages/runtime/src/middleware'
 
 /** 构造守卫所需的完整请求快照：体积守卫只读取 headers 与 bodyBytes，其余取合法占位值 */
 function fakeRequest(contentLength: string | undefined, bodyBytes: number): CloudFunctionRequest {

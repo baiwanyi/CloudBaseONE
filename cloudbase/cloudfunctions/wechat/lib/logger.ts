@@ -11,8 +11,8 @@ import { COLLECTIONS, FLUSH_BATCH_SIZE, FLUSH_INTERVAL_MS, MS_PER_DAY } from './
 import { MSG } from './messageTexts'
 import { insertDoc } from './repository'
 import type { EventLogInput, LogEventType, LogRecord, RequestLogInput } from '../types'
-import { runSideEffectSafely, sanitizeText } from '../../../middleware'
-import { createRequestId } from '../../../middleware/device/crypto'
+import { runSideEffectSafely, sanitizeText } from '../../../packages/runtime/src/middleware'
+import { createRequestId } from '../../../packages/wechat-auth/src/crypto'
 
 /** 待刷出的请求日志 */
 const pendingLogs: LogRecord[] = []

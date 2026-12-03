@@ -7,8 +7,8 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { main as healthMain } from '../../../cloudbase/cloudfunctions/health/index'
-import type { HttpResponse } from '../../../cloudbase/middleware'
-import { renderResponse } from '../../../cloudbase/middleware'
+import type { HttpResponse } from '../../../cloudbase/packages/runtime/src/middleware'
+import { renderResponse } from '../../../cloudbase/packages/runtime/src/middleware'
 import type { ProxyResponse } from '../../../cloudbase/cloudfunctions/wechat/types'
 import { main } from '../../../cloudbase/cloudfunctions/wechat/index'
 import { resetConfigCache } from '../../../cloudbase/cloudfunctions/wechat/lib/config'

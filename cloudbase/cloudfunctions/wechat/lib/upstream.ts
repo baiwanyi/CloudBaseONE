@@ -4,7 +4,7 @@
  * 业务转发以 0 表示成功，Token 换取以 null 表示未拿到业务码。
  * 关键约束：只接受 number 类型的 errcode，字符串形式不归一，避免上游改格式后被误判为业务错误。
  */
-import { isRecord } from '../../../middleware'
+import { isRecord } from '../../../packages/runtime/src/middleware'
 
 /** 从响应体读取错误码，缺失或非数字时返回调用方给定的缺省值 */
 export function readErrcode(raw: unknown, fallback: number | null): number | null {

@@ -5,9 +5,9 @@
  * 不写日志、不回显 IP 明文；多实例按实例数放大，属已知口径。
  */
 import type { CloudbaseFunctionConfig } from './config'
-import { createWindowCounter, resolveClientIp as resolveGatewayClientIp } from '../../../middleware'
-import { LOCK_DURATION_MS } from '../../../middleware/device/constants'
-import { rateLimited } from '../../../middleware/device/errors'
+import { createWindowCounter, resolveClientIp as resolveGatewayClientIp } from '../../../packages/runtime/src/middleware'
+import { LOCK_DURATION_MS } from '../../../packages/wechat-auth/src/constants'
+import { rateLimited } from '../../../packages/wechat-auth/src/errors'
 
 /** 失败窗口：签名与配对各自独立计数 */
 const signatureFailures = createWindowCounter()

@@ -6,9 +6,9 @@
  */
 import { defaultActions, getConfig } from './config'
 import { createStore } from './store'
-import type { DeviceAuthLifecycle, DeviceAuthStore, DeviceAuthVerification } from '../../../middleware/device'
+import type { DeviceAuthLifecycle, DeviceAuthStore, DeviceAuthVerification } from '../../../packages/wechat-auth/src'
 import type { CloudbaseFunctionConfig } from './config'
-import { createDeviceAuthLifecycle, createDeviceAuthVerification } from '../../../middleware/device'
+import { createDeviceAuthLifecycle, createDeviceAuthVerification } from '../../../packages/wechat-auth/src'
 
 /** 账号提示集合：平台登记数据，不含密钥 */
 const ACCOUNTS_COLLECTION = 'wx_accounts'

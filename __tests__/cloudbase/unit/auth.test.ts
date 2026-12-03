@@ -5,10 +5,10 @@
  * 「clientId + 来源 IP」组合；lastSeenAt 按分钟节流更新，使 LRU 按真实活跃度淘汰。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildSignatureCanonical, createDeviceAuthLifecycle, createDeviceAuthVerification, DEVICE_AUTH_COLLECTIONS, encryptSecret, resetFailureTable } from '../../../cloudbase/middleware/device'
-import type { ClientRecord, DeviceAuthStore } from '../../../cloudbase/middleware/device'
-import { hmacSha256Hex, randomHex, sha256Hex } from '../../../cloudbase/middleware/device/crypto'
-import { isActionAllowed } from '../../../cloudbase/middleware/device/authorization'
+import { buildSignatureCanonical, createDeviceAuthLifecycle, createDeviceAuthVerification, DEVICE_AUTH_COLLECTIONS, encryptSecret, resetFailureTable } from '../../../cloudbase/packages/wechat-auth/src'
+import type { ClientRecord, DeviceAuthStore } from '../../../cloudbase/packages/wechat-auth/src'
+import { hmacSha256Hex, randomHex, sha256Hex } from '../../../cloudbase/packages/wechat-auth/src/crypto'
+import { isActionAllowed } from '../../../cloudbase/packages/wechat-auth/src/authorization'
 
 const CLIENT_ID = 'dev-a1b2c3'
 const DEVICE_ID = 'device-a1b2c3'

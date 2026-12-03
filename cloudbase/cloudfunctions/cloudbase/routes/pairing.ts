@@ -4,8 +4,8 @@
  * 关键约束：调用权限由腾讯云账号 + 环境权限在 CLI 调用层完成；本路由不接收任何令牌，
  * 不返回原始异常，不写日志，配对码只返回一次。
  */
-import { createRequestId } from '../../../middleware'
-import { type Envelope, failEnvelope, okEnvelope } from '../../../shared/envelope'
+import { createRequestId } from '../../../packages/runtime/src/middleware'
+import { type Envelope, failEnvelope, okEnvelope } from '../../../packages/runtime/src/shared/envelope'
 import { issuePairingCode } from '../lib/deviceAuth'
 
 /** 签发响应 */

@@ -6,10 +6,10 @@
  * 关键约束：二次兜底必须由调用方独立构造常量包络，不能复用 mapError 的实现；
  * 本模块不读配置、不执行业务，只做形状收窄与包络组装。
  */
-import type { NormalizedFailure } from '../../../shared/error-normalizer'
-import { HttpInputError, createBaseScope, type DispatchResult, type RequestScopeBase, type ScopeSeed } from '../../../middleware'
-import { DeviceAuthError } from '../../../middleware/device'
-import { failEnvelope, okEnvelope, type Envelope, type EnvelopeMeta } from '../../../shared/envelope'
+import type { NormalizedFailure } from '../../../packages/runtime/src/shared/error-normalizer'
+import { HttpInputError, createBaseScope, type DispatchResult, type RequestScopeBase, type ScopeSeed } from '../../../packages/runtime/src/middleware'
+import { failEnvelope, okEnvelope, type Envelope, type EnvelopeMeta } from '../../../packages/runtime/src/shared/envelope'
+import { DeviceAuthError } from '../../../packages/wechat-auth/src'
 
 /** 路由作用域：在中间件公共字段之上携带客户端标识与动作名 */
 export interface RouteScope extends RequestScopeBase {

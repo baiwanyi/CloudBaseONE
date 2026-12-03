@@ -5,7 +5,7 @@
  */
 import { getConfig } from './config'
 import { getClient, getDoc, invalidateClientCache, queryDocs, setDoc, updateDoc, updateWhere } from './repository'
-import { createDeviceAuthLifecycle, createDeviceAuthVerification, type DeviceAuthStore, type DeviceAuthVerification } from '../../../middleware/device'
+import { createDeviceAuthLifecycle, createDeviceAuthVerification, type DeviceAuthStore, type DeviceAuthVerification } from '../../../packages/wechat-auth/src'
 
 /** 构造公众号函数所需的最小存储适配器 */
 function createStore(): DeviceAuthStore {

@@ -5,10 +5,10 @@
  * 关键约束：作用域中的客户端标识、账号与动作由各鉴权或解析阶段回填，渲染响应时可能仍是 null；
  * 响应组装不得手写包络字段，避免六字段契约在多个处理器间漂移。
  */
-import type { DispatchResult } from '../../../middleware'
+import type { DispatchResult } from '../../../packages/runtime/src/middleware'
 import type { ErrorCode, ProxyResponse, ProxyResponseMeta } from '../types'
 import type { ProxyError } from './errors'
-import { failEnvelope, okEnvelope } from '../../../shared/envelope'
+import { failEnvelope, okEnvelope } from '../../../packages/runtime/src/shared/envelope'
 
 /** 请求范围：贯穿本次调用的可变上下文，供日志与响应 meta 使用 */
 export interface RequestScope {

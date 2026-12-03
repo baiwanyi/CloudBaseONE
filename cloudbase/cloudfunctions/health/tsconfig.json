@@ -1,6 +1,6 @@
 {
     // 承上层 cloudbase/tsconfig.json 的口径，检查范围为本函数源码及其复用的 wechat lib 只读模块。
-    // rootDir 上提到 cloudbase/，因为函数源码 import 了 cloudbase/middleware 与 wechat/lib 的共享源码，
+    // rootDir 上提到 cloudbase/，因为函数源码 import 了 cloudbase/packages/runtime/src 与 wechat/lib 的共享源码，
     // 若仍以函数目录为根会触发 TS6059。
     "extends": "../../tsconfig.json",
     "compilerOptions": {

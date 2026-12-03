@@ -5,9 +5,9 @@
  * 关键约束：成功与失败分支的 meta 恒含 attempts/durationMs；`buildFailure` 只回显固定文案，
  * 公开端点不得暴露原始异常 message；二次兜底在 index.ts 内联构造，不与此模块共用。
  */
-import type { DispatchResult, RequestScopeBase } from '../../../middleware'
-import type { NormalizedFailure } from '../../../shared/error-normalizer'
-import { failEnvelope, internalEnvelope, okEnvelope, type Envelope, type EnvelopeMeta } from '../../../shared/envelope'
+import type { DispatchResult, RequestScopeBase } from '../../../packages/runtime/src/middleware'
+import type { NormalizedFailure } from '../../../packages/runtime/src/shared/error-normalizer'
+import { failEnvelope, internalEnvelope, okEnvelope, type Envelope, type EnvelopeMeta } from '../../../packages/runtime/src/shared/envelope'
 
 /** 健康检查作用域：复用中间件公共字段 */
 export type HealthScope = RequestScopeBase

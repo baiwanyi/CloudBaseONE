@@ -3,8 +3,8 @@
  * 复用约定：配对前置限流走 lib/ipGuard，配对能力来自 lib/deviceAuth，响应由 lib/response 统一组装。
  * 关键约束：配对码只显示一次；配对失败同样计入来源 IP 的失败窗口；clientSecret 仅本次响应返回。
  */
-import { type CloudFunctionRequest, type DispatchResult, parseJsonObject } from '../../../../middleware'
-import { DeviceAuthError } from '../../../../middleware/device'
+import { type CloudFunctionRequest, type DispatchResult, parseJsonObject } from '../../../../packages/runtime/src/middleware'
+import { DeviceAuthError } from '../../../../packages/wechat-auth/src'
 import { pairDevice } from '../../lib/deviceAuth'
 import { guardAfterAuthFailure, guardPairingAttempt } from '../../lib/ipGuard'
 import { ENDPOINT_MESSAGES } from '../../lib/messages'

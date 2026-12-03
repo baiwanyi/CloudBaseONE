@@ -1,53 +1,116 @@
 /**
  * 统一云函数入口：以单一函数承载设备鉴权、配对码签发与云开发信息三类能力。
- * 复用约定：事件形状适配与签发凭据校验由 lib/routePath 承担，HTTP 请求按网关路径交给各路由的
- * createHttpFunction 入口；CLI 登录态的配对码签发走根路径 POST body 的 action；共享层只负责路径判定与
- * 404 兜底，业务不重复在入口。
- * 关键约束：本函数以 Web 形态部署（Event 函数经网关无法透传子路径）；配对码签发仍只由 CLI 登录态
- * 配合服务端凭据保护，不对外暴露独立路径；未知路径统一 404 且经 renderResponse 输出安全响应头。
+ * 复用约定：入口分派交给 packages/runtime 的路由表，业务编排分散在 routes/ 与 lib/；
+ * 网关路径补全由 lib/routePath 承担，响应包络与错误归一复用 lib/response。
+ * 关键约束：网关可能剥掉 /cloudbase 前缀，必须在进入路由前补回；配对码签发只由 CLI 登录态
+ * 配合服务端凭据保护，不对外暴露独立路径；未知路径统一 404 且不写请求日志。
  */
 import { getConfig } from './lib/config'
+import { ENDPOINT_MESSAGES } from './lib/messages'
+import { createRouteScope, failResult, normalizeRouteError, type RoutePayload, type RouteScope } from './lib/response'
 import { API_PREFIX, isPairingCredentialValid, readHttpPath, readPairingAction, withPath } from './lib/routePath'
-import { authHandler } from './routes/auth'
-import { infoHandler } from './routes/info'
+import { deviceRoutes } from './routes/auth'
+import { handleInfo } from './routes/info'
 import { issuePairingCodeEvent } from './routes/pairing'
-import type { HttpResponse } from '../../middleware/http/types'
-import { createRequestId, renderResponse } from '../../middleware'
-import { failEnvelope } from '../../shared/envelope'
+import { defineFunction, type RouteContext, type RouteDefinition } from '../../packages/runtime/src/core'
+import { type DispatchResult, type HttpResponse, createRequestId } from '../../packages/runtime/src/middleware'
+import { failEnvelope } from '../../packages/runtime/src/shared/envelope'
+import { createEnvelopeNormalizer, type NormalizedFailure } from '../../packages/runtime/src/shared/error-normalizer'
+import { createConsoleRequestLogger } from '../../packages/runtime/src/shared/request-log'
 
-/** 设备鉴权路径前缀 */
-const DEVICE_AUTH_PATH = `${API_PREFIX}/device`
-/** 云开发信息路径 */
-const INFO_PATH = `${API_PREFIX}/info`
+/** 配对码签发的动作标记：用于区分日志归属，不进入响应 */
+const PAIRING_ACTION_SCOPE = 'cloudbase/pairing'
 
-/** 云函数统一入口：根路径 POST 的配对码签发与 HTTP 多路由分发 */
-export async function main(event: unknown): Promise<HttpResponse> {
-    const pairingAction = readPairingAction(event)
-    if (pairingAction !== null) {
-        if (!isPairingCredentialValid(pairingAction['credential'], getConfig().apiKey)) {
-            return renderResponse(401, failEnvelope(createRequestId(), null, {
+/** 请求日志：设备鉴权与云开发信息各自保持原作用域名 */
+const logDeviceRequest = createConsoleRequestLogger('device-auth')
+const logInfoRequest = createConsoleRequestLogger('cloudbase-info')
+
+/** 未识别异常的兜底文案：按动作域区分，保持迁移前的对外表现 */
+function internalMessageOf(action: string): string {
+    return action.startsWith('device.auth') ? ENDPOINT_MESSAGES.internal : '云开发信息查询失败'
+}
+
+/** 根路径处理器：先识别配对码签发动作，否则交给云开发信息 */
+async function handleRoot(ctx: RouteContext<RouteScope>): Promise<DispatchResult<RoutePayload<unknown>>> {
+    const pairingAction = readPairingAction(ctx.request.event)
+    if (pairingAction === null) {
+        return handleInfo(ctx.request, ctx.scope)
+    }
+    ctx.scope.action = PAIRING_ACTION_SCOPE
+    if (!isPairingCredentialValid(pairingAction['credential'], getConfig().apiKey)) {
+        return {
+            status: 401,
+            payload: failEnvelope(createRequestId(), null, {
                 code: 'AUTH_INVALID',
                 errcode: null,
                 message: '配对码签发凭据无效',
                 retryable: false,
-            }, { attempts: 0, durationMs: 0 }))
+            }, { attempts: 0, durationMs: 0 }),
         }
-        const envelope = await issuePairingCodeEvent(pairingAction)
-        return renderResponse(envelope.ok ? 200 : 500, envelope)
     }
-    const path = readHttpPath(event)
-    const routedEvent = withPath(event, path)
-    if (path === DEVICE_AUTH_PATH || path.startsWith(`${DEVICE_AUTH_PATH}/`)) {
-        return authHandler(routedEvent)
-    }
-    if (path === INFO_PATH || path === '/') {
-        return infoHandler(routedEvent)
-    }
-    const requestId = createRequestId()
-    return renderResponse(404, failEnvelope(requestId, null, {
-        code: 'NOT_FOUND',
-        errcode: null,
-        message: '路径不存在',
-        retryable: false,
-    }, { attempts: 0, durationMs: 0 }))
+    const envelope = await issuePairingCodeEvent(pairingAction)
+    return { status: envelope.ok ? 200 : 500, payload: envelope }
+}
+
+/** 路由汇总：设备鉴权（6 条）+ 云开发信息 + 根路径（配对码兼容） */
+const routes: readonly RouteDefinition<RouteScope, RoutePayload<unknown>>[] = [
+    ...deviceRoutes,
+    {
+        method: '*',
+        path: '/info',
+        handler: (ctx: RouteContext<RouteScope>): Promise<DispatchResult<RoutePayload<unknown>>> =>
+            handleInfo(ctx.request, ctx.scope),
+    },
+    {
+        method: '*',
+        path: '/',
+        handler: handleRoot,
+    },
+]
+
+/** 错误归一：识别业务异常，其余按动作域给出统一文案 */
+const normalizeError = createEnvelopeNormalizer<RoutePayload<unknown>, RouteScope>({
+    mapError: (error, scope): NormalizedFailure<RoutePayload<unknown>> =>
+        normalizeRouteError<unknown>(error, scope, scope.action, internalMessageOf(scope.action)),
+    fallback: (error, scope): NormalizedFailure<RoutePayload<unknown>> =>
+        failResult<unknown>(scope, scope.action, 500, 'INTERNAL_ERROR', internalMessageOf(scope.action)),
+})
+
+/** 路径补全后的路由入口 */
+const routerMain = defineFunction<RouteScope, RoutePayload<unknown>>({
+    pathPrefix: API_PREFIX,
+    createScope: (seed): RouteScope => createRouteScope(seed, 'cloudbase/router'),
+    createRequestId,
+    routes,
+    onMiss: (): DispatchResult<RoutePayload<unknown>> => ({
+        status: 404,
+        payload: failEnvelope(createRequestId(), null, {
+            code: 'NOT_FOUND',
+            errcode: null,
+            message: ENDPOINT_MESSAGES.notFound,
+            retryable: false,
+        }, { attempts: 0, durationMs: 0 }),
+    }),
+    normalizeError,
+    onCompleted: ({ scope, result }): void => {
+        if (scope.action === PAIRING_ACTION_SCOPE) {
+            return
+        }
+        const logger = scope.action.startsWith('device.auth') ? logDeviceRequest : logInfoRequest
+        logger({
+            requestId: scope.requestId,
+            status: result.status,
+            ok: result.payload.ok,
+            durationMs: Date.now() - scope.startedAt,
+            errorCode: result.payload.error?.code ?? null,
+        })
+    },
+})
+
+/**
+ * 云函数入口：先按网关约定补全路径，再交给路由表。
+ * 补全是 Web 函数网关的形态差异（可能剥掉 /cloudbase），不属于路由职责。
+ */
+export async function main(event: unknown): Promise<HttpResponse> {
+    return routerMain(withPath(event, readHttpPath(event)))
 }

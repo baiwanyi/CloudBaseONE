@@ -6,7 +6,7 @@
  * SDK 句柄、入口可变作用域）留在各自模块，只有纯类型与字面量联合才上收到本文件；
  * 对外响应包络已上收到 cloudbase/shared，本文件只做业务错误码的参数化。
  */
-import type { Envelope, EnvelopeError, EnvelopeMeta } from '../../shared/envelope'
+import type { Envelope, EnvelopeError, EnvelopeMeta } from '../../packages/runtime/src/shared/envelope'
 
 /** 单条转发规则：不可变，表内即白名单 */
 export interface ActionRule {

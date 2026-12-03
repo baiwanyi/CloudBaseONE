@@ -10,10 +10,10 @@ import { ProxyError, authForbidden, toProxyError } from './errors'
 import { guardAfterAuthFailure } from './ipPolicy'
 import { logAlert } from './logger'
 import { MSG } from './messageTexts'
-import type { AuthContext } from '../../../middleware/device'
+import type { AuthContext } from '../../../packages/wechat-auth/src'
 import type { SessionAuthContext } from '../types'
 import type { RequestScope } from './requestScope'
-import { extractBearerToken } from '../../../middleware'
+import { extractBearerToken } from '../../../packages/runtime/src/middleware'
 
 /** 读取 Bearer 令牌：语法解析由中间件承担，这里只把「缺失」与「畸形」映射为业务错误 */
 function readBearerToken(headers: Record<string, string>): string {

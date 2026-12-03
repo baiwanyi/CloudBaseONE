@@ -7,8 +7,8 @@
     //    加载 dist/index.js），启用该选项会让全部 ESM import 语法报错；
     // 2) 增加 customConditions: node——SDK 的 exports 用 node 条件区分运行入口，默认的
     //    import/types 条件会解析到 Web 版类型，导致 Node 专属配置项（secretId 等）不可见。
-    // include 覆盖 wechat 与共享中间件：中间件是各云函数共用的源码模块，必须纳入同一轮检查，
-    // 否则跨函数复用的类型契约漂移无法在 CI 暴露；同目录下的其它草稿目录仍不参与检查。
+    // include 覆盖 packages/runtime 与各云函数：runtime 是各云函数共用的源码包（中间件 + 契约），
+    // 必须纳入同一轮检查，否则跨函数复用的类型契约漂移无法在 CI 暴露；其它草稿目录仍不参与检查。
     "compilerOptions": {
         "module": "preserve",
         "target": "esnext",
@@ -29,12 +29,12 @@
     },
     "include": [
         "sdk/**/*.ts",
-        "shared/**/*.ts",
-        "cloudfunctions/wechat/**/*.ts",
-        "cloudfunctions/cloudbase/**/*.ts",
-        "cloudfunctions/health/**/*.ts",
+        "packages/runtime/src/**/*.ts",
+        "packages/wechat-auth/src/**/*.ts",
+        "packages/cli/src/**/*.ts",
+        "cloudfunctions/**/*.ts",
         "skills/cloudfunctions/templates/**/*.ts",
-        "middleware/**/*.ts",
+        "types/**/*.d.ts",
         "../__tests__/cloudbase/**/*.ts",
         "scripts/**/*.ts",
         "vitest.config.mts",

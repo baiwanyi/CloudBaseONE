@@ -1,6 +1,6 @@
 # wechat 云函数
 
-公众号 API 中转业务函数：对外 **5 个端点契约**（6 个 method-path 组合），**57 个动作**统一经 `/v1/invoke` 单入口复用。设备鉴权由统一 `cloudbase` 云函数承载，共享域位于 `middleware/device`；本函数不提供配对、会话等设备端点。
+公众号 API 中转业务函数：对外 **5 个端点契约**（6 个 method-path 组合），**57 个动作**统一经 `/v1/invoke` 单入口复用。设备鉴权由统一 `cloudbase` 云函数承载，共享域位于 `packages/runtime/src/middleware/device`；本函数不提供配对、会话等设备端点。
 
 部署说明见 [`../../README.md`](../../README.md)，HTTP 安全设计见 [`../../docs/middleware-security.md`](../../docs/middleware-security.md)。
 
@@ -55,11 +55,11 @@
 |------|------|
 | `index.ts` | 事件入口：作用域、守卫链、分发、错误归一、请求日志 |
 | `api.ts` | 5 个端点契约与运行时路径匹配 |
-| `types.ts` | 纯类型声明：包络（复用 `shared`）、集合记录、请求/响应、规则 |
+| `types.ts` | 纯类型声明：包络（复用 `packages/runtime/src/shared`）、集合记录、请求/响应、规则 |
 | `lib/actionRegistry.ts` | 57 个动作白名单、规则默认值、动作自省与严格上游 URL 拼接 |
 | `lib/config.ts` | **唯一**读取 `process.env` 的模块，首次调用惰性解析并冻结缓存 |
 | `lib/repository.ts` | `CloudBaseApp` + `DatabaseService` 读写、`updateWhere` CAS、只读缓存与 stale 降级 |
-| `lib/deviceAuth.ts` | 会话校验适配；配对与会话生命周期由 `middleware/device` 提供 |
+| `lib/deviceAuth.ts` | 会话校验适配；配对与会话生命周期由 `packages/runtime/src/middleware/device` 提供 |
 | `lib/accessToken.ts` | Token 内存缓存、singleflight、CAS 抢刷新权、standard/stable 模式 |
 | `lib/admission.ts` | 实例令牌桶、四档日配额、幂等键规范与三状态占位 |
 | `lib/ipPolicy.ts` | 两阶段 IP 守卫、网关来源字段解析、摘要化名单与阶梯封禁 |
@@ -71,7 +71,7 @@
 | `lib/upstreamErrorCodes.ts` | 微信全局错误码中英对照表（约 1962 条，加载时建 Map 供 O(1) 查询） |
 | `lib/endpoints.ts` | 对外路径前缀与 5 个端点常量，另含 2 个微信 Token 上游路径 |
 | `lib/constants.ts` | 集合名、默认值、TTL、阈值、正则与 MIME/魔数等静态常量 |
-| `lib/crypto.ts` | 从 `middleware/device` 转出摘要、HMAC、签名规范等能力，不自行实现加密 |
+| `lib/crypto.ts` | 从 `packages/runtime/src/middleware/device` 转出摘要、HMAC、签名规范等能力，不自行实现加密 |
 
 ## 入口编排
 
@@ -84,7 +84,7 @@
 
 ## 形态与部署
 
-- 部署为 **HTTP（Web 函数）**：`server.ts` 复用 `index.ts` 的 `main`，`scf_bootstrap` 固定监听 `0.0.0.0:9000`。
+- 部署为 **HTTP（Web 函数）**：`function.config.ts` 声明 http 触发，构建期生成 `server.js`（复用 `index.ts` 的 `main`）与 `scf_bootstrap`（固定监听 `0.0.0.0:9000`）。
 - 网关路由 `/wechat` 须为 `WEB_SCF + $LATEST + 路径透传`；函数类型创建后锁定，Event ↔ HTTP 只能删除重建。本函数的 `main` 由 `createHttpFunction` 构造，只接受 HTTP 事件，`tcb fn invoke` 传 plain object 不匹配端点契约，因此不可用于业务调用（仅供本地与单测直接调用）。`cloudbase` 函数不同：其入口专门从根路径 POST body 读取 `action=pairingCode.issue`，故配对码签发仍可经 `fn invoke` 完成。
 - 数据库经 `cloudbase/sdk` 访问，凭据由 `lib/config.ts` 注入；平台不向函数注入临时凭据，运维模式（`CLOUDBASE_OPS_MODE=1`）改用临时密钥 + sessionToken。
 

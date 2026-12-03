@@ -26,9 +26,9 @@ import type {
     ProxyErrorInit,
     ProxyErrorPayload,
 } from '../types'
-import { HttpInputError } from '../../../middleware'
-import { DeviceAuthError } from '../../../middleware/device'
-import { CryptoFormatError } from '../../../middleware/device/crypto'
+import { HttpInputError } from '../../../packages/runtime/src/middleware'
+import { DeviceAuthError } from '../../../packages/wechat-auth/src'
+import { CryptoFormatError } from '../../../packages/wechat-auth/src/crypto'
 
 /** 平台统一错误：所有失败分支都收敛到这一个类型，由入口的单一出口渲染 */
 export class ProxyError extends Error {

@@ -34,8 +34,8 @@ import { ipBlocked, rateLimited } from './errors'
 import { MSG } from './messageTexts'
 import { getDoc, queryDocs, removeDoc, setDoc } from './repository'
 import type { AuthFailureKind, IpGuardRecord, NameEntryDescriptor } from '../types'
-import { createTtlCache, createWindowCounter, normalizeIp, resolveClientIp as resolveGatewayClientIp } from '../../../middleware'
-import { sha256Hex } from '../../../middleware/device/crypto'
+import { createTtlCache, createWindowCounter, normalizeIp, resolveClientIp as resolveGatewayClientIp } from '../../../packages/runtime/src/middleware'
+import { sha256Hex } from '../../../packages/wechat-auth/src/crypto'
 
 /** 实例内滑动窗口：五套窗口各自独立计数，容量上限与淘汰由中间件统一承担 */
 const shortWindow = createWindowCounter()

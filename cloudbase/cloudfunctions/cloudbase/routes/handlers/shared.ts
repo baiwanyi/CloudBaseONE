@@ -5,8 +5,8 @@
  * 关键约束：会话校验结果必须回填 scope.clientId 供日志使用；缺凭据与畸形凭据统一为 AUTH_INVALID。
  */
 import type { RouteScope } from '../../lib/response'
-import { extractBearerToken, readUserAgent, type CloudFunctionRequest } from '../../../../middleware'
-import { DeviceAuthError } from '../../../../middleware/device'
+import { extractBearerToken, readUserAgent, type CloudFunctionRequest } from '../../../../packages/runtime/src/middleware'
+import { DeviceAuthError } from '../../../../packages/wechat-auth/src'
 import { verifySessionRequest } from '../../lib/deviceAuth'
 import { ENDPOINT_MESSAGES } from '../../lib/messages'
 

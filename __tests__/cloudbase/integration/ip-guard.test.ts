@@ -6,8 +6,8 @@
  */
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { applyTestConfig, cleanupTracked, hasTestEnv, resetRuntimeState, trackForCleanup } from './harness'
-import type { HttpEvent } from '../../../cloudbase/middleware'
-import { normalizeIp } from '../../../cloudbase/middleware'
+import type { HttpEvent } from '../../../cloudbase/packages/runtime/src/middleware'
+import { normalizeIp } from '../../../cloudbase/packages/runtime/src/middleware'
 import {
     addNameEntry,
     guardAfterAuthFailure,

@@ -13,7 +13,7 @@ import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
 export default defineConfig([
-    // 检查 wechat 与共享中间件：中间件是各云函数复用的源码模块，必须同口径 lint；
+    // 检查各云函数与 packages/runtime：runtime 是各云函数复用的源码包，必须同口径 lint；
     // 仅排除构建产物、构建失败时隔离的旧产物目录与 node_modules；
     // 测试已迁到根 __tests__/cloudbase（见 vitest.config.mts 的说明），由根工程的 lint 规则覆盖
     globalIgnores(['node_modules/**', 'dist/**', 'dist.stale-*/**']),
@@ -118,7 +118,7 @@ export default defineConfig([
     {
         // 云函数与中间件禁止直接读环境变量：前者统一经 lib/config.ts 收口，后者由调用方注入；
         // sdk/ 的 NODE_ENV 判定与 scripts/ 运维脚本属既定例外，不纳入本规则
-        files: ['cloudfunctions/**/*.ts', 'middleware/**/*.ts'],
+        files: ['cloudfunctions/**/*.ts', 'packages/runtime/src/**/*.ts', 'packages/wechat-auth/src/**/*.ts'],
         ignores: ['cloudfunctions/*/lib/config.ts'],
         rules: {
             'no-restricted-syntax': [
