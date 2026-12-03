@@ -1,4 +1,4 @@
-﻿{
+{
     // 类型检查专用配置：与根工程同口径（tsc 只检查、esbuild 只产出）。
     // 云函数运行在 Node 环境，故不引入 DOM lib；scripts 与 test 一并纳入检查范围，
     // 否则测试代码不参与类型校验，契约漂移无法在 CI 暴露。
@@ -30,7 +30,7 @@
     "include": [
         "sdk/**/*.ts",
         "packages/runtime/src/**/*.ts",
-        "packages/wechat-auth/src/**/*.ts",
+        "packages/device-auth/src/**/*.ts",
         "packages/cli/src/**/*.ts",
         "cloudfunctions/**/*.ts",
         "skills/templates/**/*.ts",

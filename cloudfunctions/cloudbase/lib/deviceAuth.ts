@@ -7,9 +7,9 @@
 import { defaultActions, getConfig } from './config'
 import { CLOUDBASE_COLLECTIONS, DEVICE_AUTH_COLLECTIONS } from './constants'
 import { createStore } from './store'
-import type { DeviceAuthLifecycle, DeviceAuthStore, DeviceAuthVerification } from '../../../packages/wechat-auth/src'
+import type { DeviceAuthLifecycle, DeviceAuthStore, DeviceAuthVerification } from '../../../packages/device-auth/src'
 import type { CloudbaseFunctionConfig } from './config'
-import { createDeviceAuthLifecycle, createDeviceAuthVerification } from '../../../packages/wechat-auth/src'
+import { createDeviceAuthLifecycle, createDeviceAuthVerification } from '../../../packages/device-auth/src'
 
 /** 设备鉴权完整能力 */
 type DeviceAuthApi = DeviceAuthLifecycle & DeviceAuthVerification

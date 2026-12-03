@@ -1,20 +1,20 @@
 /**
  * 主体校验单元测试：nonce 先占位后执行、失败组合锁定、成功清除历史失败、会话活跃时间节流。
- * 复用约定：直接构造独立 device-auth 域的校验服务，用 vi.fn 注入存储，不触碰公众号业务函数。
+ * 复用约定：直接构造独立 device-auth 域的校验服务，用 vi.fn 注入存储，不触碰任何云函数模块。
  * 关键约束：同一 nonce 的第二次请求必须在写库占位阶段就被拒；锁定维度必须是
  * 「clientId + 来源 IP」组合；lastSeenAt 按分钟节流更新，使 LRU 按真实活跃度淘汰。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ClientRecord, DeviceAuthStore } from '../../packages/wechat-auth/src'
-import { buildSignatureCanonical, createDeviceAuthLifecycle, createDeviceAuthVerification, encryptSecret, resetFailureTable } from '../../packages/wechat-auth/src'
-import { isActionAllowed } from '../../packages/wechat-auth/src/authorization'
-import { hmacSha256Hex, randomHex, sha256Hex } from '../../packages/wechat-auth/src/crypto'
+import type { ClientRecord, DeviceAuthStore } from '../../packages/device-auth/src'
+import { buildSignatureCanonical, createDeviceAuthLifecycle, createDeviceAuthVerification, encryptSecret, resetFailureTable } from '../../packages/device-auth/src'
+import { isActionAllowed } from '../../packages/device-auth/src/authorization'
+import { hmacSha256Hex, randomHex, sha256Hex } from '../../packages/device-auth/src/crypto'
 
 const CLIENT_ID = 'dev-a1b2c3'
 const DEVICE_ID = 'device-a1b2c3'
 const SECRET = 'f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff00'
 const MASTER_KEY = Buffer.alloc(32, 7)
-const RAW_BODY = '{"account":"zhai-main","action":"draft.add","body":{"articles":[]}}'
+const RAW_BODY = '{"account":"acct-demo","action":"demo.action","body":{}}'
 const CLIENT_IP = '1.2.3.4'
 const OTHER_IP = '5.6.7.8'
 const WINDOW_SECONDS = 300
@@ -62,8 +62,8 @@ function makeClient(): ClientRecord {
         status: 'active',
         secretCipher: encryptSecret(SECRET, MASTER_KEY),
         secretCipherNext: null,
-        actions: ['menu.*', 'draft.*'],
-        accounts: ['zhai-main'],
+        actions: ['demo.*'],
+        accounts: ['acct-demo'],
         qps: 5,
         burst: 10,
         dailyQuota: { read: 5000, write: 300, upload: 100, publish: 5 },

@@ -21,13 +21,14 @@ import {
     refreshSession,
     verifySessionRequest,
 } from '../../cloudfunctions/cloudbase/lib/deviceAuth'
-import { getDoc } from '../../cloudfunctions/wechat/lib/repository'
+import { getConfig } from '../../cloudfunctions/cloudbase/lib/config'
+import { createStore } from '../../cloudfunctions/cloudbase/lib/store'
 import { SHARED_COLLECTIONS } from '../../packages/runtime/src/shared/collections'
-import { sha256Hex } from '../../packages/wechat-auth/src/crypto'
+import { sha256Hex } from '../../packages/device-auth/src/crypto'
 
 describe.skipIf(!hasTestEnv)('会话生命周期', () => {
     beforeEach(() => {
-        applyTestConfig('http://127.0.0.1:1')
+        applyTestConfig()
         resetRuntimeState()
     })
 
@@ -81,7 +82,7 @@ describe.skipIf(!hasTestEnv)('会话生命周期', () => {
         const grant = await createSession(client._id, client.deviceId, 'vscode/1.0 win32')
 
         const sessionId = sha256Hex(grant.sessionToken)
-        const raw = await getDoc(SHARED_COLLECTIONS.sessions, sessionId)
+        const raw = await createStore(getConfig()).getDoc(SHARED_COLLECTIONS.sessions, sessionId)
         expect(raw).not.toBeNull()
         expect(JSON.stringify(raw)).not.toContain(grant.sessionToken)
 

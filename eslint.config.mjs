@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 云函数工程的 ESLint 扁平配置：类型感知规则，去掉 React 相关插件。
  * 复用约定：import 分组按 builtin → external → sibling 排列，组内字母升序、组间不留空行；
  * 类型检查以本目录 tsconfig.json 为项目源。
@@ -119,7 +119,7 @@ export default defineConfig([
     {
         // 云函数与中间件禁止直接读环境变量：前者统一经 lib/config.ts 收口，后者由调用方注入；
         // sdk/ 的 NODE_ENV 判定与 scripts/ 运维脚本属既定例外，不纳入本规则
-        files: ['cloudfunctions/**/*.ts', 'packages/runtime/src/**/*.ts', 'packages/wechat-auth/src/**/*.ts'],
+        files: ['cloudfunctions/**/*.ts', 'packages/runtime/src/**/*.ts', 'packages/device-auth/src/**/*.ts'],
         ignores: ['cloudfunctions/*/lib/config.ts'],
         rules: {
             'no-restricted-syntax': [

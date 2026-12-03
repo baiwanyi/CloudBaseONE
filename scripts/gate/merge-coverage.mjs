@@ -94,47 +94,44 @@ function percentage(summary) {
 }
 
 const summary = summarize(merged)
-const indexSummary = summarize(
-    Object.fromEntries(
-        Object.entries(merged).filter(([file]) => file.replace(/\\/g, '/').endsWith('wechat/index.ts')),
-    ),
+const runtimeSummary = summarize(
+    Object.fromEntries(Object.entries(merged).filter(([file]) => file.replace(/\\/g, '/').includes('runtime/src/'))),
 )
-const libSummary = summarize(Object.fromEntries(Object.entries(merged).filter(([file]) => file.includes('wechat\\lib\\') || file.includes('wechat/lib/'))))
+const deviceAuthSummary = summarize(
+    Object.fromEntries(Object.entries(merged).filter(([file]) => file.replace(/\\/g, '/').includes('device-auth/src/'))),
+)
 
-// 阈值基于 2026-11-30 的 unit + integration 实测数据（总计 70.45% / 60.26%，index.ts 分支 29.22%），
-// 取略低于实测值以留出运行波动余量，同时保留回归约束力。
-// 安全清单 13.4 的原始目标（lib 85% / 75%）仍作为长期提升方向，当前测试结构不可达。
+// 阈值基于共享层 unit 实测数据（总计 33.45% / 27.27%，runtime 28.34% / 24.95%，device-auth 43.72% / 33.33%），
+// 取略低于实测值以留出运行波动余量，同时保留回归约束力；集成测试只会抬高实际值。
 const thresholds = {
-    lines: 68,
-    branches: 58,
-    indexBranches: 27,
+    lines: 32,
+    branches: 26,
 }
 
 const actual = {
     lines: percentage(summary.lines),
     branches: percentage(summary.branches),
-    indexBranches: percentage(indexSummary.branches),
 }
 
 console.log([
     '合并覆盖率（unit + integration，v8）',
     `总计行覆盖率：${actual.lines.toFixed(2)}%（阈值 ${thresholds.lines}%）`,
     `总计分支覆盖率：${actual.branches.toFixed(2)}%（阈值 ${thresholds.branches}%）`,
-    `lib 行覆盖率：${percentage(libSummary.lines).toFixed(2)}%`,
-    `lib 分支覆盖率：${percentage(libSummary.branches).toFixed(2)}%`,
-    `index.ts 分支覆盖率：${actual.indexBranches.toFixed(2)}%（阈值 ${thresholds.indexBranches}%）`,
+    `runtime 行覆盖率：${percentage(runtimeSummary.lines).toFixed(2)}%`,
+    `runtime 分支覆盖率：${percentage(runtimeSummary.branches).toFixed(2)}%`,
+    `device-auth 行覆盖率：${percentage(deviceAuthSummary.lines).toFixed(2)}%`,
+    `device-auth 分支覆盖率：${percentage(deviceAuthSummary.branches).toFixed(2)}%`,
 ].join('\n'))
 
 mkdirSync(outputDir, { recursive: true })
 writeFileSync(path.join(outputDir, 'coverage-final.json'), `${JSON.stringify(merged, null, 2)}\n`, 'utf8')
 writeFileSync(
     path.join(outputDir, 'summary.json'),
-    `${JSON.stringify({ thresholds, actual, summary, indexSummary, libSummary }, null, 2)}\n`,
+    `${JSON.stringify({ thresholds, actual, summary, runtimeSummary, deviceAuthSummary }, null, 2)}\n`,
     'utf8',
 )
 
-const failed =
-    actual.lines < thresholds.lines || actual.branches < thresholds.branches || actual.indexBranches < thresholds.indexBranches
+const failed = actual.lines < thresholds.lines || actual.branches < thresholds.branches
 if (failed) {
     process.exitCode = 1
 }

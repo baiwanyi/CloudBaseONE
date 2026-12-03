@@ -8,9 +8,9 @@
 ```
 ├── packages/
 │   ├── runtime/src/          # 编排层（core）+ 中间件 + 契约（构建时内联进各函数）
-│   ├── wechat-auth/src/      # 微信公众号业务共享包（设备鉴权域 + 动作快照）
+│   ├── device-auth/src/      # 设备鉴权域共享包（配对、会话、验签、授权）
 │   └── cli/                  # cbf 命令行
-├── cloudfunctions/           # 云函数（health 必选，cloudbase / wechat 可选）
+├── cloudfunctions/           # 云函数（health 必选，cloudbase 可选）
 ├── scripts/                  # 构建、部署、门禁、模板脚本
 ├── skills/                   # 模板注册表与脚手架
 ├── types/                    # 端点契约（由 cbf types 生成）
@@ -72,7 +72,7 @@ pnpm run build                    # 构建全部函数产物
 
 | 脚本 | 作用 |
 |---|---|
-| `pnpm run cloudbase:sync` | 调用 `cbf sync --list`，只读列出框架包内自带函数及策略（`health` 必选，`cloudbase` / `wechat` 可选），不复制任何文件；用于确定 `CLOUDBASE_FUNCTIONS` 白名单取值 |
+| `pnpm run cloudbase:sync` | 调用 `cbf sync --list`，只读列出框架包内自带函数及策略（`health` 必选，`cloudbase` 可选），不复制任何文件；用于确定 `CLOUDBASE_FUNCTIONS` 白名单取值 |
 | `pnpm run cloudbase:build` | 调用 `cbf build`：读取 `cloudbase/.env` 的 `CLOUDBASE_FUNCTIONS`，`health` 始终构建，optional 函数仅当列入白名单才构建；再合并消费端 `cloudfunctions/` 自建函数（目录为空则忽略，与包内同名则中止报错）。产物写入 `cloudbase/.cloudbase/<函数名>/`，并生成 `cloudbase/.cloudbase/cloudbaserc.json`，env 值在构建期注入产物 |
 | `pnpm run cloudbase:check` | 调用 `cbf check`：执行 13 项规范门禁（目录结构、配置收口、包络构造、共享层边界、运行时纯净、契约一致、模板规范、函数间隔离、CLI 边界等），不写产物，失败即非零退出，适合提交前或 CI 自检 |
 | `pnpm run cloudbase:deploy` | 调用 `cbf deploy`：先执行 `build`，再逐个进入 `cloudbase/.cloudbase/<函数名>/` 调用 `tcb fn deploy --force` 上传到开发环境（需先 `tcb login`）；部署后校验 Web 函数路由形态与版本并补全缺失路由 |
@@ -116,7 +116,6 @@ export default defineFunctionConfig({
 |---|---|---|
 | `health` | **required** | 健康检查，始终构建 |
 | `cloudbase` | optional | 设备鉴权 + 配对码 + 云开发信息，需列入 `CLOUDBASE_FUNCTIONS` |
-| `wechat` | optional | 微信公众号 API 中转，需列入 `CLOUDBASE_FUNCTIONS` |
 
 ```bash
 pnpm run cbf sync --list   # 查看框架自带函数及策略
@@ -125,7 +124,7 @@ pnpm run cbf sync --list   # 查看框架自带函数及策略
 消费端在 `.env` 中选择可选函数，留空时只构建 `health`（不会隐式全选）：
 
 ```env
-CLOUDBASE_FUNCTIONS=wechat,cloudbase
+CLOUDBASE_FUNCTIONS=cloudbase
 ```
 
 ## 配置与密钥

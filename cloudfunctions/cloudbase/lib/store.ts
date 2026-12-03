@@ -5,7 +5,7 @@
  * 用量快照集合名是对外缓存契约，变更须同步前端轮询口径。
  */
 import { CLOUDBASE_COLLECTIONS } from './constants'
-import type { CacheReadResult, ClientRecord, DeviceAuthStore, QueryOptions } from '../../../packages/wechat-auth/src'
+import type { CacheReadResult, ClientRecord, DeviceAuthStore, QueryOptions } from '../../../packages/device-auth/src'
 import type { CloudbaseFunctionConfig } from './config'
 import { createTtlCache, isRecord } from '../../../packages/runtime/src/middleware'
 import { CloudBaseApp, DatabaseService } from '../../../sdk'
@@ -126,27 +126,13 @@ function toClientRecord(raw: Record<string, unknown>): ClientRecord | null {
     }
 }
 
-/** 治理扩展存储：在设备鉴权存储之上补齐治理状态所需的原子原语 */
-export interface GovernanceStore extends DeviceAuthStore {
+/** 设备鉴权存储：在共享域适配器之上补充运维与测试所需的删除原语 */
+export interface CloudbaseStore extends DeviceAuthStore {
     readonly removeDoc: (collection: string, id: string) => Promise<number>
-    readonly incWhereLessThan: (
-        collection: string,
-        id: string,
-        field: string,
-        delta: number,
-        limit: number,
-    ) => Promise<number>
-    readonly incField: (
-        collection: string,
-        id: string,
-        field: string,
-        delta: number,
-        initial: Record<string, unknown>,
-    ) => Promise<number>
 }
 
 /** 构造统一存储适配器 */
-export function createStore(config: CloudbaseFunctionConfig): GovernanceStore {
+export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
     const clientCache = createTtlCache<ClientRecord>(CLIENT_CACHE_TTL_MS)
     const service = (): DatabaseService => getService(config)
 
@@ -219,39 +205,6 @@ export function createStore(config: CloudbaseFunctionConfig): GovernanceStore {
         return result.deleted
     }
 
-    async function incWhereLessThan(
-        collection: string,
-        id: string,
-        field: string,
-        delta: number,
-        limit: number,
-    ): Promise<number> {
-        const db = service()
-        const condition = { _id: id, [field]: db.compare('lt', limit) }
-        const result = await withCollection(collection, () =>
-            db.collection(collection).where(condition).update({ [field]: db.fieldUpdate('inc', delta) }),
-        )
-        return result.updated
-    }
-
-    async function incField(
-        collection: string,
-        id: string,
-        field: string,
-        delta: number,
-        initial: Record<string, unknown>,
-    ): Promise<number> {
-        const isInserted = await insertDoc(collection, id, { ...initial, [field]: delta })
-        if (isInserted) {
-            return initial[field] === undefined ? 0 : Number(initial[field])
-        }
-        const db = service()
-        await withCollection(collection, () =>
-            db.collection(collection).doc(id).update({ [field]: db.fieldUpdate('inc', delta) }),
-        )
-        return delta
-    }
-
     async function getClient(clientId: string): Promise<CacheReadResult<ClientRecord>> {
         const cached = clientCache.read(clientId)
         if (cached.fresh !== null) return { record: cached.fresh, isDegraded: false }
@@ -278,8 +231,6 @@ export function createStore(config: CloudbaseFunctionConfig): GovernanceStore {
         updateDoc,
         updateWhere,
         removeDoc,
-        incWhereLessThan,
-        incField,
         getClient,
         invalidateClientCache: (clientId: string): void => clientCache.invalidate(clientId),
     }

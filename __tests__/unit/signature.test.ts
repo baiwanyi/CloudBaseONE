@@ -1,18 +1,18 @@
-﻿/**
+/**
  * 签名单元测试：规范化串拼接、篡改检测、常量时间比较的长度分支、随机性。
  * 关键约束：只依赖纯函数（crypto），不触数据库与网络；规范化串必须与客户端逐字符一致。
  */
 import { describe, expect, it } from 'vitest'
-import { hmacSha256Hex, isEqualDigest, randomHex, sha256Hex } from '../../packages/wechat-auth/src/crypto'
-import { buildSignatureCanonical } from '../../packages/wechat-auth/src/signature'
+import { hmacSha256Hex, isEqualDigest, randomHex, sha256Hex } from '../../packages/device-auth/src/crypto'
+import { buildSignatureCanonical } from '../../packages/device-auth/src/signature'
 
 const CLIENT_ID = 'dev-a1b2c3'
 const SECRET = 'f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff00'
-const RAW_BODY = '{"account":"zhai-main","action":"draft.add","body":{"articles":[]}}'
+const RAW_BODY = '{"account":"acct-demo","action":"demo.action","body":{}}'
 const TIMESTAMP = '1764374400'
 const NONCE = '9f2c8a1b4c5d6e7f8091a2b3c4d5e6f7'
 
-/** 按附录 B 的参考实现算签名 */
+/** 按签名规范的参考实现算签名 */
 function sign(clientId: string, timestamp: string, nonce: string, rawBody: string, secret: string): string {
     const bodyDigest = sha256Hex(rawBody)
     return hmacSha256Hex(secret, buildSignatureCanonical(clientId, timestamp, nonce, bodyDigest))
@@ -25,7 +25,7 @@ describe('签名规范化串', () => {
         expect(canonical.split('\n')).toHaveLength(4)
     })
 
-    it('与附录 B 的参考实现产生相同签名', () => {
+    it('与签名规范的参考实现产生相同签名', () => {
         const local = sign(CLIENT_ID, TIMESTAMP, NONCE, RAW_BODY, SECRET)
         const bodyDigest = sha256Hex(RAW_BODY)
         const canonicalFromAppendix = [CLIENT_ID, TIMESTAMP, NONCE, bodyDigest].join('\n')
@@ -59,7 +59,7 @@ describe('签名规范化串', () => {
     })
 
     it('body 摘要基于原始字节而非重新序列化', () => {
-        const reordered = '{"action":"draft.add","account":"zhai-main","body":{"articles":[]}}'
+        const reordered = '{"action":"demo.action","account":"acct-demo","body":{}}'
         expect(sha256Hex(RAW_BODY)).not.toBe(sha256Hex(reordered))
     })
 })

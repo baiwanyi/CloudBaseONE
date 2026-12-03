@@ -5,8 +5,8 @@
  * 不能只看第一页就判定目标不存在；路径段解码后的设备 ID 不写入日志。
  */
 import { readVerifiedSession } from './shared'
+import { DeviceAuthError } from '../../../../packages/device-auth/src'
 import { type CloudFunctionRequest, type DispatchResult, parseLimitParam, parsePositiveIntParam } from '../../../../packages/runtime/src/middleware'
-import { DeviceAuthError } from '../../../../packages/wechat-auth/src'
 import { disableClient, listDevices, revokeSession } from '../../lib/deviceAuth'
 import { ENDPOINTS } from '../../lib/endpoints'
 import { ENDPOINT_MESSAGES } from '../../lib/messages'

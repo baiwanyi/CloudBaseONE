@@ -1,6 +1,6 @@
 # 中间件安全设计（HTTP 层通用能力）
 
-> **依据**：仓库根 `docs/plan/微信公众号 API 云开发服务器安全清单.md`（13 章 + 22 项自检表）、`docs/plan/微信公众号 API 云开发服务器实施方案.md`。
+> **依据**：历史安全清单与实施方案（原 `docs/plan/` 目录，已随公众号业务移除而归档）。
 > **范围判定**：只把「所有云函数都需要、且不感知业务语义」的安全能力放进 `cloudbase/packages/runtime/src/middleware`。签名、会话、授权、密钥、配额、IP 策略、熔断、幂等、Token、上传魔数、审计与隐私政策属于业务层，留在各云函数的 `lib/`，不得下沉。
 > **状态口径**：已完成 = 代码已落地且可由单测/集成测试覆盖；未完成 = 清单有要求但代码尚未实现或实现未闭环；不下沉 = 清单有要求但归属业务/部署层。
 
@@ -11,9 +11,8 @@
 | HTTP 中间件层 | 事件归一、头/路径/查询串净化、请求体计量与 JSON 形状限制、来源 IP 取值、请求方法校验、认证头语法解析、统一响应出口与安全响应头、守卫链、路由匹配 | `cloudbase/packages/runtime/src/middleware` |
 | 安全原语层 | 摘要 / HMAC / 常量时间比较 / 随机标识 / 规范化 JSON、日志文本脱敏、实例滑动窗口计数、副作用失败降级 | `cloudbase/packages/runtime/src/middleware/security` |
 | 通用基础设施层 | 实例内 TTL 缓存（有效期判定、stale 兜底、主动失效、容量淘汰） | `cloudbase/packages/runtime/src/middleware/cache` |
-| 业务鉴权层 | 签名协议与时间窗、会话校验、授权、失败锁定、nonce、配对 | `wechat/lib/authentication.ts`、`session.ts` |
-| 业务准入层 | 令牌桶、日配额、幂等、IP 两阶段封禁、熔断 | `wechat/lib/admission.ts`、`ipPolicy.ts`、`circuit.ts` |
-| 业务转发层 | 动作表、Token 抢权、送达判定、上传魔数、错误归一 | `wechat/lib/actionRegistry.ts`、`accessToken.ts`、`forward.ts`、`errors.ts` |
+| 业务鉴权层 | 签名协议与时间窗、会话校验、授权、失败锁定、nonce、配对 | `packages/device-auth/src`（`signature.ts`、`service.ts`、`verify.ts`、`session-manager.ts`） |
+| 业务准入层 | 令牌桶、日配额、幂等、IP 两阶段封禁、熔断 | 业务函数自行实现（云函数侧当前未启用） |
 | 部署/网关层 | 单入口暴露、数据库内网、安全组、HSTS、集合权限、产物校验 | `cloudbaserc.json`、部署手册 |
 
 **硬约束**：中间件不得反向 import 任何云函数的 `lib` 或 `types`；不得读取 `process.env`（配置由业务注入）；运行时只依赖 Node 内置模块。业务函数不得再各自实现摘要、常量时间比较、随机串、日志脱敏、窗口计数、TTL 缓存、副作用降级、Bearer 解析或方法校验——这些一律从本目录取用。
@@ -29,7 +28,7 @@
 | 6.5 原型污染 | 头键统一小写并丢弃 `__proto__` / `constructor` / `prototype` | `http/request.ts` 的 `FORBIDDEN_HEADER_KEYS`、`normalizeHeaders` | — |
 | 5.2.6 L0 体积闸门 | 请求体按 base64 解码后以 UTF-8 实际字节计量，提供 `bodyBytes` 给业务做上限判断 | `http/request.ts` 的 `readRawBody` | — |
 | 8.1 追踪 | `requestId` 默认 8 位十六进制，解析前生成；`digestBody` 钩子供业务注入前 8 位摘要 | `app-factory.ts`、`http/types.ts` 的 `RequestScopeBase` | — |
-| 5.2.1 路径 | `normalizePath` 去查询串并剥前缀，`stripPathPrefix` 仅识别 `${prefix}/`，避免把 `/wechatx` 误判为挂载路径 | `http/request.ts` | S-4 |
+| 5.2.1 路径 | `normalizePath` 去查询串并剥前缀，`stripPathPrefix` 仅识别 `${prefix}/`，避免把 `/cloudbasex` 误判为挂载路径 | `http/request.ts` | S-4 |
 | — 序列化异常 | `renderResponse` 用 try/catch 包裹 `JSON.stringify`，失败降级为固定 JSON 串，统一出口永不抛错 | `http/response.ts` | S-17 |
 | — 钩子隔离 | `onCompleted` 的同步抛出与异步拒绝都被吞掉并降级到 console，不影响已生成响应 | `security/fail-safe.ts` 的 `runSideEffectDetached`（由 `app-factory.ts` 调用） | — |
 | 5.2.2 / 6.2.7 常量时间比较 | 摘要比较统一走 `isEqualDigest`：先比长度直接判负，再 `timingSafeEqual`；业务代码不再持有第二份实现 | `security/crypto.ts` | S-5 |
@@ -54,12 +53,9 @@
 - **合并顺序**：`DEFAULT_SECURITY_HEADERS` → CORS → `resolveResponseHeaders`（如 `Retry-After`）；CORS 头名与 6 项安全头不冲突。
 - **验收点**：白名单外无 CORS 头；白名单内返回精确来源；任何配置下不出现 `Access-Control-Allow-Origin: *`。
 
-### P0-2 请求体体积双判（清单 5.2.6 L0）— 已完成
+### P0-2 请求体体积上限（清单 5.2.6 L0）
 
-- **实现**：`http/body-admission.ts` 的 `createBodySizeGuard<TScope>(maxBytes)` 返回标准守卫，业务在 `wechat/index.ts` 守卫链首位注册，上限取 `CLOUDBASE_MAX_BODY_BYTES`。
-- **行为**：先读 `Content-Length`，数值超限直接拒绝；再以解码后的 `request.bodyBytes` 复核。声明头缺失或非法时只依赖实际字节数，不单独拒绝。
-- **错误语义**：两类超限均抛 `HttpInputError(msg, 413)`；业务 `toProxyError` 按 `status === 413` 映射为 `PAYLOAD_TOO_LARGE`，其余输入错误仍为 400。
-- **验收点**：声明头超限、实际体超限均被拦截；头缺失但实际体超限仍被拦截；恰好等于上限放行；守卫在任何 JSON 解析之前执行。
+- **现状**：`http/request.ts` 的 `readRawBody` 以 UTF-8 实际字节计量并暴露 `bodyBytes`，业务可在守卫中自行判定上限；通用体积守卫工厂随业务函数一并移除，需要时由业务在自身守卫链内实现。
 
 ### P1-2 错误响应文本兜底（清单 6.7「错误消息只返回归一后的中文提示」）
 
@@ -78,17 +74,16 @@
 
 | 清单条款 | 归属 | 理由 |
 |---|---|---|
-| 6.2 签名协议（规范化串、时间窗、nonce）、会话、配对码、refresh 重用检测 | `wechat/lib/authentication.ts`、`session.ts`、`crypto.ts` | 依赖 `clientSecret`、动作/账号授权与业务错误码，中间件无密钥上下文；无协议语义的原语（摘要、HMAC、常量时间比较）已下沉 |
-| 6.3 授权与最小权限、6.4 密钥管理 | `wechat/lib/authentication.ts`、`crypto.ts`、`config.ts` | 需要读取数据库客户端档案与主密钥，违反中间件零 env/零 DB 约束；AES-GCM 密文格式与主密钥双槽属密钥管理策略 |
-| 5.2.6 令牌桶/日配额、5.2.7 IP 两阶段与阶梯封禁、6.8 熔断 | `wechat/lib/admission.ts`、`ipPolicy.ts`、`circuit.ts` | 依赖集合状态与业务阈值，属于准入策略；实例滑动窗口的计数与容量淘汰已下沉，阈值、封禁时长与名单读写仍在业务 |
-| 5.3 动作表白名单、Token 抢权、送达判定、上传魔数 | `wechat/lib/actionRegistry.ts`、`accessToken.ts`、`forward.ts` | 与微信接口契约强绑定 |
-| 6.7 数据脱敏（正文/令牌/密钥不落库）、6.11 审计与隐私政策 | `wechat/lib/logger.ts`、插件侧 | 涉及业务字段口径与 PIPL 合规声明 |
+| 6.2 签名协议（规范化串、时间窗、nonce）、会话、配对码、refresh 重用检测 | `packages/device-auth/src`（`signature.ts`、`service.ts`、`session-manager.ts`） | 依赖 `clientSecret`、动作/账号授权与业务错误码，中间件无密钥上下文；无协议语义的原语（摘要、HMAC、常量时间比较）已下沉 |
+| 6.3 授权与最小权限、6.4 密钥管理 | `packages/device-auth/src`（`authorization.ts`、`crypto.ts`）与各函数 `lib/config.ts` | 需要读取数据库客户端档案与主密钥，违反中间件零 env/零 DB 约束；AES-GCM 密文格式与主密钥双槽属密钥管理策略 |
+| 5.2.6 令牌桶/日配额、5.2.7 IP 两阶段与阶梯封禁、6.8 熔断 | 业务函数 `lib/` | 依赖集合状态与业务阈值，属于准入策略；实例滑动窗口的计数与容量淘汰已下沉，阈值与封禁时长仍在业务 |
+| 6.7 数据脱敏（正文/令牌/密钥不落库）、6.11 审计与隐私政策 | 业务函数与插件侧 | 涉及业务字段口径与 PIPL 合规声明 |
 | 6.10 部署与运行安全、集合权限、安全组、产物校验 | 部署配置 | 非运行时代码 |
 
 ## 5. 维护约定
 
 1. 新增中间件安全能力时，必须同步更新本节第 2 / 3 小节的状态表，并在 [`../packages/runtime/src/middleware/README.md`](../packages/runtime/src/middleware/README.md) 的「可选能力」表登记选项。
 2. 任何下沉能力不得引入第三方运行时依赖；不得读取环境变量；不得反向 import 云函数代码。
-3. 对应自检项（S-3 / S-4 / S-5 / S-9 / S-17 / S-20）与安全原语、脱敏、窗口计数、TTL 缓存、副作用降级的测试散布在 `__tests__/cloudbase/` 的 unit 与 integration 用例中（如 `signature.test.ts`、`middleware-security.test.ts`、`ip-guard.test.ts`），逐项列出通过/失败，不用汇总代替。
-4. 门禁由根 `pnpm run verify`（typecheck + lint + test + `pnpm audit`）与云函数 `pnpm run audit` 承载，当前需本地人工执行（仓库未接入 CI）；覆盖率阈值与合并方式见 [`operations.md`](./operations.md) 的「覆盖率门禁」。
+3. 对应自检项（S-3 / S-4 / S-5 / S-9 / S-17 / S-20）与安全原语、脱敏、窗口计数、TTL 缓存、副作用降级的测试散布在 `__tests__/` 的 unit 与 integration 用例中（如 `signature.test.ts`、`middleware-security.test.ts`、`session.test.ts`），逐项列出通过/失败，不用汇总代替。
+4. 门禁由根 `pnpm run typecheck` / `lint` / `test` / `audit` 承载，当前需本地人工执行（仓库未接入 CI）；覆盖率阈值与合并方式见 [`operations.md`](./operations.md) 的「覆盖率门禁」。
 5. 本节只描述设计，不替代实施方案；条款细节以原方案与安全清单为准。

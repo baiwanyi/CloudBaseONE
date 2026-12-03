@@ -1,7 +1,7 @@
 /**
- * 云函数集成测试配置：连独立测试环境的文档数据库，并把上游指向本地 mock 微信服务。
+ * 云函数集成测试配置：连独立测试环境的文档数据库。
  * 复用约定：用例位于根目录 `__tests__/integration/`，root 取仓库根；
- * 通过 `WECHAT_API_ORIGIN` 把转发层的上游切到 mock，进程内构造双实例验证 CAS 行为。
+ * 会话与配对用例直接调用 cloudbase 的设备鉴权能力，进程内构造双实例验证并发行为。
  * 关键约束：只连测试 envId，不触碰生产环境；本配置不替换 SDK 桩，需在 Node 24 运行时执行——
  * SDK 的 Node 入口依赖 graceful-fs，在更高版本 Node 上加载会失败。
  */
@@ -33,7 +33,7 @@ export default defineConfig({
             provider: 'v8',
             reporter: ['json'],
             reportsDirectory: fileURLToPath(new URL('./coverage-integration', import.meta.url)),
-            include: ['cloudfunctions/wechat/lib/**/*.ts', 'cloudfunctions/wechat/index.ts'],
+            include: ['packages/runtime/src/**/*.ts', 'packages/device-auth/src/**/*.ts'],
         },
     },
 })
