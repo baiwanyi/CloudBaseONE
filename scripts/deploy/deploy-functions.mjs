@@ -1,24 +1,25 @@
 /**
- * 云函数部署脚本：自检通过后逐个进入 dist/<fn>/ 执行 fn deploy --dir . --force。
+ * 云函数部署脚本：自检通过后逐个进入 .cloudbase/<fn>/ 执行 fn deploy --dir . --force。
  * 复用约定：prepare-env 与 build 之后调用；包自检复用 verify-bundle.mjs 的同一套判据；
  * CLI 用 require.resolve('@cloudbase/cli') 定位，规避 Windows npx shim。
- * 关键约束：显式传 --install-dependency false，查询类命令显式带 -e envId（fn deploy 不支持该参数，
+ * 关键约束：部署前删除已存在的同名路由与函数，确保每次均为全新创建，避免残留状态导致形态或路由漂移；
+ * 显式传 --install-dependency false，查询与路由命令显式带 -e envId（fn 命令不支持该参数，
  * 环境由 cwd 下 cloudbaserc.json 提供），所有 CLI 调用设超时避免挂起；
- * 自检不通过时不上传任何函数；--httpFn 按函数形态判定、--path 按路由占用判定，互不耦合；
- * 部署后校验 Web 路由存在且为 WEB_SCF + 透传（版本 $LATEST 或平台默认），缺失补建、类型漂移校正；
- * 任一环节失败即以非零码退出，汇总结果区分「跳过」与「失败」，不掩盖部分失败。
+ * 自检不通过时不上传任何函数；Web 函数始终传 --httpFn 与 --path；
+ * 部署后校验路由为 WEB_SCF + $LATEST + 透传，不符则删除后重建；任一环节失败即以非零码退出。
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { verifyBundles } from '../build/verify-bundle.mjs'
 
 const require = createRequire(import.meta.url)
-const scriptsDir = path.dirname(fileURLToPath(import.meta.url))
-const projectRoot = path.resolve(scriptsDir, '../..')
-const distRoot = path.join(projectRoot, 'dist')
+const projectRoot = typeof process.env['CBF_ROOT'] === 'string' && process.env['CBF_ROOT'].length > 0
+    ? path.resolve(process.env['CBF_ROOT'])
+    : process.cwd()
+const distRoot = path.join(projectRoot, '.cloudbase')
+const rootConfigPath = path.join(distRoot, 'cloudbaserc.json')
 const cliTimeoutMs = 120000
 const gatewayDomain = '*'
 
@@ -64,7 +65,7 @@ function listDeployTargets() {
 
 /** 读取根配置的环境 ID：网关路由查询必须显式指定 -e，不能依赖 CLI 当前选中环境 */
 function readEnvId() {
-    const config = JSON.parse(readFileSync(path.join(projectRoot, 'cloudbaserc.json'), 'utf8'))
+    const config = JSON.parse(readFileSync(rootConfigPath, 'utf8'))
     const envId = config?.envId
     if (typeof envId !== 'string' || envId === '' || envId.startsWith('{{')) {
         throw new Error('[deploy] 根配置 envId 未展开，请先执行 build')
@@ -72,15 +73,33 @@ function readEnvId() {
     return envId
 }
 
-/** 判断同名函数已存在：--force 下仅接受明确的「函数已存在」提示，不把路由冲突等错误当成功 */
-function isAlreadyExists(output) {
-    return /function\s+.*\s+already\s+exist|functions?\s+already\s+exist|函数已存在|ALREADY_EXIST_FUNCTION|FUNCTION_ALREADY_EXIST/u.test(output)
-}
-
 /** 判断函数是否已存在：detail 成功且返回运行时会包含 Runtime 字段 */
 function functionExists(name, cliEntry, envId, cwd) {
     const result = runCli(cliEntry, ['fn', 'detail', name, '-e', envId, '--json'], cwd)
     return result.status === 0 && (result.stdout ?? '').includes('"Runtime"')
+}
+
+/** 删除已存在的同名函数：返回 'absent' | 'deleted' | 'failed' */
+function removeFunctionIfExists(name, cliEntry, envId, cwd) {
+    if (!functionExists(name, cliEntry, envId, cwd)) {
+        return 'absent'
+    }
+    const result = runCli(cliEntry, ['fn', 'delete', name, '--json'], cwd)
+    return result.status === 0 ? 'deleted' : 'failed'
+}
+
+/** 删除已存在的同名路由：返回是否删除成功；路由不存在时视为成功 */
+function removeRouteIfExists(routePath, cliEntry, envId, routeExists = true) {
+    if (!routeExists) {
+        return true
+    }
+    const result = runCli(
+        cliEntry,
+        ['routes', 'delete', gatewayDomain, '-e', envId, '-p', routePath, '--json'],
+        projectRoot,
+        'Y\n',
+    )
+    return result.status === 0
 }
 
 /** 查询网关路由表：按路径索引完整路由对象，用于占用判定与类型校正 */
@@ -105,7 +124,7 @@ function listGatewayRoutes(cliEntry, envId) {
 function deployGateway(cliEntry, envId) {
     let config
     try {
-        config = JSON.parse(readFileSync(path.join(projectRoot, 'cloudbaserc.json'), 'utf8'))
+        config = JSON.parse(readFileSync(rootConfigPath, 'utf8'))
     } catch (error) {
         console.error(`[deploy] 解析根配置失败：${error instanceof Error ? error.message : String(error)}`)
         return 1
@@ -120,36 +139,14 @@ function deployGateway(cliEntry, envId) {
 }
 
 /**
- * 判断 Web 路由是否符合期望：WEB_SCF + 开启透传 + 上游指向同名函数。
- * 版本接受 $LATEST 或缺失（平台按 $DEFAULT 处理，单版本函数等价）；routes edit 无法补写缺失的版本字段，
- * 严格要求 $LATEST 会导致每次部署重复校正，故以平台实际可表达的状态为准。
+ * 校正单个 Web 路由：先查询部署后的实际状态，存在则 edit 校正类型/版本/透传，不存在才 add。
+ * fn deploy --path 会以 SCF 类型自动建路由，而通配域名 * 的 routes add 会被云端拒绝，
+ * 因此优先走 edit 校正已由部署命令创建的路由。
  */
-function routeMatches(route, name) {
-    const version = route?.['UpstreamResourceVersion']
-    return route !== undefined
-        && route['UpstreamResourceType'] === 'WEB_SCF'
-        && route['UpstreamResourceName'] === name
-        && (version === '$LATEST' || version === undefined)
-        && route['EnablePathTransmission'] === true
-}
-
-/** 校正单个 Web 路由：不存在则 add，存在但类型/版本/透传不符则 edit */
-function syncWebRoute(name, route, cliEntry, envId) {
+function syncWebRoute(name, cliEntry, envId) {
     const routePath = `/${name}`
-    if (route === undefined) {
-        const data = JSON.stringify({
-            domain: gatewayDomain,
-            routes: [{
-                path: routePath,
-                upstreamResourceType: 'WEB_SCF',
-                upstreamResourceName: name,
-                upstreamResourceVersion: '$LATEST',
-                enablePathTransmission: true,
-            }],
-        })
-        const result = runCli(cliEntry, ['routes', 'add', '-e', envId, '-d', data, '--json'], projectRoot, 'Y\n')
-        return result.status === 0 ? { ok: true, action: '补建' } : { ok: false, action: '补建' }
-    }
+    const routes = listGatewayRoutes(cliEntry, envId)
+    const routeExists = routes.has(routePath)
     const data = JSON.stringify({
         domain: gatewayDomain,
         routes: [{
@@ -160,15 +157,15 @@ function syncWebRoute(name, route, cliEntry, envId) {
             enablePathTransmission: true,
         }],
     })
-    const result = runCli(cliEntry, ['routes', 'edit', '-e', envId, '-d', data, '--json'], projectRoot, 'Y\n')
-    return result.status === 0 ? { ok: true, action: '校正' } : { ok: false, action: '校正' }
+    const action = routeExists ? 'edit' : 'add'
+    const result = runCli(cliEntry, ['routes', action, '-e', envId, '-d', data, '--json'], projectRoot, 'Y\n')
+    return result.status === 0 ? { ok: true, action: routeExists ? '校正' : '补建' } : { ok: false, action: routeExists ? '校正' : '补建' }
 }
 
 /**
  * 逐个部署并汇总：串行避免同名函数并发覆盖，单点失败不中断其余函数。
- * 带 scf_bootstrap 的产物按 Web 函数部署，--httpFn 与 --path 独立判定：
- * 前者由函数是否已存在决定（形态创建后锁定），后者由路由是否已被占用决定（已占用则复用）。
- * 部署后对 Web 函数校验并同步路由，确保 WEB_SCF + $LATEST + 透传，修复类型漂移与路由缺失。
+ * 每个函数部署前先删除已存在的同名路由与函数，确保按首次创建处理；
+ * 带 scf_bootstrap 的产物始终传 --httpFn 与 --path，部署后校验路由为 WEB_SCF + $LATEST + 透传。
  */
 function deployAll(functionNames, cliEntry, envId, isDryRun = false) {
     // 预演：只打印将要执行的命令，不做任何云端查询与上传（因此无需登录）
@@ -177,10 +174,14 @@ function deployAll(functionNames, cliEntry, envId, isDryRun = false) {
         for (const name of functionNames) {
             const cwd = path.join(distRoot, name)
             const isWebBundle = existsSync(path.join(cwd, 'scf_bootstrap'))
-            const baseArgs = ['fn', 'deploy', name, '--dir', '.', '--force', '--install-dependency', 'false', '--yes']
-            const firstCreationHint = isWebBundle ? ` [首次创建时追加 --httpFn --path /${name}]` : ''
-            console.log(`  [${name}] tcb ${baseArgs.join(' ')}${firstCreationHint}`)
-            console.log(`           cwd = dist/${name}（${isWebBundle ? 'Web 函数' : 'Event 函数'}）`)
+            const args = ['fn', 'deploy', name, '--dir', '.', '--force', '--install-dependency', 'false', '--yes']
+            if (isWebBundle) {
+                args.push('--httpFn', '--path', `/${name}`)
+            }
+            console.log(`  [${name}] tcb routes delete ${gatewayDomain} -e <envId> -p /${name} --json  # 若已存在`)
+            console.log(`  [${name}] tcb fn delete ${name} --json  # 若已存在`)
+            console.log(`  [${name}] tcb ${args.join(' ')}`)
+            console.log(`           cwd = .cloudbase/${name}（${isWebBundle ? 'Web 函数' : 'Event 函数'}）`)
         }
         // 环境 ID 属于敏感标识：只回显前 8 位，避免日志与终端历史泄露完整值
         const maskedEnvId = envId.length > 8 ? `${envId.slice(0, 8)}…` : '***'
@@ -193,35 +194,34 @@ function deployAll(functionNames, cliEntry, envId, isDryRun = false) {
     for (const name of functionNames) {
         const cwd = path.join(distRoot, name)
         const isWebBundle = existsSync(path.join(cwd, 'scf_bootstrap'))
-        const isFirstCreation = isWebBundle && !functionExists(name, cliEntry, envId, cwd)
         const routePath = `/${name}`
         const route = gatewayRoutes.get(routePath)
-        // fn deploy 无 -e 参数，环境由 cwd 下 dist/<fn>/cloudbaserc.json 提供
-        const args = ['fn', 'deploy', name, '--dir', '.', '--force', '--install-dependency', 'false', '--yes']
-        if (isFirstCreation) {
-            args.push('--httpFn')
+
+        // 先删后建：删除已存在的函数与路由，避免形态锁定与路由类型漂移
+        const removedRoute = removeRouteIfExists(routePath, cliEntry, envId, route !== undefined)
+        const removedFunction = removeFunctionIfExists(name, cliEntry, envId, cwd)
+        if (!removedRoute || removedFunction === 'failed') {
+            results.push({ name, status: 1, removedFunction, removedRoute, routeStatus: null, cleanupFailed: true })
+            continue
         }
-        if (isWebBundle && route === undefined) {
-            args.push('--path', routePath)
+
+        // fn deploy 无 -e 参数，环境由 cwd 下 .cloudbase/<fn>/cloudbaserc.json 提供
+        const args = ['fn', 'deploy', name, '--dir', '.', '--force', '--install-dependency', 'false', '--yes']
+        if (isWebBundle) {
+            args.push('--httpFn', '--path', routePath)
         }
         const result = runCli(cliEntry, args, cwd)
-        const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`
-        const alreadyExists = result.status !== 0 && isAlreadyExists(output)
-        const deployed = result.status === 0 || alreadyExists
+        const deployed = result.status === 0
 
         let routeStatus = null
         if (deployed && isWebBundle) {
-            if (routeMatches(route, name)) {
-                routeStatus = { ok: true, action: '符合' }
-            } else {
-                routeStatus = syncWebRoute(name, route, cliEntry, envId)
-            }
+            routeStatus = syncWebRoute(name, cliEntry, envId)
         }
         results.push({
             name,
             status: deployed && (routeStatus === null || routeStatus.ok) ? 0 : 1,
-            isFirstCreation,
-            reused: alreadyExists,
+            removedFunction,
+            removedRoute,
             routeStatus,
         })
     }
@@ -233,11 +233,14 @@ function deployAll(functionNames, cliEntry, envId, isDryRun = false) {
     for (const result of results) {
         const label = result.status !== 0
             ? `失败（exit ${result.status}）`
-            : result.reused === true ? '已存在，复用' : '成功'
+            : result.cleanupFailed === true ? '清理失败' : '成功'
+        const cleanup = result.cleanupFailed === true
+            ? `（函数删除=${result.removedFunction}，路由删除=${result.removedRoute}）`
+            : ''
         const routeLabel = result.routeStatus === null
             ? ''
             : `，路由${result.routeStatus.action}${result.routeStatus.ok ? '✔' : '✖'}`
-        console.log(`${result.status === 0 ? '✔' : '✖'} ${result.name}: ${label}${routeLabel}`)
+        console.log(`${result.status === 0 ? '✔' : '✖'} ${result.name}: ${label}${cleanup}${routeLabel}`)
     }
     if (gatewayStatus === 'skipped') {
         console.log('⊘ 网关声明式收敛: 未执行（前置部署失败）')
@@ -256,7 +259,7 @@ if (!bundlesVerified) {
 } else {
     const functionNames = listDeployTargets()
     if (functionNames.length === 0) {
-        throw new Error('dist/ 下未找到含 cloudbaserc.json 的函数目录，请先执行 build')
+        throw new Error('.cloudbase/ 下未找到含 cloudbaserc.json 的函数目录，请先执行 build')
     }
     const cliEntry = resolveCliEntry()
     const envId = readEnvId()
