@@ -117,6 +117,12 @@ function validate(config, functionName) {
         }
     }
 
+    // 同步策略：required 必选、optional 按需；缺省 optional，避免新函数被强制同步
+    const sync = config.sync ?? 'optional'
+    if (sync !== 'required' && sync !== 'optional') {
+        problems.push("sync 只能是 'required' 或 'optional'")
+    }
+
     if (problems.length > 0) {
         throw new Error(`[build] ${functionName}/function.config.ts 校验失败：\n- ${problems.join('\n- ')}`)
     }
@@ -129,6 +135,7 @@ function validate(config, functionName) {
         runtime: config.runtime,
         triggers,
         envKeys,
+        sync,
         /// 是否为 Web（HTTP 直连）函数：存在 http 触发即需要生成的 server 入口与启动脚本
         isWeb: httpTrigger !== undefined,
         /// 网关路径：取第一个 http 触发的 path

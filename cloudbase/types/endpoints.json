@@ -3,6 +3,7 @@
         {
             "name": "cloudbase",
             "kind": "event",
+            "sync": "optional",
             "route": null,
             "timeout": 60,
             "memorySize": 1024,
@@ -18,6 +19,7 @@
         {
             "name": "health",
             "kind": "http",
+            "sync": "required",
             "route": "/health",
             "timeout": 60,
             "memorySize": 1024,
@@ -30,6 +32,7 @@
         {
             "name": "wechat",
             "kind": "http",
+            "sync": "optional",
             "route": "/wechat",
             "timeout": 60,
             "memorySize": 1024,

@@ -12,4 +12,5 @@ export default defineFunctionConfig({
     runtime: 'Nodejs24.11',
     triggers: [{ type: 'http', path: '/health' }],
     envKeys: ['CLOUDBASE_MASTER_KEY', 'CLOUDBASE_MASTER_KEY_NEXT'],
+    sync: 'required',
 })

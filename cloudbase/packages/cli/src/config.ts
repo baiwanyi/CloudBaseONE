@@ -28,6 +28,11 @@ export interface FunctionConfig {
     readonly triggers: readonly FunctionTrigger[]
     /** 该函数实际读取的环境变量；不需要时写空数组 */
     readonly envKeys: readonly string[]
+    /**
+     * 同步策略：`required` 表示消费方项目必须携带（如 health），`optional` 由消费方按需选择；
+     * 缺省按 `optional` 处理，避免新增函数被强制同步。
+     */
+    readonly sync?: 'required' | 'optional'
 }
 
 /**

@@ -24,6 +24,7 @@ export function collectFunctionContracts(root) {
         return {
             name: config.name,
             kind: config.isWeb ? 'http' : 'event',
+            sync: config.sync,
             route: config.routePath,
             timeout: config.timeout,
             memorySize: config.memorySize,

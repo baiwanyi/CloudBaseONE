@@ -13,4 +13,5 @@ export default defineFunctionConfig({
     runtime: 'Nodejs24.11',
     triggers: [{ type: 'event' }],
     envKeys: [],
+    sync: 'optional',
 })

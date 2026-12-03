@@ -18,4 +18,5 @@ export default defineFunctionConfig({
         'CLOUDBASE_MASTER_KEY',
         'CLOUDBASE_MASTER_KEY_NEXT',
     ],
+    sync: 'optional',
 })
