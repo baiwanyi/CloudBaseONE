@@ -8,10 +8,12 @@
 import { getConfig } from './lib/config'
 import { ENDPOINT_MESSAGES } from './lib/messages'
 import { createRouteScope, failResult, normalizeRouteError, type RoutePayload, type RouteScope } from './lib/response'
-import { API_PREFIX, isPairingCredentialValid, readHttpPath, readPairingAction, withPath } from './lib/routePath'
+import { API_PREFIX, isPairingCredentialValid, PAIRING_ACTION, PLATFORM_INIT_ACTION, readCredentialAction, readHttpPath, withPath } from './lib/routePath'
 import { deviceRoutes } from './routes/auth'
 import { handleInfo } from './routes/info'
+import { initializePlatform } from './routes/init'
 import { issuePairingCodeEvent } from './routes/pairing'
+import { proxyRoutes } from './routes/proxy'
 import { defineFunction, type RouteContext, type RouteDefinition } from '../../packages/runtime/src/core'
 import { type DispatchResult, type HttpResponse, createRequestId } from '../../packages/runtime/src/middleware'
 import { failEnvelope } from '../../packages/runtime/src/shared/envelope'
@@ -20,6 +22,8 @@ import { createConsoleRequestLogger } from '../../packages/runtime/src/shared/re
 
 /** 配对码签发的动作标记：用于区分日志归属，不进入响应 */
 const PAIRING_ACTION_SCOPE = 'cloudbase/pairing'
+/** 平台初始化的动作标记：同样只用于日志归属 */
+const PLATFORM_INIT_SCOPE = 'cloudbase/init'
 
 /** 请求日志：设备鉴权与云开发信息各自保持原作用域名 */
 const logDeviceRequest = createConsoleRequestLogger('device-auth')
@@ -27,34 +31,41 @@ const logInfoRequest = createConsoleRequestLogger('cloudbase-info')
 
 /** 未识别异常的兜底文案：按动作域区分，保持迁移前的对外表现 */
 function internalMessageOf(action: string): string {
-    return action.startsWith('device.auth') ? ENDPOINT_MESSAGES.internal : '云开发信息查询失败'
+    if (action.startsWith('device.auth')) return ENDPOINT_MESSAGES.internal
+    if (action === PLATFORM_INIT_SCOPE) return '平台初始化失败'
+    return '云开发信息查询失败'
 }
 
-/** 根路径处理器：先识别配对码签发动作，否则交给云开发信息 */
+/** 根路径处理器：识别带凭据的签发/初始化动作，其余交给云开发信息 */
 async function handleRoot(ctx: RouteContext<RouteScope>): Promise<DispatchResult<RoutePayload<unknown>>> {
-    const pairingAction = readPairingAction(ctx.request.event)
-    if (pairingAction === null) {
+    const credentialAction = readCredentialAction(ctx.request.event)
+    const action = credentialAction?.['action']
+    if (credentialAction === null || (action !== PAIRING_ACTION && action !== PLATFORM_INIT_ACTION)) {
         return handleInfo(ctx.request, ctx.scope)
     }
-    ctx.scope.action = PAIRING_ACTION_SCOPE
-    if (!isPairingCredentialValid(pairingAction['credential'], getConfig().apiKey)) {
+    ctx.scope.action = action === PLATFORM_INIT_ACTION ? PLATFORM_INIT_SCOPE : PAIRING_ACTION_SCOPE
+    if (!isPairingCredentialValid(credentialAction['credential'], getConfig().apiKey)) {
         return {
             status: 401,
             payload: failEnvelope(createRequestId(), null, {
                 code: 'AUTH_INVALID',
                 errcode: null,
-                message: '配对码签发凭据无效',
+                message: '服务端 API Key 凭据无效',
                 retryable: false,
             }, { attempts: 0, durationMs: 0 }),
         }
     }
-    const envelope = await issuePairingCodeEvent(pairingAction)
+    if (action === PLATFORM_INIT_ACTION) {
+        return initializePlatform(ctx.scope)
+    }
+    const envelope = await issuePairingCodeEvent(credentialAction)
     return { status: envelope.ok ? 200 : 500, payload: envelope }
 }
 
 /** 路由汇总：设备鉴权（6 条）+ 云开发信息 + 根路径（配对码兼容） */
 const routes: readonly RouteDefinition<RouteScope, RoutePayload<unknown>>[] = [
     ...deviceRoutes,
+    ...proxyRoutes,
     {
         method: '*',
         path: '/info',
@@ -93,7 +104,7 @@ const routerMain = defineFunction<RouteScope, RoutePayload<unknown>>({
     }),
     normalizeError,
     onCompleted: ({ scope, result }): void => {
-        if (scope.action === PAIRING_ACTION_SCOPE) {
+        if (scope.action === PAIRING_ACTION_SCOPE || scope.action === PLATFORM_INIT_SCOPE) {
             return
         }
         const logger = scope.action.startsWith('device.auth') ? logDeviceRequest : logInfoRequest

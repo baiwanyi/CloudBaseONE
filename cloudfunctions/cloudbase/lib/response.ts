@@ -6,6 +6,7 @@
  * 关键约束：二次兜底必须由调用方独立构造常量包络，不能复用 mapError 的实现；
  * 本模块不读配置、不执行业务，只做形状收窄与包络组装。
  */
+import { GovernanceError } from './governance-errors'
 import type { NormalizedFailure } from '../../../packages/runtime/src/shared/error-normalizer'
 import { HttpInputError, createBaseScope, type DispatchResult, type RequestScopeBase, type ScopeSeed } from '../../../packages/runtime/src/middleware'
 import { failEnvelope, okEnvelope, type Envelope, type EnvelopeMeta } from '../../../packages/runtime/src/shared/envelope'
@@ -14,6 +15,7 @@ import { DeviceAuthError } from '../../../packages/wechat-auth/src'
 /** 路由作用域：在中间件公共字段之上携带客户端标识与动作名 */
 export interface RouteScope extends RequestScopeBase {
     clientId: string | null
+    account: string | null
     action: string
 }
 
@@ -22,7 +24,7 @@ export type RoutePayload<TData> = Envelope<TData | null, string>
 
 /** 创建路由作用域：公共字段委托中间件工厂，业务字段给确定性初值 */
 export function createRouteScope(seed: ScopeSeed, action: string): RouteScope {
-    return { ...createBaseScope(seed), clientId: null, action }
+    return { ...createBaseScope(seed), clientId: null, account: null, action }
 }
 
 /** 组装 meta：本函数不重试、不刷新令牌，只报耗时 */
@@ -86,6 +88,18 @@ export function normalizeRouteError<TData>(
                 errcode: null,
                 message: error.message,
                 retryable: false,
+            }, buildMeta(scope)),
+        }
+    }
+    if (error instanceof GovernanceError) {
+        return {
+            status: error.status,
+            payload: failEnvelope<TData, string>(scope.requestId, action, {
+                code: error.code,
+                errcode: null,
+                message: error.message,
+                retryable: error.retryable,
+                ...(error.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: error.retryAfterSeconds }),
             }, buildMeta(scope)),
         }
     }

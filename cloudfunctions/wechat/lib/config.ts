@@ -110,6 +110,31 @@ function readWechatTokenMode(): 'standard' | 'stable' {
     throw new ConfigInvalidError('WECHAT_TOKEN_MODE', MSG.config.tokenMode)
 }
 
+/** 读取内部票据共享密钥：与 cloudbase 函数一致，缺失即拒绝链式调用 */
+function readInternalSecret(): string {
+    const secret = readString('CLOUDBASE_INTERNAL_SECRET')
+    if (secret === null) {
+        throw new ConfigMissingError('CLOUDBASE_INTERNAL_SECRET')
+    }
+    if (secret.length < 32) {
+        throw new ConfigInvalidError('CLOUDBASE_INTERNAL_SECRET', MSG.config.invalid('CLOUDBASE_INTERNAL_SECRET', '至少 32 个字符'))
+    }
+    return secret
+}
+
+/** 读取内部票据有效期：非法值直接抛错 */
+function readTicketTtlMs(): number {
+    const raw = readString('CLOUDBASE_TICKET_TTL_MS')
+    if (raw === null) {
+        return 30_000
+    }
+    const value = Number(raw)
+    if (!Number.isInteger(value) || value <= 0) {
+        throw new ConfigInvalidError('CLOUDBASE_TICKET_TTL_MS', MSG.config.positiveInt)
+    }
+    return value
+}
+
 /** 解析主密钥双槽：当前密钥必填，下一个密钥可选 */
 function readMasterKeys(): readonly Buffer[] {
     const current = readString('CLOUDBASE_MASTER_KEY')
@@ -174,6 +199,8 @@ export function getConfig(): ProxyConfig {
         opsSecretId: isOpsMode ? readString('TENCENTCLOUD_SECRETID') : null,
         opsSecretKey: isOpsMode ? readString('TENCENTCLOUD_SECRETKEY') : null,
         opsSessionToken: isOpsMode ? readString('TENCENTCLOUD_SESSIONTOKEN') : null,
+        internalSecret: readInternalSecret(),
+        ticketTtlMs: readTicketTtlMs(),
     })
     return cachedConfig
 }

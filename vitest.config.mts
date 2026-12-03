@@ -22,6 +22,7 @@ export default defineConfig({
         root: projectRoot,
         environment: 'node',
         include: ['__tests__/unit/**/*.test.ts'],
+        setupFiles: [fileURLToPath(new URL('./__tests__/setup-env.ts', import.meta.url))],
         testTimeout: 10000,
         // 覆盖率报告只在 --coverage 时生成；阈值不在此判定，由 merge-coverage.mjs 合并 unit + integration 后统一门禁
         coverage: {

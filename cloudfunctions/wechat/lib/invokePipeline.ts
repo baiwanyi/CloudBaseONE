@@ -1,30 +1,19 @@
 /**
- * 业务单入口编排：动作解析 → 鉴权 → 幂等键 → 令牌桶 → 熔断 → 配额 → 占位 → 转发 → 写回。
- * 复用约定：会话校验走 sessionGuard，准入状态机走 admission，熔断走 circuit，转发走 forward；
- * 响应一律经 requestScope 的 okResult / failResult 构造，异常统一由 toProxyError 归一。
- * 关键约束：X-Wx-Action 仅作日志标记，不参与路由与授权；非幂等写动作缺幂等键直接 400；
- * 转发失败才回滚配额与幂等占位，成功或重放不回滚；降级态跳过配额自增并拒绝非幂等写动作。
+ * 业务单入口编排：动作解析 → 内部票据验票 → 账号可用性 → 上游转发 → 错误分类回传。
+ * 复用约定：身份与治理结论由 cloudbase 侧的内部票据携带，验票复用 ticketGuard；转发走 forward，
+ * 响应一律经 requestScope 构造，异常统一由 toProxyError 归一；meta 携带上游错误分类供调用方写回。
+ * 关键约束：X-Wx-Action 仅作日志标记，不参与路由与授权；本函数不再读写治理状态，
+ * 幂等、配额与熔断全部由 cloudbase 侧负责，转发失败只回传分类结果，不做任何状态回滚。
  */
 import { isKnownAction, resolveAction } from './actionRegistry'
-import {
-    claimIdempotency,
-    completeIdempotency,
-    consumeQuota,
-    failIdempotency,
-    normalizeIdempotencyKey,
-    releaseQuota,
-    resolveQuotaTier,
-    takeRateToken,
-} from './admission'
-import { assertCircuitClosed, recordCircuitFailure, recordCircuitSuccess } from './circuit'
 import { ACCOUNT_PATTERN } from './constants'
-import { ProxyError, authForbidden, badRequest, internalError, toProxyError } from './errors'
+import { ProxyError, authForbidden, badRequest, toProxyError } from './errors'
 import { forwardRequest } from './forward'
 import { logAlert } from './logger'
 import { MSG } from './messageTexts'
 import { getAccount } from './repository'
 import { failResult, okResult, type RequestScope } from './requestScope'
-import { verifySession } from './sessionGuard'
+import { verifyTicket } from './ticketGuard'
 import type { ProxyRequest, ProxyResponse, ProxyResponseMeta } from '../types'
 import { parseJsonObject, type DispatchResult } from '../../../packages/runtime/src/middleware'
 
@@ -91,7 +80,7 @@ function parseProxyRequest(input: Record<string, unknown>, headers: Record<strin
     return { account, action, query, body, file }
 }
 
-/** 执行一次业务调用：鉴权 → 幂等键 → 令牌桶 → 熔断 → 配额 → 占位 → 转发 → 写回 */
+/** 执行一次业务调用：验票 → 动作登记 → 账号可用性 → 转发 → 分类回传 */
 export async function runInvokePipeline(
     headers: Record<string, string>,
     rawBody: string,
@@ -99,41 +88,23 @@ export async function runInvokePipeline(
 ): Promise<DispatchResult<ProxyResponse>> {
     const body = parseJsonObject(rawBody)
     const request = parseProxyRequest(body, headers)
-    scope.account = request.account
-    scope.action = request.action
     scope.actionMismatch = headers['x-wx-action-mismatch'] === 'true'
+
+    const ticket = verifyTicket(scope, headers, scope.bodyDigest)
+    if (ticket.action !== request.action || ticket.account !== request.account) {
+        throw badRequest('票据声明与请求正文不一致')
+    }
 
     const actionRule = resolveAction(request.action)
     if (actionRule === null || !isKnownAction(request.action)) {
         // 未登记动作只记日志与计数，不升级为 IP 封禁
         await logAlert(scope.requestId, MSG.alert.unknownAction(request.action), {
-            clientId: scope.clientId,
+            clientId: ticket.clientId,
             account: request.account,
             action: request.action,
             clientIp: scope.clientIp,
         })
         throw new ProxyError({ code: 'ACTION_UNKNOWN', message: MSG.common.actionUnknown })
-    }
-
-    const auth = await verifySession(scope, headers, request.action, request.account)
-    if (auth.isDegraded) {
-        await logAlert(scope.requestId, MSG.alert.degraded, {
-            clientId: auth.client._id,
-            account: request.account,
-            action: request.action,
-            clientIp: scope.clientIp,
-        })
-        if (!actionRule.idempotent || actionRule.write) {
-            throw internalError(MSG.common.storeWritePaused)
-        }
-    }
-
-    const idempotencyKey = normalizeIdempotencyKey(actionRule, headers['x-wx-idempotency-key'] ?? null)
-    takeRateToken(auth.client)
-    if (!auth.isDegraded) {
-        await assertCircuitClosed(request.account, request.action)
-        const tier = resolveQuotaTier(actionRule)
-        await consumeQuota(auth.client, tier, idempotencyKey)
     }
 
     const accountRead = await getAccount(request.account)
@@ -144,36 +115,10 @@ export async function runInvokePipeline(
         throw authForbidden(MSG.common.accountDisabled(request.account))
     }
 
-    const idempotency =
-        idempotencyKey === null
-            ? null
-            : await claimIdempotency(auth.client, request.action, idempotencyKey, scope.requestId)
-    if (idempotency !== null && idempotency.kind === 'replay') {
-        return okResult(scope.requestId, request.action, idempotency.replayData, {
-            attempts: 0,
-            durationMs: Date.now() - scope.startedAt,
-            replayed: true,
-        })
-    }
-    if (idempotency !== null && idempotency.kind === 'conflict') {
-        throw new ProxyError({
-            code: 'IDEMPOTENT_INFLIGHT',
-            message: MSG.common.inviteHint,
-            retryable: true,
-            retryAfterSeconds: idempotency.retryAfterSeconds,
-            kind: 'idempotency',
-        })
-    }
-
-    const tier = resolveQuotaTier(actionRule)
     try {
         const outcome = await forwardRequest(actionRule, request, accountRead.record)
         scope.attempts = outcome.attempts
         scope.tokenRefreshed = outcome.tokenRefreshed
-        await recordCircuitSuccess(request.account, request.action)
-        if (idempotency !== null) {
-            await completeIdempotency(idempotency.recordId, outcome.result.data, actionRule.replayFields)
-        }
         const data: Record<string, unknown> = outcome.result.binaryBase64 === null
             ? (outcome.result.data ?? {})
             : { contentType: outcome.result.contentType, base64: outcome.result.binaryBase64 }
@@ -186,15 +131,13 @@ export async function runInvokePipeline(
         return okResult(scope.requestId, request.action, data, meta)
     } catch (error) {
         const proxyError = toProxyError(error)
-        if (idempotency !== null) {
-            await failIdempotency(idempotency.recordId, proxyError.code)
-        }
-        await releaseQuota(auth.client, tier, idempotencyKey)
-        await recordCircuitFailure(request.account, request.action, proxyError.errcode, proxyError.kind === 'network' ? 'uncertain' : 'delivered')
-        return failResult(scope.requestId, request.action, proxyError, {
+        const meta: ProxyResponseMeta = {
             attempts: scope.attempts,
             durationMs: Date.now() - scope.startedAt,
             ...(scope.tokenRefreshed ? { tokenRefreshed: true } : {}),
-        })
+            upstreamKind: proxyError.kind,
+            upstreamErrcode: proxyError.errcode,
+        }
+        return failResult(scope.requestId, request.action, proxyError, meta)
     }
 }

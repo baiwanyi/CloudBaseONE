@@ -17,6 +17,8 @@ export default defineFunctionConfig({
         'CLOUDBASE_APIKEY',
         'CLOUDBASE_MASTER_KEY',
         'CLOUDBASE_MASTER_KEY_NEXT',
+        'CLOUDBASE_INTERNAL_SECRET',
+        'CLOUDBASE_TICKET_TTL_MS',
     ],
     sync: 'optional',
 })

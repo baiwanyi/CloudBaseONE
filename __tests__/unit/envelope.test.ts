@@ -11,7 +11,7 @@ import type { HttpResponse } from '../../packages/runtime/src/middleware'
 import { main as healthMain } from '../../cloudfunctions/health/index'
 import { main } from '../../cloudfunctions/wechat/index'
 import { resetConfigCache } from '../../cloudfunctions/wechat/lib/config'
-import { renderResponse } from '../../packages/runtime/src/middleware'
+import { digestPrefix, issueInternalTicket, renderResponse, sha256Hex } from '../../packages/runtime/src/middleware'
 
 /** 包络的六个字段，任何分支都必须齐全 */
 const ENVELOPE_KEYS = ['action', 'data', 'error', 'meta', 'ok', 'requestId']
@@ -42,6 +42,29 @@ beforeAll(() => {
     process.env['CLOUDBASE_MAX_BODY_BYTES'] = '1024'
     resetConfigCache()
 })
+
+/** 构造带有效内部票据的 invoke 请求：验票通过后才进入业务分支 */
+function invokeWithTicket(action: string, payload: Record<string, unknown>): Promise<HttpResponse> {
+    const account = 'zhai-main'
+    const rawBody = JSON.stringify({ account, action, ...payload })
+    const secret = process.env['CLOUDBASE_INTERNAL_SECRET'] ?? ''
+    const ticket = issueInternalTicket(
+        { secret, ttlMs: 30_000, issuer: 'cloudbase', audience: 'wechat' },
+        {
+            clientId: 'test-client',
+            action,
+            account,
+            bodyDigest: digestPrefix(sha256Hex(rawBody)),
+            clientIp: null,
+        },
+    )
+    return main({
+        httpMethod: 'POST',
+        path: '/v1/invoke',
+        headers: { 'x-wx-internal-ticket': ticket.token },
+        body: rawBody,
+    })
+}
 
 describe('响应头', () => {
     it('六项安全头齐全', () => {
@@ -119,12 +142,7 @@ describe('必测分支（不依赖数据库部分）', () => {
     })
 
     it('400 动作未登记', async () => {
-        const response = await main({
-            httpMethod: 'POST',
-            path: '/v1/invoke',
-            body: JSON.stringify({ account: 'zhai-main', action: 'draft.get' }),
-        })
-        const payload = parseEnvelope(response, 404)
+        const payload = parseEnvelope(await invokeWithTicket('draft.get', {}), 404)
         expect(payload.error?.code).toBe('ACTION_UNKNOWN')
     })
 
@@ -162,14 +180,33 @@ describe('必测分支（不依赖数据库部分）', () => {
         expect(payload.error?.code).toBe('AUTH_INVALID')
     })
 
-    it('500 存储不可用时统一为 INTERNAL_ERROR', async () => {
+    it('401 票据声明的原 IP 与传递头不一致', async () => {
+        const account = 'zhai-main'
+        const action = 'menu.get'
+        const rawBody = JSON.stringify({ account, action })
+        const secret = process.env['CLOUDBASE_INTERNAL_SECRET'] ?? ''
+        const ticket = issueInternalTicket(
+            { secret, ttlMs: 30_000, issuer: 'cloudbase', audience: 'wechat' },
+            {
+                clientId: 'test-client',
+                action,
+                account,
+                bodyDigest: digestPrefix(sha256Hex(rawBody)),
+                clientIp: '10.0.0.1',
+            },
+        )
         const response = await main({
             httpMethod: 'POST',
             path: '/v1/invoke',
-            headers: { authorization: 'Bearer session-token-for-test' },
-            body: JSON.stringify({ account: 'zhai-main', action: 'menu.get' }),
+            headers: { 'x-wx-internal-ticket': ticket.token, 'x-wx-client-ip': '10.0.0.2' },
+            body: rawBody,
         })
-        const payload = parseEnvelope(response, 500)
+        const payload = parseEnvelope(response, 401)
+        expect(payload.error?.code).toBe('AUTH_INVALID')
+    })
+
+    it('500 存储不可用时统一为 INTERNAL_ERROR', async () => {
+        const payload = parseEnvelope(await invokeWithTicket('menu.get', {}), 500)
         expect(payload.error?.code).toBe('INTERNAL_ERROR')
     })
 

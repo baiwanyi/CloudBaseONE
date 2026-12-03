@@ -16,6 +16,52 @@ export interface CloudbaseFunctionConfig {
     readonly secretId: string | null
     readonly secretKey: string | null
     readonly secretToken: string | null
+    /** 函数间内部票据共享密钥：与 wechat 函数一致，至少 32 字节 */
+    readonly internalSecret: string
+    /** wechat 函数的公网网关根地址：须为 https */
+    readonly wechatGatewayOrigin: string
+    /** 内部票据有效期毫秒数 */
+    readonly ticketTtlMs: number
+}
+
+/** 票据缺省有效期：覆盖一次链式调用的最大耗时 */
+const DEFAULT_TICKET_TTL_MS = 30_000
+
+/** 读取票据有效期：非法值直接抛错，不静默回退 */
+function readTicketTtlMs(): number {
+    const raw = readString('CLOUDBASE_TICKET_TTL_MS')
+    if (raw === null) {
+        return DEFAULT_TICKET_TTL_MS
+    }
+    const value = Number(raw)
+    if (!Number.isInteger(value) || value <= 0) {
+        throw new Error('CLOUDBASE_TICKET_TTL_MS 必须是正整数')
+    }
+    return value
+}
+
+/** 读取 wechat 网关根地址：只接受 https，去掉末尾斜杠 */
+function readWechatGatewayOrigin(): string {
+    const raw = readString('WECHAT_GATEWAY_ORIGIN')
+    if (raw === null) {
+        throw new Error('缺少 WECHAT_GATEWAY_ORIGIN')
+    }
+    if (!raw.startsWith('https://')) {
+        throw new Error('WECHAT_GATEWAY_ORIGIN 必须为 https 地址')
+    }
+    return raw.endsWith('/') ? raw.slice(0, -1) : raw
+}
+
+/** 读取内部票据密钥：不设默认值，缺失即拒绝启动 */
+function readInternalSecret(): string {
+    const secret = readString('CLOUDBASE_INTERNAL_SECRET')
+    if (secret === null) {
+        throw new Error('缺少 CLOUDBASE_INTERNAL_SECRET')
+    }
+    if (secret.length < 32) {
+        throw new Error('CLOUDBASE_INTERNAL_SECRET 至少需要 32 个字符')
+    }
+    return secret
 }
 
 /** 新配对设备默认动作：覆盖云开发信息与公众号业务动作 */
@@ -69,6 +115,9 @@ export function getConfig(): CloudbaseFunctionConfig {
         secretId: readString('CLOUDBASE_SECRET_ID'),
         secretKey: readString('CLOUDBASE_SECRET_KEY'),
         secretToken: readString('CLOUDBASE_SECRET_TOKEN'),
+        internalSecret: readInternalSecret(),
+        wechatGatewayOrigin: readWechatGatewayOrigin(),
+        ticketTtlMs: readTicketTtlMs(),
     }
 }
 

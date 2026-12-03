@@ -58,7 +58,7 @@ function createDeviceRoute(
         method: '*',
         path: `${DEVICE_ROOT}${endpoint}`,
         handler: async (ctx: RouteContext<RouteScope>): Promise<DispatchResult<DeviceAuthPayload>> => {
-            ctx.scope.clientIp = resolveClientIp(ctx.request, getConfig())
+            ctx.scope.clientIp = resolveClientIp(ctx.request.event, getConfig())
             // 方法校验先于动作赋值：405 响应的 action 必须仍为未识别值，与迁移前一致
             ctx.scope.action = UNKNOWN_ACTION
             assertMethodAllowed(ctx.request.method, allowed, methodMessageOf(ctx.request.method))
@@ -73,7 +73,7 @@ const revokeDeviceRoute: RouteDefinition<RouteScope, DeviceAuthPayload> = {
     method: '*',
     path: `${DEVICE_ROOT}${ENDPOINTS.devicesPrefix}*`,
     handler: async (ctx: RouteContext<RouteScope>): Promise<DispatchResult<DeviceAuthPayload>> => {
-        ctx.scope.clientIp = resolveClientIp(ctx.request, getConfig())
+        ctx.scope.clientIp = resolveClientIp(ctx.request.event, getConfig())
         // 方法校验先于动作赋值：405 响应的 action 必须仍为未识别值，与迁移前一致
         ctx.scope.action = UNKNOWN_ACTION
         assertMethodAllowed(ctx.request.method, ['DELETE'], methodMessageOf(ctx.request.method))
