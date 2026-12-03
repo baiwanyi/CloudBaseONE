@@ -1,7 +1,7 @@
 # 云函数开发框架重构方案（cloudbase → 可复用框架）
 
 编制日期：2026-12-03
-状态：方案待评审（决策点见第 11 节）
+状态：批次 11 已执行（阶段 0 + 1 + 2 + 3-A…3-F，见第 16 节）；决策 2 已由 POC 判定（不采用 tcb-ff）
 范围：本目录（`cloudbase/`）与 `E:\Git\Projects\webianone` 的 `cloudbase/`、`cli/` 现状对比分析
 
 ---
@@ -385,6 +385,10 @@ export default defineFunctionConfig({
 
 - **POC 必测项**：GET/POST、query、header、base64 body、超时、并发限流、`requestId` 是否透传。
 - **风险**：官方文档质量一般（示例存在未定义变量），`--signatureType` 仅支持 `event`。不实测不上生产。
+- **POC 结论（2026-12-03，tcb-ff 1.18.2 实测）：不采用**，两条判据均不达标：
+  - **event 形状不兼容**：`event` 是解析后的请求体（POST `{"a":1}` 得到 `event === {a:1}`），HTTP 信息只在 `context.httpContext` 的 `url` / `httpMethod` / `headers`，没有 `path` / `body` / `isBase64Encoded`。现有 `buildCloudFunctionRequest` 无法消费，且**原始 body 原文丢失**——设备签名验签与摘要依赖 `rawBody`，不可接受。
+  - **体积不达标**：依赖树 gzip 6.88 MB / 5,226 个文件，远超 2 MB 阈值。
+  - **处置**：保留自研 `server.ts` 作云端容器；`cbf dev` 的多函数网关由 CLI 自行实现（复用 `startHttpServer` 的归一逻辑），不引入 tcb-ff。
 
 ### 决策 3：输入校验选型 → 内置轻量 schema 为默认，校验器适配器为扩展点
 
@@ -615,3 +619,355 @@ CloudBase 云函数以 `$LATEST` + 不可变版本 + 别名管理流量，`tcb f
 | `.env` 单来源后 VSCode 扩展侧如何写入 envId | 与插件侧设置项对齐（当前 `zhai.cloudbase.envId`） | 阶段 3 |
 | 云开发环境（非 SCF 直连）是否同样支持 `fn publish` / `config-route` | 在 test 环境手工执行一次 | 阶段 3 |
 | `sdk/` 未接线模块是否随框架发布 | 见决策 5 | 阶段 1 |
+
+---
+
+## 16. 执行记录（滚动更新）
+
+### 批次 1 — 2026-12-03：运行时包边界建立（阶段 0 + 阶段 1-A）
+
+**范围与目标**：把 `middleware/` 与 `shared/` 从 `cloudbase/` 顶层平移进 `cloudbase/packages/runtime/src/`，建立可复用包的物理边界，为后续业务去耦与独立包发布铺路。只做目录与引用调整，**不改任何逻辑**。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 目录平移 | `middleware/`（40 个 ts）与 `shared/`（8 个 ts）用 `git mv` 迁入 `packages/runtime/src/`，保留文件历史 |
+| 源码引用重写 | 53 个文件 / 101 处：3 个云函数（index / server / lib / routes）、6 个 ops 脚本、9 个测试文件、1 个模板 |
+| 配置同步 | `tsconfig.json` include、`eslint.config.mjs` 的 files、`check-standards.mjs` 的 `sharedRoot` 与反向依赖正则、`action-manifest.mjs` 快照写入路径、模板 `registry.json` 的 `sourceModules` |
+| 文档同步 | README 与 architecture 目录树、architecture / middleware-security 的相对链接、模板 README 示例、函数级 tsconfig 注释；新增 `packages/runtime/README.md` |
+| 脚手架回归 | 实际执行 `template scaffold probe-tmp`，生成后的 import 正确重写为 `../../packages/runtime/src/...`，验证后删除探测目录 |
+
+**行为不变的验证**
+
+| 检查项 | 基线 | 重构后 |
+|---|---|---|
+| `typecheck` | 0 错误 | 0 错误 |
+| 单元测试 | 13 文件 / 211 用例 | 13 文件 / 211 用例，全通过 |
+| `check:standards` | 9 项 0 问题 | 9 项 0 问题 |
+| `eslint .` | 通过 | 通过 |
+| 产物自检 | 3 函数 0 失败 | 3 函数 0 失败 |
+| 产物体积 | 65.0 / 9.2 / 331.8 KiB（gzip 22.5 / 3.9 / 85.8） | 完全一致 |
+| 产物指纹 | — | `cloudbase/index`、`cloudbase/server`、`health/index`、`wechat/index`、`wechat/server` 逐字节一致；`health/server` 体积一致但 hash 变化（esbuild 模块符号顺序受路径长度影响），已用 HTTP 冒烟验证：`GET /health` 返回 200 与六字段包络 |
+
+**留给后续批次**
+
+- 阶段 1-B：`middleware/device/`、`shared/config-probe.ts`、`shared/action-manifest.ts` 的业务去耦（迁出微信语义）。
+- 阶段 1-C：`prepare-env.mjs` 去掉 VSCode `settings.json` 读取，配置只来自 `.env`。
+- 阶段 2：洋葱中间件内核、`defineFunction`、声明式路由表、三形态 adapter、`tcb-ff` 兼容性 POC。
+
+### 批次 2 — 2026-12-03：业务去耦与宿主解耦（阶段 1-B + 1-C）+ tcb-ff POC
+
+**范围与目标**：把微信业务语义从框架层剥离，把宿主（VSCode）耦合从构建脚本剥离；并完成决策 2 的 POC 判定。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 设备鉴权域迁出 | `middleware/device/` 12 个文件 → `packages/wechat-auth/src/`；`middleware` 汇总出口不再包含任何设备鉴权符号 |
+| 动作快照迁出 | `shared/action-manifest.ts` → `packages/wechat-auth/src/action-manifest.ts`，构建脚本写入路径同步 |
+| 配置探针通用化 | 删除 `shared/config-probe.ts`，新增通用 `shared/env-probe.ts`（`required` / `optional` / `validate`）；`CLOUDBASE_*` 键名与主密钥形状校验移入 `cloudfunctions/health/lib/config.ts` |
+| 宿主解耦 | `prepare-env.mjs` 删除 VSCode `settings.json` 解析，envId 缺失只告警并由构建期必填校验阻断；`.env.example` 与 `getting-started.md` 同步 |
+| 新增门禁 | `check-standards` 增加「运行时纯净」规则：`packages/runtime` 内禁止 `wx_` / `CLOUDBASE_` / `cloudbase.`（9 项 → 10 项） |
+| 引用重写 | 34 个文件 / 43 处（云函数、ops、测试、业务包内部） |
+| 新增测试 | `__tests__/cloudbase/unit/env-probe.test.ts`（6 项） |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| `typecheck` | 0 错误 |
+| 单元测试 | 14 文件 / 217 用例全通过（原 211 + 新增 6） |
+| `check:standards` | 10 项 0 问题 |
+| `eslint .` | 0 错误 |
+| 产物自检 | 3 函数 0 失败 |
+| 产物指纹 | `cloudbase` 与 `wechat` 与批次 1 逐字节一致；`health` 因探针拆分 9.2 → 9.5 KiB（+3.3%，在 110% 预算内） |
+| 运行时行为 | `GET /health` 返回 200，`windowSeconds=300`、`apiVersion=v1`、`actionCount=57`、`isConfigReady=true`，六字段与 meta 字段名完全一致 |
+
+**POC 结论**：`tcb-ff` 不采用（event 丢失 rawBody、体积 +6.88 MB gzip），详见第 11 节决策 2。
+
+### 批次 3 — 2026-12-03：编排层落地与 health 迁移（阶段 2-A）
+
+**范围与目标**：建立声明式入口内核（路由表 + 洋葱中间件 + `defineFunction`），并迁移最简单的 `health` 验证内核；`cloudbase` 与 `wechat` 保持不动，用产物指纹证明未受影响。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 路由表 | `packages/runtime/src/core/router.ts`：静态路径 Map + `:param` 正则预编译；404 / 405（含 `allowed` 列表）；同一「方法 + 路径」重复注册直接抛错；尾斜杠与前导斜杠归一 |
+| 中间件管道 | `core/pipeline.ts`：洋葱模型，`next()` 重入抛错；与既有 `HttpGuard` 并存（守卫在管道之前） |
+| 声明式入口 | `core/define-function.ts`：`Omit<HttpFunctionOptions, 'dispatch'>` 透传全部入口能力；`notFound` / `methodNotAllowed` 由业务声明；路由未命中不执行中间件 |
+| 包边界 | `core/` 为独立出口，不并入 `middleware` barrel——保证未迁移函数的产物逐字节不变 |
+| health 迁移 | 删除手写 path / method 判定，改为一条 `GET /health` 路由；404/405 由路由表 + 业务钩子生成 |
+| 新增测试 | `router.test.ts`（7 项）：静态匹配、405 allowed、404、动态段参数、路径归一、动态段 405、重复注册抛错；`pipeline.test.ts` 合并入同一文件（4 项）：洋葱顺序、短路、`next()` 重入、异常冒泡 |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| `typecheck` | 0 错误 |
+| 单元测试 | 15 文件 / 228 用例全通过（原 217 + 新增 11） |
+| `eslint .` | 0 错误 |
+| `check:standards` | 10 项 0 问题 |
+| 产物自检 | 3 函数 0 失败 |
+| 产物指纹 | `cloudbase`（`DD1F4D88…`）与 `wechat`（`FC5ABCB5…`）与批次 2 逐字节一致；`health` 9.5 → 11.8 KiB（含路由与管道） |
+| 运行时行为 | HTTP 冒烟三分支：`GET /health` → 200；`POST /health` → 405 `METHOD_NOT_ALLOWED` /「该路径只接受 GET」；`GET /nope` → 404 `NOT_FOUND` /「路径不存在」，与迁移前完全一致 |
+
+**未做（批次 4）**：`cloudbase` 与 `wechat` 的入口迁移。两者需要路由表先支持「前缀匹配」（`wechat` 的 `path.startsWith(ENDPOINTS.ipsPrefix)`）与「嵌套子路由」（`cloudbase` 的 devices / info / pairing 三组），这部分单独开展以控制风险。
+
+### 批次 4 — 2026-12-03：wechat 入口迁移（阶段 2-B）
+
+**范围与目标**：补齐路由表的前缀匹配能力，迁移 `wechat`（最大函数），删除手写 `dispatch` 与 `dispatchRequest` 适配层；`cloudbase` 保持不动。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 通配方法 | 路由表支持 `method: '*'`：不参与方法判定，由 handler 自行校验（保住各端点差异化的 405 文案） |
+| 通配段 | 支持末尾 `*` 段（`(.*)`），匹配剩余任意路径；非末尾通配注册即抛错 |
+| 路径语义 | **不做尾斜杠归一**：`/health` 与 `/health/` 视为不同路径，与迁移前的精确匹配一致，不放宽路由边界 |
+| 未命中钩子 | `notFound` + `methodNotAllowed` 合并为单一 `onMiss(ctx, miss)`：404/405 的形状与文案由业务完全掌控 |
+| wechat 迁移 | 5 条路由声明替代 `if/else` 分派；删除 `dispatch` 与 `dispatchRequest`；`handleIpDeletion` 走 `/v1/security/ips/*` 通配；`onMiss` 抛 `ProxyError` 复用既有错误归一 |
+| 新增测试 | `router.test.ts` 增加 4 项：通配方法、通配段（含空串/多段）、非末尾通配抛错、无 405 |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| `typecheck` / `eslint` | 0 错误 |
+| 单元测试 | 15 文件 / 232 用例全通过（原 228 + 新增 4） |
+| `check:standards` | 10 项 0 问题 |
+| 产物自检 | 3 函数 0 失败 |
+| 产物体积 | `wechat` 331.8 → 334.4 KiB（gzip 85.8 → 86.8，+1.2%）；`health` 11.8 → 11.9 KiB |
+| 产物指纹 | `cloudbase` `DD1F4D88…` 与批次 3 一致（未迁移函数零影响） |
+| 契约回归 | 228 项既有用例（含 wechat 的 404 / 405 / 401 / 413 / 动作未知）全部通过 |
+
+**未做（批次 5）**：`cloudbase` 入口。其分派含两个维度——路径（`/api/device*`、`/api/info`、`/`）与请求体 `action`（`pairingCode.issue`），且三个子路由各自是独立的 `createHttpFunction` 实例；需先决定"子路由是否合并为单一路由表"，再迁移。
+
+### 批次 5 — 2026-12-03：cloudbase 三合一（阶段 2-C）
+
+**范围与目标**：把 `cloudbase` 的三层嵌套入口（统一入口 → authHandler / infoHandler）合并为**单一路由表**，消除重复的 `createHttpFunction` 与手写分派；`wechat`、`health` 不动。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 路由合并 | 6 条设备端点 + `/info` + `/` 共 8 条路由统一注册在入口 |
+| 删除嵌套入口 | `routes/auth.ts` 的 `authHandler`、`routes/info.ts` 的 `infoHandler` 删除；改为 `deviceRoutes` 与 `handleInfo` |
+| 配对码兼容 | 根路径处理器先识别 `body.action === 'pairingCode.issue'`，否则交给云开发信息；非配对码分支不写请求日志 |
+| 方法校验顺序 | 设备端点先置 `device.auth/unknown` 再断言方法，保证 405 响应的 `action` 与迁移前一致 |
+| 日志分流 | 按 `scope.action` 前缀选择 `device-auth` / `cloudbase-info` 两个 logger；配对码分支跳过 |
+| 网关补全 | `main` 保留一层 `readHttpPath` + `withPath` 包装（Web 函数网关可能剥掉 `/cloudbase`，属形态差异而非路由职责） |
+
+**验证（固定事件基线逐条比对，迁移前 vs 迁移后）**
+
+| # | 请求 | 结果 |
+|---|---|---|
+| 1 | `POST /v1/unknown` | 404 `NOT_FOUND`「路径不存在」/ action=null |
+| 2 | `GET /cloudbase/device/auth.pair` | 405「该端点只接受 GET」/ action=`device.auth/unknown` |
+| 3 | `POST /cloudbase/device/auth.pair` | 400「配对码与设备名必须是字符串」/ action=`device.auth/pair` |
+| 4 | `GET /cloudbase/device/auth.devices` | 401「缺少或错误的会话凭据」/ action=`device.auth/devices` |
+| 5 | `GET /cloudbase/info` | 401 / action=`cloudbase/info` |
+| 6 | `GET /info` | 401 / action=`cloudbase/info` |
+| 7 | `GET /` | 401 / action=`cloudbase/info` |
+| 8 | `POST /`（action=other） | 405「该路径只接受 GET」/ action=`cloudbase/info` |
+| 9 | `POST /`（action=pairingCode.issue，凭据错误） | 401「配对码签发凭据无效」/ action=null |
+
+9 条全部与迁移前一致（状态码、错误码、文案、action、requestId 是否存在）。
+
+| 检查项 | 结果 |
+|---|---|
+| `typecheck` / `eslint` | 0 错误 |
+| 单元测试 | 15 文件 / 232 用例全通过 |
+| `check:standards` | 10 项 0 问题 |
+| 产物自检 | 3 函数 0 失败 |
+| 产物体积 | `cloudbase` 65.0 → 67.0 KiB（gzip 22.5 → 23.4，+4%），仍含路由表与管道 |
+
+**阶段 2 收尾状态**：三个云函数入口已全部改为声明式路由，`createHttpFunction` 在业务代码中不再直接出现。三份 `server.ts` 仍保留（每份 2 行），"构建期生成"属阶段 3 的 CLI 能力。
+
+### 批次 6 — 2026-12-03：`@cbf/cli` 骨架与命令（阶段 3-A）
+
+**范围与目标**：建立单一 `cbf` 入口，统一命令命名、参数、输出与退出码；先以转发既有 `scripts/` 实现为主，保证行为零差异。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 包骨架 | `packages/cli`（`type: module`、`bin: cbf`、`engines: node>=20`） |
+| 入口 | `src/index.mjs`：命令表、帮助、版本、`CliError` → 稳定退出码 |
+| lib | `args.mjs`（`--key value` / `--key=value` / `-e value`）、`context.mjs`（root / json / dryRun）、`errors.mjs`（退出码表）、`exec.mjs`（子进程封装，JSON 模式捕获输出） |
+| 流水线命令 | `build` / `verify` / `check` / `deploy`，退出码按阶段映射（`E_CONFIG` / `E_BUILD` / `E_CHECK`） |
+| 资源命令 | `env list`（只输出键名与是否填写）、`function list/add/remove`、`template`（转发） |
+| scripts 对齐 | `cloudbase/package.json` 的 `build` / `verify:bundle` / `check:standards` / `deploy` 改指向 CLI，另加 `cbf` |
+| 显式拒绝 | `deploy --dry-run` 返回 `E_USAGE`（差异比对未实现，不静默忽略） |
+| 新增测试 | `cli.test.ts`（5 项）：版本、帮助、未知命令退出码、`--json` 契约、`env list` 不含取值 |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| `cbf --version` | `0.1.0` |
+| `cbf function list` | 3 个函数，入口 / Web 入口 / 启动脚本 / README 全为「是」 |
+| `cbf env list` | 7 个键，仅显示是否填写 |
+| `cbf check` / `cbf verify` / `cbf build` | 均通过，退出码 0 |
+| `pnpm --dir cloudbase run build` | 经 CLI 执行成功 |
+| `cbf nope` / `cbf deploy --dry-run` | 退出码 2，`E_USAGE` |
+| 单元测试 | 16 文件 / 237 用例全通过（原 232 + 新增 5） |
+| `eslint` | 0 错误 |
+
+**未做（批次 7）**：`cbf dev`（自研多函数网关）、`cbf init`、`cbf types`、`cbf route`；以及把三份 `server.ts` 与 `scf_bootstrap` 改为构建期生成（依赖 `function.config.ts` 配置即代码）。
+
+### 批次 7 — 2026-12-03：配置即代码与入口文件生成（阶段 3-B）
+
+**范围与目标**：把 `timeout` / `memorySize` / `runtime` / `triggers` / `envKeys` 收敛到
+`cloudfunctions/<name>/function.config.ts`；由构建期按 `triggers` 生成 `server.js` 与 `scf_bootstrap`；
+删除三份手写入口文件、三份启动脚本与全局环境变量登记表。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 配置加载器 | 新增 `scripts/build/lib/function-config.mjs`：esbuild 转译 → `vm` 沙箱执行（禁 `require`）→ 字段校验（name 与目录一致、timeout 1–900、memory 仅 1024/2048/3072、triggers 类型、http 必带 `path`、envKeys 显式声明） |
+| 函数配置 | `cloudfunctions/{health,wechat,cloudbase}/function.config.ts`；health/wechat 声明 http 触发（`/health`、`/wechat`），cloudbase 为 event |
+| 环境变量 | 构建期由 `envKeys` 生成 `{{env.*}}` 模板，替代 `functionEnvAllowList`；未声明或未展开即中止 |
+| 入口生成 | `triggers` 含 http 时用 esbuild `stdin` 生成 `server.js`（`startHttpServer(main)`），并写入 `scf_bootstrap`（`0o755`） |
+| 删除文件 | 三份 `server.ts` + 三份 `scf_bootstrap`（共 6 个文件） |
+| tsconfig | include 由三个函数目录逐个登记改为 `cloudfunctions/**/*.ts` |
+| 门禁 | 五件套（新增 `function.config.ts`）；规则 1 复用构建期同一套校验，避免「门禁过、构建炸」 |
+| 模板 | 模板新增 `function.config.ts`；registry `files` 同步；`scaffold` 自动改写配置的 `name` 与 http `path`；过时提示（"改 tsconfig include / 登记白名单"）已修正 |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| `typecheck` / `eslint` | 0 错误 |
+| `cbf check` | 10 项 0 问题 |
+| `cbf build` | 3 函数全部完成；`cloudbaserc.json` 含 3 个函数 |
+| `cbf verify --allow-empty-env-id` | 3 函数 0 失败 |
+| 单元测试 | 16 文件 / 237 用例全通过 |
+| 生成形态 | `health` / `wechat` 有 `server.js` + `scf_bootstrap`；`cloudbase`（event）两者均无，符合配置 |
+| 产物体积 | 与批次 6 完全一致：index 67.0 / 11.9 / 334.4 KiB；server 5.5 / 87.5 KiB |
+| 产物指纹 | 三个 `index.js` 与批次 6 逐字节一致（配置化未改变业务产物） |
+| 脚手架闭环 | `cbf function add probe-http` → `cbf check` 通过 → `cbf build` 成功（event 形态无 `server.js`）→ `cbf function remove`；全程未改任何框架脚本 |
+
+**未做（批次 8）**：`cbf dev`（自研多函数网关，含路由打印与端口分配）、`cbf init`、`cbf types`、`cbf route`；
+以及把 `cbf build` / `cbf verify` / `cbf check` / `cbf deploy` 的实现从 `scripts/` 内联进 CLI。
+
+### 批次 8 — 2026-12-03：本地调试链路与配置类型（阶段 3-C）
+
+**范围与目标**：落地 `cbf dev` 多函数网关与 `cbf invoke`（Event 形态调试），并为 `function.config.ts`
+提供类型约束；本地 event 归一复用 runtime 的适配层，保证与云端同源。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 本地网关 | `cbf dev [--only <fn>] [--port <n>]`：读 `.env` 注入 → 按 `triggers` 加载 http 函数 → 单端口按前缀分发（最长前缀优先）→ 启动打印路由表；端口占用自动顺延最多 20 次 |
+| 单次调用 | `cbf invoke <fn> --event <json\|@文件>`：打包加载指定函数并调用 `main`，输出完整响应；状态码 ≥400 时退出码 1 |
+| 同源保证 | `runtime/middleware/http/server.ts` 导出 `toHttpEvent` / `writeResponse`，dev 直接复用——本地与云端的 event 形状、请求体读取、响应写回完全一致 |
+| 模块加载 | 新增 `lib/bundle.mjs`：esbuild 打包为临时 CJS 后 require（清缓存以支持重复加载）；`@cloudbase/js-sdk` 保持 external |
+| 环境注入 | 新增 `lib/env-inject.mjs`：与构建期同一份 `loadEnvFile`，已存在的环境变量不覆盖 |
+| 配置类型 | 新增 `packages/cli/src/config.ts`：`FunctionConfig` / `FunctionTrigger` + `defineFunctionConfig`（类型 + 恒等函数）；四个配置（3 函数 + 模板）已改用 |
+| 脚手架 | `scaffold` 对 `function.config.ts` 追加相对 import 深度重写（模板 → 目标目录） |
+| 忽略规则 | 根 `.gitignore` 增加 `.cbf/`（dev / invoke 的临时产物） |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| `typecheck` / `eslint` | 0 错误 |
+| `cbf check` | 10 项 0 问题 |
+| `cbf build` | 3 函数完成，体积与批次 7 完全一致（67.0 / 11.9 / 334.4 KiB） |
+| 单元测试 | 16 文件 / 237 用例全通过 |
+| `cbf dev` 冒烟 | `GET /health` → 200 `ok=true`；`GET /wechat/v1/unknown` → 404 `NOT_FOUND`（函数内）；`GET /nope` → 404 `NOT_FOUND`（网关层） |
+| 启动日志 | 打印 `.env` 注入键数、实际端口、两条 http 路由与 event 形态函数提示 |
+| `cbf invoke` | `cloudbase` + `GET /cloudbase/info` → 401 `AUTH_INVALID`，返回六字段包络与 6 项安全响应头，退出码 1 |
+
+**未做（批次 9）**：`cbf init`、`cbf types`、`cbf route`、`--watch` 热重启；
+以及把 `build` / `verify` / `check` / `deploy` 的实现从 `scripts/` 内联进 CLI。
+
+### 批次 9 — 2026-12-03：契约导出与热重载（阶段 3-D）
+
+**范围与目标**：补 `cbf types` 生成端点契约，补 `cbf dev -w` 热重载；两者都可独立验证，且不改变线上产物。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 契约导出 | `cbf types` 从各 `function.config.ts` 派生 `types/endpoints.json` 与 `types/endpoints.d.ts`；包络类型 re-export `runtime/shared/envelope`，不另写一份 |
+| 幂等 | 输出不含时间戳，二次生成逐字节一致（可入 CI 比对漂移） |
+| 类型联合 | d.ts 生成 `FunctionName` 与 `HttpRoute` 字面量联合，消费方可直接收窄 |
+| 热重载 | `cbf dev -w`：监听 `cloudfunctions/` 与 `packages/`，300ms 防抖，重建路由表并原位替换；失败保留旧路由并打印原因 |
+| 类型检查覆盖 | `tsconfig` include 增加 `packages/cli/src/**/*.ts` 与 `types/**/*.d.ts` |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| `cbf types` | 生成 3 个函数契约；d.ts 中 `FunctionName = 'cloudbase' \| 'health' \| 'wechat'`、`HttpRoute = '/health' \| '/wechat'` |
+| 幂等性 | 连续两次生成的 `endpoints.d.ts` SHA256 一致 |
+| 热重载 | 启动 `dev -w` 后 touch `health/index.ts`，5 秒内输出「已重载：2 个 http 函数 / 1 个 event 函数」 |
+| `tsc --noEmit` / `eslint` | 0 错误 |
+| `cbf check` | 10 项 0 问题 |
+| 单元测试 | 16 文件 / 239 用例全通过 |
+
+**本轮修复**：`fs.watch` 首参不接受路径数组，改为为函数目录与 `packages/` 各起一个 watcher（原实现启动即抛 `E_INTERNAL`）。
+
+**未做（批次 10）**：`cbf init`、`cbf route`；把 `build` / `verify` / `check` / `deploy` 的实现从 `scripts/` 内联进 CLI；`cbf check` 增加「types 与配置一致」的漂移检测。
+
+### 批次 10 — 2026-12-03：契约漂移门禁与构建内联（阶段 3-E）
+
+**范围与目标**：把「契约生成」与「契约校验」收敛到同一份收集逻辑，防止改配置不重跑 `cbf types`；
+把 `cbf build` 从 spawn 改为直接调用导出的 `buildAll`，少一层进程。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 契约收集 | 新增 `scripts/build/lib/function-contract.mjs`：`cbf types` 与 `cbf check` 共用同一口径 |
+| 漂移门禁 | `cbf check` 新增「契约一致」规则（10 项 → 11 项）：文本级比对 `types/endpoints.json` 与配置派生结果 |
+| 构建导出 | `build-functions.mjs` 改为 `export async function buildAll({ silent })` + main guard；直接执行脚本行为不变 |
+| CLI 内联 | `cbf build` 直接 import 并调用 `buildAll({ silent: ctx.json })`，删除一层子进程 |
+| 日志通道 | `buildAll` 与 `generateActionManifest` 接受 `log` 注入；`--json` 下进度写 stderr，stdout 只留结果对象 |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| 直接执行 `node scripts/build/build-functions.mjs` | 与改造前输出一致，3 函数构建完成 |
+| `cbf build` | 通过，`cloudbaserc.json` 含 3 个函数 |
+| `cbf build --json` | stdout 仅 `{"command":"build","ok":true,...,"data":{...}}`，无进度污染 |
+| 产物指纹 | `EADD6848…` / `8364EAE3…` / `4197A0E2…`，与批次 9 一致 |
+| `cbf check` | 11 项 0 问题 |
+| 负向验证 | 把 `health` 的 `timeout` 改为 30 而不重跑 `cbf types` → 门禁失败（1 处问题，退出码 4）；改回后恢复通过 |
+| `tsc` / `eslint` / 单测 | 0 错误 / 0 错误 / 240 用例全通过 |
+| `cbf verify` | 3 函数 0 失败 |
+
+**未做（批次 11）**：`verify` / `check` / `deploy` 内联；`cbf init`（依赖框架可发布）；`cbf route`（依赖 test 环境实测）；
+CI 中增加「`cbf types` 后 `git diff --exit-code`」作为第二道漂移防线。
+
+### 批次 11 — 2026-12-03：部署预演（阶段 3-F）
+
+**范围与目标**：让 `cbf deploy --dry-run` 真正可用（此前显式拒绝），作为防误部署的第一道闸；
+预演不做任何云端查询与上传，因此无需登录即可在本地核对命令与产物形态。
+
+**完成事项**
+
+| 项 | 结果 |
+|---|---|
+| 脚本支持 | `deploy-functions.mjs` 新增 `--dry-run`：逐函数打印 `tcb fn deploy ...`、`cwd`、产物形态，并标注「首次创建时追加 `--httpFn --path`」 |
+| 无云端依赖 | 预演分支在 `listGatewayRoutes` / `functionExists` 之前返回，不触发任何云端调用 |
+| CLI 透传 | `cbf deploy --dry-run` 先构建并自检，再把 `--dry-run` 传给脚本；终态文案区分「部署预演完成（未上传任何文件）」与「部署完成」 |
+| 凭据脱敏 | 预演中的环境 ID 只回显前 8 位（原实现打印完整值，属信息泄露） |
+
+**验证**
+
+| 检查项 | 结果 |
+|---|---|
+| `cbf deploy --dry-run` | 输出 3 条部署命令：`cloudbase`（Event）、`health` / `wechat`（Web，含首次创建提示） |
+| 登录态 | 未登录执行成功，证明预演无云端调用 |
+| 脱敏 | 网关行显示 `-e baiwanyi…`，不再输出完整 envId |
+| `tsc` / `eslint` / 单测 / `cbf check` / `cbf verify` | 0 / 0 / 240 全通过 / 11 项 0 问题 / 3 函数 0 失败 |
+
+**未做（批次 12）**：`verify` / `check` 内联（`--json` 输出改为结构化）；`cbf init`（依赖框架可发布）；
+`cbf route`（依赖 test 环境实测）；CI 中加 `cbf types && git diff --exit-code`。

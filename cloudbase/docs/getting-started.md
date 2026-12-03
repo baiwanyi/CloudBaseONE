@@ -43,7 +43,7 @@ gzip 数字只在构建日志与包自检里做体积报告，**不生成 `.js.g
 
 1. 若 `.env` 不存在，从 `.env.example` 复制生成
 2. `CLOUDBASE_MASTER_KEY` / `CLOUDBASE_MASTER_KEY_NEXT` 为空时，用 `randomBytes(32)` 自动生成
-3. `CLOUDBASE_ENV_ID` 为空时，从 VSCode 设置 `zhai.cloudbase.envId` 自动读取（工作区设置优先、用户设置兜底）
+3. `CLOUDBASE_ENV_ID` 必填；为空时构建直接失败并提示，配置只来自 `.env` 与进程环境，不从任何宿主设置自动读取
 4. 旧 `.env` 缺少模板新增的键时自动补齐（用模板默认值）；模板已移除的键只提示、不自动删除
 5. `CLOUDBASE_APIKEY` **不会自动生成**：需在控制台创建 `api_key` 类型（`role=service_role`）的服务端
    API Key 后手工填入。它会被注入为函数环境变量，是云函数访问数据库的唯一凭据——平台不向函数
@@ -76,6 +76,6 @@ gzip 数字只在构建日志与包自检里做体积报告，**不生成 `.js.g
   手工改动会在下次 `build` 时被覆盖。`envVariables` 中若残留 `{{env.*}}` 模板，构建直接失败。
   根配置只含函数清单与 `handler`（固定 `index.main`），**不写 `envVariables`**——环境变量由
   `dist/<函数名>/cloudbaserc.json`（构建期展开、不入版本库）提供，避免真实主密钥进入版本库
-- 新增函数须在 `scripts/build/build-functions.mjs` 的 `functionEnvAllowList` 登记环境变量白名单
+- 新增函数在 `function.config.ts` 的 `envKeys` 声明环境变量白名单，无需修改构建脚本或 tsconfig
   （无环境变量的函数填 `[]`），否则构建失败；部署清单自动同步
 - 源码 `cloudfunctions/*/src` 不进入部署包

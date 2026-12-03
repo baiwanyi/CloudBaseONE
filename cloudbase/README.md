@@ -39,11 +39,11 @@ node cloudbase/scripts/build/verify-bundle.mjs --allow-empty-env-id
 
 ## 关键约束
 
-- **分层**：`middleware/` 只做 HTTP 传输，`shared/` 只做跨函数契约，业务规则与配置解析留在
-  `cloudfunctions/<函数名>/lib/`；`middleware` 与 `shared` 不得反向 import 函数，函数之间不得相互引用。
+- **分层**：`packages/runtime/src/middleware/` 只做 HTTP 传输，`packages/runtime/src/shared/` 只做跨函数契约，业务规则与配置解析留在
+  `cloudfunctions/<函数名>/lib/`；`packages/runtime/src/middleware` 与 `packages/runtime/src/shared` 不得反向 import 函数，函数之间不得相互引用。
 - **配置收口**：`process.env` 只能在 `cloudfunctions/<函数名>/lib/config.ts` 读取；必填项缺失返回
   `CONFIG_MISSING`，不以默认值兜底。
-- **响应包络**：一律六字段 `ok / requestId / action / data / error / meta`，经 `shared/envelope` 构造，
+- **响应包络**：一律六字段 `ok / requestId / action / data / error / meta`，经 `packages/runtime/src/shared/envelope` 构造，
   禁止手写响应对象。
 - **错误归一**：解析层 `HttpInputError`、业务层自有错误类型、未识别异常统一 `INTERNAL_ERROR`；
   文案中文，不返回堆栈、上游英文 `errmsg`、密钥或环境 ID。
@@ -57,10 +57,14 @@ node cloudbase/scripts/build/verify-bundle.mjs --allow-empty-env-id
 
 ```
 cloudbase/
-├── cloudfunctions/        # wechat（公众号业务）/ cloudbase（统一入口：设备鉴权 + 配对码签发 + 云开发信息）/ health（健康检查）
+├── cloudfunctions/        # wechat / cloudbase / health；每个目录五件套（含 function.config.ts，声明部署参数与 envKeys）
+├── packages/runtime/src/  # 可复用运行时包（构建时内联进各函数）
+│   ├── core/              #   编排层：路由表、中间件管道、defineFunction
+│   ├── middleware/        #   共享 HTTP 中间件：事件归一、响应出口、守卫链、安全原语、缓存
+│   └── shared/            #   六字段包络、错误归一、结构化日志、契约版本、通用环境探针
+├── packages/wechat-auth/  # 微信公众号业务共享包：设备鉴权域 + 动作数量快照
+├── packages/cli/          # 云函数命令行（cbf）：build / verify / check / deploy / function
 ├── skills/cloudfunctions/ # 云函数模板技能：SKILL.md + templates/
-├── shared/                # 六字段包络、错误归一、结构化日志、契约版本
-├── middleware/            # 共享 HTTP 中间件（构建时内联进各函数）
 ├── sdk/                   # CloudBase SDK 封装（生产仅用 core + database，其余为未接线预留）
 ├── scripts/               # 脚本按功能分组：
 │   ├── build/             #   .env 准备、esbuild 打包、产物自检（内部模块在 build/lib/）

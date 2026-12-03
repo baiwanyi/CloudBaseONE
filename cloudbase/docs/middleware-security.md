@@ -1,16 +1,16 @@
 # 中间件安全设计（HTTP 层通用能力）
 
 > **依据**：仓库根 `docs/plan/微信公众号 API 云开发服务器安全清单.md`（13 章 + 22 项自检表）、`docs/plan/微信公众号 API 云开发服务器实施方案.md`。
-> **范围判定**：只把「所有云函数都需要、且不感知业务语义」的安全能力放进 `cloudbase/middleware`。签名、会话、授权、密钥、配额、IP 策略、熔断、幂等、Token、上传魔数、审计与隐私政策属于业务层，留在各云函数的 `lib/`，不得下沉。
+> **范围判定**：只把「所有云函数都需要、且不感知业务语义」的安全能力放进 `cloudbase/packages/runtime/src/middleware`。签名、会话、授权、密钥、配额、IP 策略、熔断、幂等、Token、上传魔数、审计与隐私政策属于业务层，留在各云函数的 `lib/`，不得下沉。
 > **状态口径**：已完成 = 代码已落地且可由单测/集成测试覆盖；未完成 = 清单有要求但代码尚未实现或实现未闭环；不下沉 = 清单有要求但归属业务/部署层。
 
 ## 1. 分层边界
 
 | 层 | 安全职责 | 归属 |
 |---|---|---|
-| HTTP 中间件层 | 事件归一、头/路径/查询串净化、请求体计量与 JSON 形状限制、来源 IP 取值、请求方法校验、认证头语法解析、统一响应出口与安全响应头、守卫链、路由匹配 | `cloudbase/middleware` |
-| 安全原语层 | 摘要 / HMAC / 常量时间比较 / 随机标识 / 规范化 JSON、日志文本脱敏、实例滑动窗口计数、副作用失败降级 | `cloudbase/middleware/security` |
-| 通用基础设施层 | 实例内 TTL 缓存（有效期判定、stale 兜底、主动失效、容量淘汰） | `cloudbase/middleware/cache` |
+| HTTP 中间件层 | 事件归一、头/路径/查询串净化、请求体计量与 JSON 形状限制、来源 IP 取值、请求方法校验、认证头语法解析、统一响应出口与安全响应头、守卫链、路由匹配 | `cloudbase/packages/runtime/src/middleware` |
+| 安全原语层 | 摘要 / HMAC / 常量时间比较 / 随机标识 / 规范化 JSON、日志文本脱敏、实例滑动窗口计数、副作用失败降级 | `cloudbase/packages/runtime/src/middleware/security` |
+| 通用基础设施层 | 实例内 TTL 缓存（有效期判定、stale 兜底、主动失效、容量淘汰） | `cloudbase/packages/runtime/src/middleware/cache` |
 | 业务鉴权层 | 签名协议与时间窗、会话校验、授权、失败锁定、nonce、配对 | `wechat/lib/authentication.ts`、`session.ts` |
 | 业务准入层 | 令牌桶、日配额、幂等、IP 两阶段封禁、熔断 | `wechat/lib/admission.ts`、`ipPolicy.ts`、`circuit.ts` |
 | 业务转发层 | 动作表、Token 抢权、送达判定、上传魔数、错误归一 | `wechat/lib/actionRegistry.ts`、`accessToken.ts`、`forward.ts`、`errors.ts` |
@@ -87,7 +87,7 @@
 
 ## 5. 维护约定
 
-1. 新增中间件安全能力时，必须同步更新本节第 2 / 3 小节的状态表，并在 [`../middleware/README.md`](../middleware/README.md) 的「可选能力」表登记选项。
+1. 新增中间件安全能力时，必须同步更新本节第 2 / 3 小节的状态表，并在 [`../packages/runtime/src/middleware/README.md`](../packages/runtime/src/middleware/README.md) 的「可选能力」表登记选项。
 2. 任何下沉能力不得引入第三方运行时依赖；不得读取环境变量；不得反向 import 云函数代码。
 3. 对应自检项（S-3 / S-4 / S-5 / S-9 / S-17 / S-20）与安全原语、脱敏、窗口计数、TTL 缓存、副作用降级的测试散布在 `__tests__/cloudbase/` 的 unit 与 integration 用例中（如 `signature.test.ts`、`middleware-security.test.ts`、`ip-guard.test.ts`），逐项列出通过/失败，不用汇总代替。
 4. 门禁由根 `pnpm run verify`（typecheck + lint + test + `pnpm audit`）与云函数 `pnpm run audit` 承载，当前需本地人工执行（仓库未接入 CI）；覆盖率阈值与合并方式见 [`operations.md`](./operations.md) 的「覆盖率门禁」。

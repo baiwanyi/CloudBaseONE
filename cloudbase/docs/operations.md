@@ -59,7 +59,7 @@ node cloudbase/scripts/build/verify-bundle.mjs --allow-empty-env-id
 BOM 会让解析直接抛错，死链则说明沿用了旧产物布局。
 
 「`process.env` 只能出现在 `lib/config.ts`」另由 ESLint 的 `no-restricted-syntax` 在编辑器与 CI 双重拦截
-（`cloudfunctions/**` 与 `middleware/**` 生效；`sdk/` 的 `NODE_ENV` 判定与 `scripts/` 运维脚本为既定例外）。
+（`cloudfunctions/**` 与 `packages/runtime/src/middleware/**` 生效；`sdk/` 的 `NODE_ENV` 判定与 `scripts/` 运维脚本为既定例外）。
 
 ## 测试
 

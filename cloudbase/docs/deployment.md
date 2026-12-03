@@ -77,8 +77,8 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 按函数裁剪：`wechat` 注入公众号业务所需变量；`health` 只注入它实际读取的主密钥与其轮换值；
 `cloudbase` 注入设备鉴权与云开发信息共用的地域、环境 ID、数据库 API Key 与主密钥；
 管理 API 临时凭据由宿主经 CLI 登录态现取现传，不写入函数配置。
-签名窗口 `CLOUDBASE_SIGNATURE_WINDOW` 不注入，由 `shared/config-probe` 使用代码默认值。
-白名单在 `scripts/build/build-functions.mjs` 的 `functionEnvAllowList`，新增函数或读取项必须显式登记，否则构建失败。
+签名窗口 `CLOUDBASE_SIGNATURE_WINDOW` 不注入，由 `cloudfunctions/health/lib/config.ts` 使用代码默认值。
+白名单在各函数 `function.config.ts` 的 `envKeys`，新增函数或读取项必须显式登记，否则构建失败。
 
 ## 4. 云函数配置
 
@@ -93,16 +93,17 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 
 ## 5. 运行形态与 HTTP 访问
 
-新增函数按产物是否含 `scf_bootstrap` 判定形态：不含 → Event（`tcb fn invoke` 或 SDK `callFunction` 调用）；
-含 → HTTP（Web 函数，需要 URL 直连）。两种形态共用同一份业务代码，差异只在入口：
+函数形态由 `function.config.ts` 的 `triggers` 决定：声明 http 触发 → 构建期生成 `server.js` 与 `scf_bootstrap`
+（HTTP/Web 函数，可 URL 直连）；否则为 Event 形态（`tcb fn invoke` 或 SDK `callFunction` 调用）。
+两种形态共用同一份业务代码，差异只在入口：
 
 | 函数 | 形态 | 入口 | 说明 |
 |------|------|------|------|
 | `health` | HTTP（Web 函数） | `server.js` + `scf_bootstrap` | 无数据库依赖，经 `https://<env>.service.tcloudbase.com/health` 直连，已实测 `200` |
 | `wechat` | HTTP（Web 函数） | `server.js` + `scf_bootstrap` | 经 `https://<env>.service.tcloudbase.com/wechat` 直连，只承载公众号业务端点 |
-| `cloudbase` | HTTP（Web 函数） | `server.js` + `scf_bootstrap` | 经 `/cloudbase` 路由承载全部 HTTP API：`/cloudbase/device/auth.*` 设备鉴权、`GET /cloudbase/info` 用量查询；配对码签发由 CLI 登录态经根路径 POST body 提交 `action=pairingCode.issue`，不对外暴露独立路径 |
+| `cloudbase` | Event（统一函数） | 无 `server.js`，对外路由由网关声明 | 经 `/cloudbase` 路由承载全部 HTTP API：`/cloudbase/device/auth.*` 设备鉴权、`GET /cloudbase/info` 用量查询；配对码签发由 CLI 登录态经根路径 POST body 提交 `action=pairingCode.issue`，不对外暴露独立路径 |
 
-构建时若函数目录存在 `server.ts`，会额外产出 `server.js` 并强制要求 `scf_bootstrap`；
+构建时若 `function.config.ts` 声明了 http 触发，会自动产出 `server.js` 并生成 `scf_bootstrap`；
 部署脚本按「产物含 `scf_bootstrap`」判定 Web 形态。`--httpFn` 只在函数首次创建时传（形态创建后锁定），
 `--path` 只在路由未占用时传，两者独立判定：函数被删但路由残留时不会因重复建路径而失败。
 
@@ -111,7 +112,7 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 缺失则补建、类型漂移则校正，避免按事件模式转发的隐患。路由版本接受 `$LATEST` 或平台默认（`$DEFAULT`）：
 `routes edit` 无法补写原本缺失的版本字段，单版本函数两者等价。
 
-函数目录的 `server.ts` 复用 `index.ts` 的 `main`，Web 入口与 `fn invoke` 的事件入口共用同一份业务逻辑；
+构建期生成的 Web 入口复用 `index.ts` 的 `main`，Web 入口与 `fn invoke` 的事件入口共用同一份业务逻辑；
 配对码签发只由 CLI 登录态保护。旧的 `/device-auth`、`/cloudbase-info` 路由不再由脚本接管，
 需按第 6 节手工删除。首次上线需删除云端旧的 `device-auth`、`cloudbase-info`、`pairing-code-issuer`
 三个函数，否则它们仍占用配置与日志资源。
