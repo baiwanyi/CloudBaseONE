@@ -13,6 +13,10 @@ export interface EnvelopeMeta {
     readonly tokenRefreshed?: boolean
     readonly replayed?: boolean
     readonly binary?: boolean
+    /** 上游失败分类：链式代理据此写回熔断状态 */
+    readonly upstreamKind?: string
+    /** 上游微信错误码：链式代理据此判定熔断档位 */
+    readonly upstreamErrcode?: number | null
 }
 
 /** 包络的 error 子结构：errcode 为 null 表示网络层失败 */

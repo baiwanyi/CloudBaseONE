@@ -1,6 +1,6 @@
 # 云函数中间件（cloudbase/packages/runtime/src/middleware）
 
-云函数共享源码层：顶层提供 HTTP 传输能力（事件归一、请求解析、统一响应、来源 IP、前置守卫链、入口编排）与通用安全原语（摘要 / HMAC / 常量时间比较 / 随机标识 / 日志脱敏 / 实例滑动窗口计数 / TTL 缓存 / 副作用安全执行 / 认证头解析 / 请求方法校验）；子目录 `device/` 承载共享设备鉴权域（配对、会话、验签、授权）。业务函数直接 import 复用，不得各自再实现一份主流程或安全工具。
+云函数共享源码层：顶层提供 HTTP 传输能力（事件归一、请求解析、统一响应、来源 IP、前置守卫链、入口编排）与通用安全原语（摘要 / HMAC / 常量时间比较 / 随机标识 / 日志脱敏 / 实例滑动窗口计数 / 实例锁定表 / TTL 缓存 / 副作用安全执行 / 认证头解析 / 请求方法校验）；`security/` 提供 IP 闸门、持久化日志与锁定表工厂，把两阶段封禁、批量落库、窗口计数等横切机制收口，业务侧只注入阈值、集合、错误与文案；子目录 `device/` 承载共享设备鉴权域（配对、会话、验签、授权）。业务函数直接 import 复用，不得各自再实现一份主流程或安全工具。
 
 本目录是**源码模块**，不是独立部署的云函数：`scripts/build/build-functions.mjs` 用 esbuild 打包时会把相对路径 import 的中间件一并内联进 `dist/<函数名>/index.js`，部署包形态不变。
 
@@ -32,6 +32,9 @@ middleware/
 └── security/
     ├── crypto.ts          # sha256Hex / hmacSha256Hex / isEqualDigest / randomHex / canonicalJson 等原语
     ├── fail-safe.ts       # runSideEffectSafely / runSideEffectDetached：可跳过副作用的失败降级
+    ├── ip-guard.ts        # createIpGuard：两阶段闸门、阶梯封禁与名单 CRUD，存储/错误/阈值由业务注入
+    ├── lockout.ts         # createLockoutTable：不落库的实例锁定表，容量淘汰复用 bounded-table
+    ├── persistent-logger.ts # createPersistentLogger：批量入队、脱敏、TTL 与失败降级，writer 由业务注入
     ├── sanitize.ts        # sanitizeText：日志文本控制字符剔除与截断
     └── window-counter.ts  # createWindowCounter：实例内滑动窗口计数 + 容量上限淘汰
 ```
@@ -114,7 +117,7 @@ export const main = createHttpFunction<Scope, MyPayload>({
 
 ### 部署约定
 
-- 集合名沿用 `wx_clients`、`wx_pairings`、`wx_sessions`、`wx_nonces`，不引入数据迁移。
+- 共用设备鉴权集合来自公共设置 `SHARED_COLLECTIONS`（`cb_*`），公众号专属集合使用 `wx_*`。
 - 对外端点由统一 `cloudbase` 云函数承载：`/cloudbase/device/auth.*`，公众号函数不再暴露鉴权端点。
 - 错误码沿用 `AUTH_INVALID` / `AUTH_REVOKED` / `AUTH_FORBIDDEN` / `RATE_LIMITED` 等平台统一值。
 

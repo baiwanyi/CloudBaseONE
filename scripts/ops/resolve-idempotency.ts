@@ -1,6 +1,6 @@
 /**
  * 处置超时的幂等占位：人工到公众号后台核对后，把停在 `pending` 的记录改为 `failed` 或 `done`。
- * 复用约定：直接读 `wx_idempotency`（主键已是 sha256 摘要），与 guard 的三状态语义保持一致。
+ * 复用约定：直接读 `cb_wechat_idempotency`（主键已是 sha256 摘要），与 guard 的三状态语义保持一致。
  * 关键约束：**不要**直接删记录后让客户端重发——首次执行可能其实已成功，删记录会绕过去重；
  * 改 `failed` 表示确认未产生实体（允许同键重跑），改 `done` 表示确认已成功（作废该键后续请求）。
  * 运行方式：`pnpm --dir cloudbase exec tsx scripts/ops/resolve-idempotency.ts <记录ID> --as failed|done [--result media_id=xxx]`

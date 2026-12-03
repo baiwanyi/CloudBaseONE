@@ -6,7 +6,7 @@
  * 动作授权默认拒绝，裸 `*` 视为非法配置。
  */
 import { hasIllegalWildcard, isAccountAllowed, isActionAllowed } from './authorization'
-import { DEVICE_AUTH_COLLECTIONS, LOCK_DURATION_MS } from './constants'
+import { LOCK_DURATION_MS } from './constants'
 import { authForbidden, authInvalid, rateLimited } from './errors'
 import { createSignatureLockout, resetSignatureLockout } from './lockout'
 import { SIGNATURE_MESSAGES, SESSION_MESSAGES } from './messages'
@@ -99,7 +99,7 @@ export function createDeviceAuthVerification(
             assertClientUsable(client, null, null)
             if (lockout.isLocked(key)) throw rateLimited(Math.ceil(LOCK_DURATION_MS / 1000), SIGNATURE_MESSAGES.signatureLocked)
             const expireAt = Date.now() + 2 * config.signatureWindowSeconds * 1000 + 60_000
-            const isNonceFresh = await store.insertDoc(DEVICE_AUTH_COLLECTIONS.nonces, `${clientId}:${nonce}`, {
+            const isNonceFresh = await store.insertDoc(config.collections.nonces, `${clientId}:${nonce}`, {
                 clientId,
                 nonce,
                 createdAt: Date.now(),
@@ -125,7 +125,7 @@ export function createDeviceAuthVerification(
             const { sessionToken, action, account } = input
             if (sessionToken.length === 0) throw authInvalid(SESSION_MESSAGES.tokenMissing)
             const sessionId = sha256Hex(sessionToken)
-            const rawSession = await store.getDoc(DEVICE_AUTH_COLLECTIONS.sessions, sessionId)
+            const rawSession = await store.getDoc(config.collections.sessions, sessionId)
             if (rawSession === null) throw authInvalid(SESSION_MESSAGES.invalid)
             const sessionClientId = rawSession['clientId']
             const sessionStatus = rawSession['status']

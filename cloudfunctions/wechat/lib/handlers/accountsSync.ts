@@ -3,7 +3,7 @@
  * 复用约定：会话校验与 owner 之外的角色策略由 sessionGuard 承担，账号记录读写走 repository，
  * 响应统一由 requestScope 的 okResult 构造；文案字段只做类型与长度收窄，不做业务枚举校验。
  * 关键约束：只有平台已登记且启用的账号才允许同步；profile 只写业务元数据，
- * secretCipher 始终留在 wx_accounts，任何字段都不得回传密钥。
+ * secretCipher 始终留在 cb_wechat_accounts，任何字段都不得回传密钥。
  */
 import type { ProxyResponse } from '../../types'
 import type { RequestScope } from '../requestScope'

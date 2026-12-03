@@ -4,11 +4,11 @@
  * 供生命周期服务与验签层共同委托，不读取环境变量、不引用任何云函数。
  * 关键约束：旧 refreshToken 重用一律按泄露处理并吊销该设备全部会话；活跃会话分页上限 20 页防死循环。
  */
-import { DEVICE_AUTH_COLLECTIONS, MAX_SESSIONS_PER_DEVICE, REFRESH_TTL_SECONDS, SESSION_TTL_SECONDS, TOUCH_INTERVAL_MS } from './constants'
+import { MAX_SESSIONS_PER_DEVICE, REFRESH_TTL_SECONDS, SESSION_TTL_SECONDS, TOUCH_INTERVAL_MS } from './constants'
 import { createToken, sha256Hex } from './crypto'
 import { DeviceAuthError, authInvalid } from './errors'
 import { LIFECYCLE_MESSAGES } from './messages'
-import type { DeviceAuthStore, SessionGrant } from './types'
+import type { DeviceAuthCollections, DeviceAuthStore, SessionGrant } from './types'
 import { runSideEffectSafely } from '../../runtime/src/middleware'
 
 /** 会话管理能力：签名与生命周期服务共同委托的会话簇 */
@@ -22,7 +22,7 @@ export interface SessionManager {
 }
 
 /** 创建会话管理服务 */
-export function createSessionManager(store: DeviceAuthStore): SessionManager {
+export function createSessionManager(collections: DeviceAuthCollections, store: DeviceAuthStore): SessionManager {
     function buildSessionDocs(clientId: string, deviceId: string, ua: string): { session: Record<string, unknown>; grant: SessionGrant } {
         const sessionToken = createToken()
         const refreshToken = createToken()
@@ -51,7 +51,7 @@ export function createSessionManager(store: DeviceAuthStore): SessionManager {
     }
 
     async function writeSession(session: Record<string, unknown>): Promise<void> {
-        await store.setDoc(DEVICE_AUTH_COLLECTIONS.sessions, session['_id'] as string, {
+        await store.setDoc(collections.sessions, session['_id'] as string, {
             clientId: session['clientId'],
             deviceId: session['deviceId'],
             status: session['status'],
@@ -67,13 +67,13 @@ export function createSessionManager(store: DeviceAuthStore): SessionManager {
 
     async function touchClient(clientId: string): Promise<void> {
         await runSideEffectSafely(LIFECYCLE_MESSAGES.touchClient, async () => {
-            await store.updateDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId, { lastSeenAt: Date.now() })
+            await store.updateDoc(collections.clients, clientId, { lastSeenAt: Date.now() })
         })
     }
 
     async function revokeAllSessions(clientId: string): Promise<void> {
         await store.updateWhere(
-            DEVICE_AUTH_COLLECTIONS.sessions,
+            collections.sessions,
             { clientId, status: 'active' },
             { status: 'revoked' },
         )
@@ -84,7 +84,7 @@ export function createSessionManager(store: DeviceAuthStore): SessionManager {
         const rows: Record<string, unknown>[] = []
         for (let skip = 0; skip < 2000; skip += 100) {
             const page = await store.queryDocs(
-                DEVICE_AUTH_COLLECTIONS.sessions,
+                collections.sessions,
                 { clientId, status: 'active' },
                 { limit: 100, skip, orderByField: 'lastSeenAt', orderDirection: direction },
             )
@@ -101,7 +101,7 @@ export function createSessionManager(store: DeviceAuthStore): SessionManager {
             for (const row of existing.slice(0, overflows)) {
                 const id = row['_id']
                 if (typeof id === 'string') {
-                    await store.updateDoc(DEVICE_AUTH_COLLECTIONS.sessions, id, { status: 'revoked' })
+                    await store.updateDoc(collections.sessions, id, { status: 'revoked' })
                 }
             }
         }
@@ -115,7 +115,7 @@ export function createSessionManager(store: DeviceAuthStore): SessionManager {
                 const id = row['_id']
                 if (typeof id === 'string') {
                     await store.updateWhere(
-                        DEVICE_AUTH_COLLECTIONS.sessions,
+                        collections.sessions,
                         { _id: id, status: 'active' },
                         { status: 'revoked' },
                     )
@@ -129,7 +129,7 @@ export function createSessionManager(store: DeviceAuthStore): SessionManager {
     async function refreshSession(refreshToken: string, ua: string): Promise<SessionGrant> {
         const refreshHash = sha256Hex(refreshToken)
         const rows = await store.queryDocs(
-            DEVICE_AUTH_COLLECTIONS.sessions,
+            collections.sessions,
             { refreshHash },
             { limit: 1, orderByField: 'createdAt', orderDirection: 'desc' },
         )
@@ -151,7 +151,7 @@ export function createSessionManager(store: DeviceAuthStore): SessionManager {
             throw authInvalid(LIFECYCLE_MESSAGES.refreshExpired)
         }
         const isRotated = await store.updateWhere(
-            DEVICE_AUTH_COLLECTIONS.sessions,
+            collections.sessions,
             { _id: sessionId, status: 'active' },
             { status: 'revoked' },
         )
@@ -166,13 +166,13 @@ export function createSessionManager(store: DeviceAuthStore): SessionManager {
     }
 
     async function revokeSession(sessionId: string): Promise<void> {
-        await store.updateDoc(DEVICE_AUTH_COLLECTIONS.sessions, sessionId, { status: 'revoked' })
+        await store.updateDoc(collections.sessions, sessionId, { status: 'revoked' })
     }
 
     async function touchSession(sessionId: string, lastSeenAt: number): Promise<void> {
         if (Date.now() - lastSeenAt < TOUCH_INTERVAL_MS) return
         await runSideEffectSafely(LIFECYCLE_MESSAGES.touchSession, async () => {
-            await store.updateDoc(DEVICE_AUTH_COLLECTIONS.sessions, sessionId, { lastSeenAt: Date.now() })
+            await store.updateDoc(collections.sessions, sessionId, { lastSeenAt: Date.now() })
         })
     }
 

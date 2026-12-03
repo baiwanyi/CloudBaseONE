@@ -1,17 +1,9 @@
 /**
- * 设备鉴权域静态常量：集合名映射、令牌有效期、签名窗口阈值与授权默认项。
- * 复用约定：集合名通过语义键映射旧集合，调用方只见设备鉴权语义，不感知公众号命名；
+ * 设备鉴权域静态常量：令牌有效期、签名窗口阈值与授权默认项。
+ * 复用约定：集合名由调用方按所属函数注入，本域不持有具体集合名；
  * 所有数值沿用现网行为，避免在抽离阶段改变鉴权语义。
  * 关键约束：本文件只放编译期常量，不持有进程内缓存、窗口计数器或运行时状态。
  */
-
-/** 设备鉴权集合映射：值保持旧集合名以兼容现网数据 */
-export const DEVICE_AUTH_COLLECTIONS = {
-    clients: 'wx_clients',
-    pairings: 'wx_pairings',
-    sessions: 'wx_sessions',
-    nonces: 'wx_nonces',
-} as const
 
 /** 新配对设备默认动作：公众号动作由调用方追加，设备鉴权本身不认识具体业务动作 */
 export const DEFAULT_DEVICE_ACTIONS = ['cloudbase.*'] as const

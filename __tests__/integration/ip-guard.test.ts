@@ -6,18 +6,14 @@
  */
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { applyTestConfig, cleanupTracked, hasTestEnv, resetRuntimeState, trackForCleanup } from './harness'
-import type { HttpEvent } from '../../packages/runtime/src/middleware'
 import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
-import {
-    addNameEntry,
-    guardAfterAuthFailure,
-    guardBeforeAuth,
-    hashIp,
-    listNameEntries,
-    resolveClientIp,
-} from '../../cloudfunctions/wechat/lib/ipPolicy'
+import { addNameEntry, guardAfterAuthFailure, hashIp, ipGuard, listNameEntries } from '../../cloudfunctions/wechat/lib/ipPolicy'
 import { setDoc } from '../../cloudfunctions/wechat/lib/repository'
-import { normalizeIp } from '../../packages/runtime/src/middleware'
+import {
+    type HttpEvent,
+    normalizeIp,
+    resolveClientIp,
+} from '../../packages/runtime/src/middleware'
 
 describe.skipIf(!hasTestEnv)('IP 两阶段闸门', () => {
     beforeEach(() => {
@@ -53,18 +49,18 @@ describe.skipIf(!hasTestEnv)('IP 两阶段闸门', () => {
     it('未携带凭据的请求超频触发软封（429）', async () => {
         const ip = '203.0.113.10'
         for (let index = 0; index < 60; index += 1) {
-            await guardBeforeAuth(ip, false)
+            await ipGuard.guardBeforeAuth(ip, false)
         }
-        await expect(guardBeforeAuth(ip, false)).rejects.toMatchObject({ code: 'RATE_LIMITED' })
+        await expect(ipGuard.guardBeforeAuth(ip, false)).rejects.toMatchObject({ code: 'RATE_LIMITED' })
         trackForCleanup(COLLECTIONS.ipGuard, hashIp(ip))
     })
 
     it('携带凭据的请求不受软封计数影响', async () => {
         const ip = '203.0.113.11'
         for (let index = 0; index < 200; index += 1) {
-            await guardBeforeAuth(ip, true)
+            await ipGuard.guardBeforeAuth(ip, true)
         }
-        await expect(guardBeforeAuth(ip, true)).resolves.toBeUndefined()
+        await expect(ipGuard.guardBeforeAuth(ip, true)).resolves.toBeUndefined()
     })
 
     it('签名失败累计超过阈值触发硬封（403 IP_BLOCKED）', async () => {
@@ -81,10 +77,10 @@ describe.skipIf(!hasTestEnv)('IP 两阶段闸门', () => {
         await addNameEntry(ip, 'allow', null, '运维逃生通道')
         trackForCleanup(COLLECTIONS.ipGuard, hashIp(ip))
         for (let index = 0; index < 100; index += 1) {
-            await guardBeforeAuth(ip, false)
+            await ipGuard.guardBeforeAuth(ip, false)
             await guardAfterAuthFailure(ip, 'signature')
         }
-        await expect(guardBeforeAuth(ip, false)).resolves.toBeUndefined()
+        await expect(ipGuard.guardBeforeAuth(ip, false)).resolves.toBeUndefined()
     })
 })
 

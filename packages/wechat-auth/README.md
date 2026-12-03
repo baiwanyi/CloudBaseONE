@@ -28,4 +28,4 @@ import { createDeviceAuthLifecycle, createDeviceAuthVerification } from '../../p
 import { ACTION_COUNT } from '../../packages/wechat-auth/src/action-manifest'
 ```
 
-后续若出现第二个消费方，再把 `DEVICE_AUTH_COLLECTIONS` 提升为可注入配置；当前保持单一默认值，避免过早抽象。
+集合名通过 `DeviceAuthConfig.collections` 由调用方注入，域内不持有具体集合名；cloudbase 与公众号函数各自使用隔离的集合。

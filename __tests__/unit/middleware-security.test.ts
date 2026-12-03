@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
     assertMethodAllowed,
     createBodySizeGuard,
+    createIpGuardHttpGuard,
     createTtlCache,
     createWindowCounter,
     extractBearerToken,
@@ -43,6 +44,47 @@ function fakeRequest(contentLength: string | undefined, bodyBytes: number): Clou
         clientIp: null,
     }
 }
+
+describe('IP 入口守卫工厂', () => {
+    it('从作用域取来源 IP，并按注入的凭据判定调用闸门', async () => {
+        const guardBeforeAuth = vi.fn().mockResolvedValue(undefined)
+        const hasCredential = vi.fn().mockReturnValue(true)
+        const noop = vi.fn()
+        const stubGuard = {
+            hashIp: vi.fn(),
+            isAllowListed: vi.fn(),
+            guardBeforeAuth,
+            guardAfterAuthFailure: vi.fn(),
+            addNameEntry: vi.fn(),
+            removeNameEntry: vi.fn(),
+            listNameEntries: vi.fn(),
+            invalidateNameCache: noop,
+            reset: noop,
+        }
+        const scope: {
+            readonly requestId: string
+            readonly startedAt: number
+            readonly clientIp: string | null
+            readonly bodyBytes: number
+            readonly bodyDigest: string
+        } = {
+            requestId: 'test',
+            startedAt: 0,
+            clientIp: '9.9.9.9',
+            bodyBytes: 0,
+            bodyDigest: '',
+        }
+        const guard = createIpGuardHttpGuard<typeof scope>({
+            guard: stubGuard,
+            hasCredential,
+        })
+        const request = fakeRequest(undefined, 0)
+
+        await guard(request, scope)
+        expect(guardBeforeAuth).toHaveBeenCalledWith('9.9.9.9', true)
+        expect(hasCredential).toHaveBeenCalledWith(request)
+    })
+})
 
 describe('CORS 来源白名单', () => {
     it('白名单内来源返回精确 Allow-Origin 与 Vary', () => {

@@ -1,6 +1,6 @@
 /**
  * 熔断集成测试：状态落库、到期半开、探测权 CAS 唯一性。
- * 复用约定：熔断状态写在 `wx_circuits`，多实例共享；用例直接改 until 模拟「到期」。
+ * 复用约定：熔断状态写在 `cb_wechat_circuits`，多实例共享；用例直接改 until 模拟「到期」。
  * 关键约束：到期后只允许 1 个探测请求通过，其余继续 503，避免恢复瞬间被积压请求打垮。
  */
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'

@@ -46,5 +46,63 @@ export {
     randomHex,
     sha256Hex,
 } from './security/crypto'
+export {
+    createIpGuard,
+    createIpGuardHttpGuard,
+    type IpFailureKind,
+    type IpGuard,
+    type IpGuardHttpGuardOptions,
+    type IpGuardErrorFactory,
+    type IpGuardOptions,
+    type IpGuardReasons,
+    type IpGuardThresholds,
+    type IpListDescriptor,
+    type IpListLevel,
+    type IpListStore,
+    type IpQueryOptions,
+} from './security/ip-guard'
+export {
+    issueInternalTicket,
+    verifyInternalTicket,
+    type InternalTicket,
+    type InternalTicketClaims,
+    type InternalTicketOptions,
+    type TicketVerification,
+} from './security/internal-ticket'
+export { createLockoutTable, type LockoutTable, type LockoutTableOptions } from './security/lockout'
+export {
+    createIdempotencyManager,
+    type ClaimOutcome,
+    type IdempotencyManager,
+    type IdempotencyOptions,
+    type IdempotencyStatus,
+    type IdempotencyStore,
+} from './security/idempotency'
+export {
+    createCircuitBreaker,
+    type CircuitBreaker,
+    type CircuitBreakerOptions,
+    type CircuitFailureKind,
+    type CircuitRecord,
+    type CircuitStore,
+} from './security/circuit-breaker'
+export {
+    createQuotaManager,
+    type QuotaManager,
+    type QuotaOptions,
+    type QuotaStore,
+    type QuotaTier,
+} from './security/quota'
+export { createRateLimiter, type RateLimiter, type RateLimiterOptions } from './security/rate-limiter'
+export {
+    createPersistentLogger,
+    type EventLogInput,
+    type LogEventType,
+    type LogInput,
+    type LogWriter,
+    type PersistentLogRecord,
+    type PersistentLogger,
+    type PersistentLoggerOptions,
+} from './security/persistent-logger'
 export { sanitizeText } from './security/sanitize'
 export { createWindowCounter, type WindowCounter, type WindowCounterOptions } from './security/window-counter'

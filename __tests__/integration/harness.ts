@@ -15,6 +15,7 @@ import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
 import { resetIpGuard } from '../../cloudfunctions/wechat/lib/ipPolicy'
 import { resetLogQueue } from '../../cloudfunctions/wechat/lib/logger'
 import { clearReadCache, removeDoc, resetDatabaseHandle, setDoc } from '../../cloudfunctions/wechat/lib/repository'
+import { SHARED_COLLECTIONS } from '../../packages/runtime/src/shared/collections'
 import { resetFailureTable } from '../../packages/wechat-auth/src'
 import { encryptSecret, randomHex } from '../../packages/wechat-auth/src/crypto'
 
@@ -110,7 +111,7 @@ export async function createTestClient(
         lastSeenAt: null,
         ...overrides,
     }
-    await setDoc(COLLECTIONS.clients, clientId, {
+    await setDoc(SHARED_COLLECTIONS.clients, clientId, {
         deviceId: record.deviceId,
         group: record.group,
         role: record.role,
@@ -126,7 +127,7 @@ export async function createTestClient(
         createdAt: record.createdAt,
         lastSeenAt: record.lastSeenAt,
     })
-    trackForCleanup(COLLECTIONS.clients, clientId)
+    trackForCleanup(SHARED_COLLECTIONS.clients, clientId)
     return record
 }
 

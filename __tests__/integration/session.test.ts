@@ -21,8 +21,8 @@ import {
     refreshSession,
     verifySessionRequest,
 } from '../../cloudfunctions/cloudbase/lib/deviceAuth'
-import { COLLECTIONS } from '../../cloudfunctions/wechat/lib/constants'
 import { getDoc } from '../../cloudfunctions/wechat/lib/repository'
+import { SHARED_COLLECTIONS } from '../../packages/runtime/src/shared/collections'
 import { sha256Hex } from '../../packages/wechat-auth/src/crypto'
 
 describe.skipIf(!hasTestEnv)('会话生命周期', () => {
@@ -38,23 +38,23 @@ describe.skipIf(!hasTestEnv)('会话生命周期', () => {
     it('并发使用同一配对码只有 1 次成功', async () => {
         const group = 'test-group'
         const { code } = await issuePairingCode(group)
-        trackForCleanup(COLLECTIONS.pairings, sha256Hex(code))
+        trackForCleanup(SHARED_COLLECTIONS.pairings, sha256Hex(code))
 
         const results = await Promise.allSettled([pairDevice(code, '设备A'), pairDevice(code, '设备B')])
         const fulfilled = results.filter((item) => item.status === 'fulfilled')
         expect(fulfilled).toHaveLength(1)
         for (const item of fulfilled) {
             if (item.status === 'fulfilled') {
-                trackForCleanup(COLLECTIONS.clients, item.value.clientId)
+                trackForCleanup(SHARED_COLLECTIONS.clients, item.value.clientId)
             }
         }
     })
 
     it('配对码二次使用被拒', async () => {
         const { code } = await issuePairingCode('test-group')
-        trackForCleanup(COLLECTIONS.pairings, sha256Hex(code))
+        trackForCleanup(SHARED_COLLECTIONS.pairings, sha256Hex(code))
         const first = await pairDevice(code, '设备A')
-        trackForCleanup(COLLECTIONS.clients, first.clientId)
+        trackForCleanup(SHARED_COLLECTIONS.clients, first.clientId)
         await expect(pairDevice(code, '设备B')).rejects.toMatchObject({ code: 'AUTH_INVALID' })
     })
 
@@ -81,7 +81,7 @@ describe.skipIf(!hasTestEnv)('会话生命周期', () => {
         const grant = await createSession(client._id, client.deviceId, 'vscode/1.0 win32')
 
         const sessionId = sha256Hex(grant.sessionToken)
-        const raw = await getDoc(COLLECTIONS.sessions, sessionId)
+        const raw = await getDoc(SHARED_COLLECTIONS.sessions, sessionId)
         expect(raw).not.toBeNull()
         expect(JSON.stringify(raw)).not.toContain(grant.sessionToken)
 

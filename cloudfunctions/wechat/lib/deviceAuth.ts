@@ -5,6 +5,7 @@
  */
 import { getConfig } from './config'
 import { getClient, getDoc, invalidateClientCache, queryDocs, setDoc, updateDoc, updateWhere } from './repository'
+import { SHARED_COLLECTIONS } from '../../../packages/runtime/src/shared/collections'
 import { createDeviceAuthLifecycle, createDeviceAuthVerification, type DeviceAuthStore, type DeviceAuthVerification } from '../../../packages/wechat-auth/src'
 
 /** 构造公众号函数所需的最小存储适配器 */
@@ -34,6 +35,7 @@ function getVerification(): DeviceAuthVerification {
         get signatureWindowSeconds(): number {
             return getConfig().signatureWindowSeconds
         },
+        collections: SHARED_COLLECTIONS,
     }
     const store = createStore()
     const lifecycle = createDeviceAuthLifecycle(config, store)

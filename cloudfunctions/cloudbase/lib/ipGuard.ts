@@ -1,11 +1,12 @@
 /**
- * 设备鉴权端点限流：鉴权失败按来源 IP 做实例级阶梯锁定，配对入口额外限频。
- * 复用约定：滑动窗口计数来自 middleware，错误统一使用共享域的 rateLimited。
+ * 设备鉴权端点限流适配层：把实例窗口与锁定阈值绑定到中间件的通用锁定表。
+ * 复用约定：滑动窗口与锁定表均来自 middleware，错误统一使用共享域的 rateLimited，
+ * 本文件只保留设备鉴权的阈值与来源 IP 解析注入。
  * 关键约束：来源 IP 只取网关注入字段，绝不读取 X-Forwarded-For；锁定状态只在实例内存维护，
  * 不写日志、不回显 IP 明文；多实例按实例数放大，属已知口径。
  */
 import type { CloudbaseFunctionConfig } from './config'
-import { createWindowCounter, resolveClientIp as resolveGatewayClientIp } from '../../../packages/runtime/src/middleware'
+import { createLockoutTable, createWindowCounter, resolveClientIp as resolveGatewayClientIp } from '../../../packages/runtime/src/middleware'
 import { LOCK_DURATION_MS } from '../../../packages/wechat-auth/src/constants'
 import { rateLimited } from '../../../packages/wechat-auth/src/errors'
 
@@ -13,15 +14,13 @@ import { rateLimited } from '../../../packages/wechat-auth/src/errors'
 const signatureFailures = createWindowCounter()
 const pairingAttempts = createWindowCounter()
 
-/** 实例锁表：键为类别与来源 IP 摘要 */
-const lockTable = new Map<string, number>()
+/** 实例锁定表：键为类别与来源 IP 摘要，容量淘汰由中间件承担 */
+const lockTable = createLockoutTable()
 
 /** 最大失败次数与锁定秒数 */
 const MAX_FAILURES = 5
 const PAIRING_LIMIT = 20
 const WINDOW_MS = 10 * 60 * 1000
-/** 锁表容量上限：与窗口计数器的淘汰口径一致，避免大量来源撑爆实例内存 */
-const MAX_LOCK_ENTRIES = 10_000
 
 /** 解析网关来源 IP */
 export function resolveClientIp(event: unknown, config: CloudbaseFunctionConfig): string | null {
@@ -35,22 +34,14 @@ function lockKey(kind: 'signature' | 'pairing', ip: string | null): string {
 
 /** 检查是否处于锁定期 */
 function assertNotLocked(key: string): void {
-    const lockedUntil = lockTable.get(key)
-    if (lockedUntil === undefined) return
-    if (lockedUntil <= Date.now()) {
-        lockTable.delete(key)
-        return
-    }
+    const lockedUntil = lockTable.lockedUntil(key)
+    if (lockedUntil === null) return
     throw rateLimited(Math.ceil((lockedUntil - Date.now()) / 1000), '请求失败次数过多，请稍后重试')
 }
 
-/** 记录锁定：超过容量时淘汰最早插入的键 */
+/** 记录锁定：容量上限与淘汰由通用锁定表承担 */
 function setLock(key: string, lockedUntil: number): void {
-    if (!lockTable.has(key) && lockTable.size >= MAX_LOCK_ENTRIES) {
-        const oldest = lockTable.keys().next()
-        if (!oldest.done) lockTable.delete(oldest.value)
-    }
-    lockTable.set(key, lockedUntil)
+    lockTable.lock(key, lockedUntil)
 }
 
 /** 配对入口前置限频 */

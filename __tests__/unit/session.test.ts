@@ -4,7 +4,7 @@
  * 关键约束：档案缓存 60 秒 TTL 不能拖慢停用生效；即使吊销会话中途失败，缓存也必须已经失效。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createDeviceAuthLifecycle, DEVICE_AUTH_COLLECTIONS, type DeviceAuthStore } from '../../packages/wechat-auth/src'
+import { createDeviceAuthLifecycle, type DeviceAuthStore } from '../../packages/wechat-auth/src'
 
 const queryDocs = vi.fn()
 const updateDoc = vi.fn()
@@ -22,8 +22,14 @@ const store: DeviceAuthStore = {
     invalidateClientCache,
 }
 
+const TEST_COLLECTIONS = {
+    clients: 'test_clients',
+    pairings: 'test_pairings',
+    sessions: 'test_sessions',
+    nonces: 'test_nonces',
+} as const
 const lifecycle = createDeviceAuthLifecycle(
-    { masterKeys: [Buffer.alloc(32, 7)], signatureWindowSeconds: 300 },
+    { masterKeys: [Buffer.alloc(32, 7)], signatureWindowSeconds: 300, collections: TEST_COLLECTIONS },
     store,
 )
 
@@ -35,10 +41,10 @@ describe('disableClient', () => {
     it('先写 disabled，再失效缓存，最后批量吊销全部会话', async () => {
         await lifecycle.disableClient('dev-1')
 
-        expect(updateDoc).toHaveBeenNthCalledWith(1, DEVICE_AUTH_COLLECTIONS.clients, 'dev-1', { status: 'disabled' })
+        expect(updateDoc).toHaveBeenNthCalledWith(1, TEST_COLLECTIONS.clients, 'dev-1', { status: 'disabled' })
         expect(invalidateClientCache).toHaveBeenCalledWith('dev-1')
         expect(updateWhere).toHaveBeenCalledWith(
-            DEVICE_AUTH_COLLECTIONS.sessions,
+            TEST_COLLECTIONS.sessions,
             { clientId: 'dev-1', status: 'active' },
             { status: 'revoked' },
         )
@@ -62,7 +68,7 @@ describe('disableClient', () => {
         await lifecycle.disableClient('dev-1')
 
         expect(updateWhere).toHaveBeenCalledWith(
-            DEVICE_AUTH_COLLECTIONS.sessions,
+            TEST_COLLECTIONS.sessions,
             { clientId: 'dev-1', status: 'active' },
             { status: 'revoked' },
         )

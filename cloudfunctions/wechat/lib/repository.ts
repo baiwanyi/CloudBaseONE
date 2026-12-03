@@ -19,6 +19,7 @@ import type {
     QueryOptions,
 } from '../types'
 import { createTtlCache, isRecord, type TtlCache } from '../../../packages/runtime/src/middleware'
+import { SHARED_COLLECTIONS } from '../../../packages/runtime/src/shared/collections'
 import { CloudBaseApp, CloudBaseSdkError, DatabaseService } from '../../../sdk'
 
 /** 数据集合不可用：连接失败或返回结构不可解析，由入口决定降级或 500 */
@@ -118,6 +119,33 @@ function isNotFoundError(error: unknown): boolean {
     )
 }
 
+/** 判定集合不存在：首次访问尚未创建的集合时 SDK 抛 Db or Table not exist */
+function isCollectionMissingError(error: unknown): boolean {
+    const { message } = readErrorInfo(error)
+    return /db or table not exist|collection.*not exist|table not exist/iu.test(message)
+}
+
+/** 判定集合已存在：并发首次创建时的正常分支 */
+function isTableExistsError(error: unknown): boolean {
+    const { message } = readErrorInfo(error)
+    return /table\s+exist|already\s+exist|已存在/iu.test(message)
+}
+
+/** 集合不存在时先创建再重试一次 */
+async function withCollection<T>(collection: string, run: () => Promise<T>): Promise<T> {
+    try {
+        return await run()
+    } catch (error) {
+        if (!isCollectionMissingError(error)) throw error
+        try {
+            await getService().createCollection(collection)
+        } catch (createError) {
+            if (!isTableExistsError(createError)) throw createError
+        }
+        return run()
+    }
+}
+
 /**
  * 判定是否为「调用方数据非法」的 SDK 错误：这类错误属于代码缺陷，
  * 必须原样上抛，不能被包装成存储故障，否则会掩盖真实 bug。
@@ -134,7 +162,7 @@ function isInvalidWriteError(error: unknown): boolean {
 /** 按主键读单条：不存在返回 null，连接失败抛 StoreUnavailableError */
 export async function getDoc(collection: string, id: string): Promise<Record<string, unknown> | null> {
     try {
-        const result = await getService().collection(collection).doc(id).get()
+        const result = await withCollection(collection, () => getService().collection(collection).doc(id).get())
         return result.data[0] ?? null
     } catch (error) {
         if (isNotFoundError(error)) {
@@ -163,7 +191,7 @@ export async function queryDocs(
         if (options.skip !== undefined) {
             query = query.skip(options.skip)
         }
-        const page = await query.limit(options.limit).get()
+        const page = await withCollection(collection, () => query.limit(options.limit).get())
         return page.data
     } catch {
         throw new StoreUnavailableError(MSG.store.queryFailed(collection))
@@ -175,7 +203,7 @@ export async function setDoc(collection: string, id: string, data: Record<string
     try {
         // doc(id) 已指定主键；pgdoc 下 set 载荷再带 _id 会报 INVALID_PARAM「不能更新_id的值」，
         // SDK 的 validateWriteData 会在发出请求前拦截同类载荷
-        await getService().collection(collection).doc(id).set(data)
+        await withCollection(collection, () => getService().collection(collection).doc(id).set(data))
     } catch (error) {
         if (isInvalidWriteError(error)) throw error
         throw new StoreUnavailableError(MSG.store.writeFailed(collection))
@@ -188,7 +216,7 @@ export async function setDoc(collection: string, id: string, data: Record<string
  */
 export async function insertDoc(collection: string, id: string, data: Record<string, unknown>): Promise<boolean> {
     try {
-        await getService().collection(collection).add({ ...data, _id: id })
+        await withCollection(collection, () => getService().collection(collection).add({ ...data, _id: id }))
         return true
     } catch (error) {
         if (isDuplicateKeyError(error)) {
@@ -207,7 +235,7 @@ function toUpdatePayload(patch: Record<string, unknown>): Record<string, unknown
 /** 按主键更新：返回受影响条数，0 表示文档不存在 */
 export async function updateDoc(collection: string, id: string, patch: Record<string, unknown>): Promise<number> {
     try {
-        const result = await getService().collection(collection).doc(id).update(toUpdatePayload(patch))
+        const result = await withCollection(collection, () => getService().collection(collection).doc(id).update(toUpdatePayload(patch)))
         return result.updated
     } catch (error) {
         if (isInvalidWriteError(error)) throw error
@@ -225,7 +253,7 @@ export async function updateWhere(
     patch: Record<string, unknown>,
 ): Promise<number> {
     try {
-        const result = await getService().collection(collection).where(condition).update(toUpdatePayload(patch))
+        const result = await withCollection(collection, () => getService().collection(collection).where(condition).update(toUpdatePayload(patch)))
         return result.updated
     } catch (error) {
         if (isInvalidWriteError(error)) throw error
@@ -248,7 +276,7 @@ export async function incWhereLessThan(
         const service = getService()
         const condition = { _id: id, [field]: service.compare('lt', limit) }
         const increment = service.fieldUpdate('inc', delta)
-        const result = await service.collection(collection).where(condition).update({ [field]: increment })
+        const result = await withCollection(collection, () => service.collection(collection).where(condition).update({ [field]: increment }))
         return result.updated
     } catch (error) {
         if (isInvalidWriteError(error)) throw error
@@ -276,7 +304,7 @@ export async function incField(
     const increment = getService().fieldUpdate('inc', delta)
     // 原子指令必须原样传给 SDK，不能经过 updateDoc 的 $set 包装
     try {
-        await getService().collection(collection).doc(id).update({ [field]: increment })
+        await withCollection(collection, () => getService().collection(collection).doc(id).update({ [field]: increment }))
     } catch (error) {
         if (isInvalidWriteError(error)) throw error
         throw new StoreUnavailableError(MSG.store.updateFailed(collection))
@@ -286,7 +314,7 @@ export async function incField(
 /** 按主键删除：返回删除条数 */
 export async function removeDoc(collection: string, id: string): Promise<number> {
     try {
-        const result = await getService().collection(collection).doc(id).remove()
+        const result = await withCollection(collection, () => getService().collection(collection).doc(id).remove())
         return result.deleted
     } catch {
         throw new StoreUnavailableError(MSG.store.removeFailed(collection))
@@ -432,14 +460,14 @@ function toAccountRecord(raw: Record<string, unknown>): AccountRecord | null {
  */
 export async function getClient(clientId: string): Promise<CacheReadResult<ClientRecord>> {
     return readWithCache(clientCache, clientId, async () => {
-        const raw = await getDoc(COLLECTIONS.clients, clientId)
+        const raw = await getDoc(SHARED_COLLECTIONS.clients, clientId)
         return raw === null ? null : toClientRecord(raw)
     })
 }
 
 /**
  * 覆盖写账号资料：客户端每次上报都整体替换，避免旧字段残留。
- * 关键约束：只写业务元数据，不触碰 wx_accounts 的密钥列；
+ * 关键约束：只写业务元数据，不触碰 cb_wechat_accounts 的密钥列；
  * 动作范围以数组形式落库，读取方按需展开，不做字符串拼接。
  */
 export async function upsertAccountProfile(

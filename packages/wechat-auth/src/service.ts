@@ -5,7 +5,7 @@
  * 关键约束：配对码与刷新令牌只以摘要落库；refresh 轮换后立即作废旧会话；旧刷新令牌重用
  * 一律按泄露处理，吊销该设备全部会话。
  */
-import { DEFAULT_DEVICE_ACTIONS, DEVICE_AUTH_COLLECTIONS, PAIRING_TTL_MS } from './constants'
+import { DEFAULT_DEVICE_ACTIONS, PAIRING_TTL_MS } from './constants'
 import { createToken, encryptSecret, randomHex, sha256Hex } from './crypto'
 import { authInvalid, badRequest, internalError } from './errors'
 import { LIFECYCLE_MESSAGES } from './messages'
@@ -33,7 +33,7 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
         return config.listAccountHints(group)
     }
 
-    const sessions = createSessionManager(store)
+    const sessions = createSessionManager(config.collections, store)
 
     return {
         async issuePairingCode(group): Promise<{ code: string; expiresAt: number }> {
@@ -45,7 +45,7 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
             }
             const now = Date.now()
             const expiresAt = now + PAIRING_TTL_MS
-            await store.setDoc(DEVICE_AUTH_COLLECTIONS.pairings, sha256Hex(code), {
+            await store.setDoc(config.collections.pairings, sha256Hex(code), {
                 group,
                 used: false,
                 usedByClientId: null,
@@ -61,7 +61,7 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
             if (normalizedCode.length !== 8) throw badRequest(LIFECYCLE_MESSAGES.pairingLength)
             if (deviceName.trim().length === 0 || deviceName.length > 40) throw badRequest(LIFECYCLE_MESSAGES.deviceNameInvalid)
             const pairingId = sha256Hex(normalizedCode)
-            const pairing = await store.getDoc(DEVICE_AUTH_COLLECTIONS.pairings, pairingId)
+            const pairing = await store.getDoc(config.collections.pairings, pairingId)
             if (pairing === null) throw authInvalid(LIFECYCLE_MESSAGES.pairingInvalid)
             const expiresAt = pairing['expiresAt']
             if (typeof expiresAt !== 'number' || expiresAt <= Date.now()) throw authInvalid(LIFECYCLE_MESSAGES.pairingExpired)
@@ -72,7 +72,7 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
             const clientSecret = createToken()
             const group = typeof pairing['group'] === 'string' ? pairing['group'] : 'home'
             const isClaimed = await store.updateWhere(
-                DEVICE_AUTH_COLLECTIONS.pairings,
+                config.collections.pairings,
                 { _id: pairingId, used: false },
                 { used: true, usedByClientId: clientId },
             )
@@ -98,11 +98,11 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
             // clientId 只有 24 位熵：原子占位，碰撞时换 ID 并同步配对记录，避免覆盖既有设备
             let isCreated = false
             for (let attempt = 0; attempt < 3; attempt += 1) {
-                isCreated = await store.insertDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId, clientDoc)
+                isCreated = await store.insertDoc(config.collections.clients, clientId, clientDoc)
                 if (isCreated) break
                 const nextClientId = `dev-${randomHex(3)}`
                 await store.updateWhere(
-                    DEVICE_AUTH_COLLECTIONS.pairings,
+                    config.collections.pairings,
                     { _id: pairingId, usedByClientId: clientId },
                     { usedByClientId: nextClientId },
                 )
@@ -118,7 +118,7 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
         revokeAllSessions: sessions.revokeAllSessions,
 
         async disableClient(clientId): Promise<void> {
-            await store.updateDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId, { status: 'disabled' })
+            await store.updateDoc(config.collections.clients, clientId, { status: 'disabled' })
             store.invalidateClientCache(clientId)
             await sessions.revokeAllSessions(clientId)
         },
@@ -127,7 +127,7 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
 
         async listDevices(group, limit, cursor): Promise<readonly DeviceDescriptor[]> {
             const rows = await store.queryDocs(
-                DEVICE_AUTH_COLLECTIONS.clients,
+                config.collections.clients,
                 { group },
                 { limit: 1000, orderByField: 'lastSeenAt', orderDirection: 'desc' },
             )
@@ -156,20 +156,20 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
             if (clientRead.record === null) return false
             for (let attempt = 0; attempt < 2; attempt += 1) {
                 // 绕过 60 秒档案缓存直读最新动作
-                const fresh = await store.getDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId)
+                const fresh = await store.getDoc(config.collections.clients, clientId)
                 const rawActions = fresh?.['actions']
                 const currentActions = Array.isArray(rawActions) && rawActions.every((item): item is string => typeof item === 'string')
                     ? rawActions
                     : clientRead.record.actions
                 const missing = actions.filter((action) => !currentActions.includes(action))
                 if (missing.length === 0) return true
-                const updated = await store.updateDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId, {
+                const updated = await store.updateDoc(config.collections.clients, clientId, {
                     actions: [...currentActions, ...missing],
                 })
                 if (updated !== 1) return false
                 store.invalidateClientCache(clientId)
                 // 回读校验：并发写入可能覆盖本次追加，未全部落库则重试一轮
-                const check = await store.getDoc(DEVICE_AUTH_COLLECTIONS.clients, clientId)
+                const check = await store.getDoc(config.collections.clients, clientId)
                 const checkRaw = check?.['actions']
                 const checkActions = Array.isArray(checkRaw) && checkRaw.every((item): item is string => typeof item === 'string')
                     ? checkRaw

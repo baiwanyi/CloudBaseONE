@@ -147,10 +147,19 @@ export interface SessionAuthContext extends AuthContext {
     readonly session: SessionRecord
 }
 
+/** 设备鉴权集合名：由调用方按所属函数注入，共享域不持有具体集合名 */
+export interface DeviceAuthCollections {
+    readonly clients: string
+    readonly pairings: string
+    readonly sessions: string
+    readonly nonces: string
+}
+
 /** 设备鉴权运行时配置：由调用方从自身 lib/config.ts 注入 */
 export interface DeviceAuthConfig {
     readonly masterKeys: readonly Buffer[]
     readonly signatureWindowSeconds: number
+    readonly collections: DeviceAuthCollections
     readonly defaultActions?: readonly string[]
     readonly listAccountHints?: (group: string) => Promise<readonly string[]>
 }

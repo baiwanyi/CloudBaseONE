@@ -380,15 +380,14 @@ export class DatabaseService {
         return new CollectionHandle(toChain(call(this.raw, 'collection', name), 'collection'))
     }
 
-    /** 创建集合（已存在时由底层报错） */
+    /** 创建集合（已存在时由底层报错）：接口在 database 实例上，不在 collection 句柄上 */
     async createCollection(name: string): Promise<void> {
         validateCollectionName(name)
-        const collection = toChain(call(this.raw, 'collection', name), 'collection')
-        if (!isFunction(collection['createCollection'])) {
+        if (!isFunction(this.raw['createCollection'])) {
             throw new CloudBaseSdkError('DB_CREATE_COLLECTION_UNAVAILABLE', 'database', '当前 SDK 不支持 createCollection')
         }
         // 创建集合是写操作，失败重试会掩盖真实错误，交由调用方决定是否重试
-        await Promise.resolve(call(collection, 'createCollection'))
+        await Promise.resolve(call(this.raw, 'createCollection', name))
     }
 
     /** 获取命令操作符工厂（eq/neq/inc/push 等） */

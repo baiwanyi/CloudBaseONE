@@ -74,7 +74,7 @@ const db = new DatabaseService(app);
 ## 4. 排序与分页
 
 ```javascript
-const page = await db.collection("wx_sessions")
+const page = await db.collection("cb_sessions")
   .where({ clientId, status: "active" })
   .orderBy("lastSeenAt", "asc")
   .skip(20)

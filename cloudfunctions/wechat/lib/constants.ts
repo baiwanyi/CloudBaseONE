@@ -1,27 +1,15 @@
 /**
- * 平台静态常量层：集合名称、配置默认值、各模块的阈值、时长、正则与静态映射的唯一来源。
- * 复用约定：各业务模块从本文件导入所需常量，不再在模块内重复定义；常量按所属领域分组，
- * 仅依赖 types.ts 的类型（编译期擦除），不 import 任何业务 lib，故可被任意模块安全引用。
+ * 平台静态常量层：配置默认值、各模块的阈值、时长、正则与静态映射的唯一来源。
+ * 复用约定：各业务模块从本文件导入所需常量；集合名统一由 runtime 共享层定义并在此再导出，
+ * 业务不得在本函数重复声明字符串；常量按所属领域分组，仅依赖 types.ts 的类型。
  * 关键约束：本文件只放编译期静态值——进程内缓存、窗口计数器、实例标识等运行时可变状态
  * 必须留在所属模块内；`MS_PER_DAY` 等跨模块共用值只在此定义一处，避免口径漂移。
  */
 import type { ErrorCode } from '../types'
+import { WECHAT_COLLECTIONS } from '../../../packages/runtime/src/shared/collections'
 
-/** 集合名常量：`wx_` 前缀、复数，与文档 5.4 一致 */
-export const COLLECTIONS = {
-    clients: 'wx_clients',
-    pairings: 'wx_pairings',
-    sessions: 'wx_sessions',
-    accounts: 'wx_accounts',
-    accountProfiles: 'wx_account_profiles',
-    tokens: 'wx_tokens',
-    nonces: 'wx_nonces',
-    idempotency: 'wx_idempotency',
-    quota: 'wx_quota',
-    ipGuard: 'wx_ip_guard',
-    circuits: 'wx_circuits',
-    logs: 'wx_request_logs',
-} as const
+/** 公众号集合：定义来自 runtime 共享层，本函数只再导出引用 */
+export const COLLECTIONS = WECHAT_COLLECTIONS
 
 /** 一天毫秒数：配额切分与日志 TTL 共用 */
 export const MS_PER_DAY = 86_400_000

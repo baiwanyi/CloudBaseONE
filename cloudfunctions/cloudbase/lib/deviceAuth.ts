@@ -5,13 +5,11 @@
  * 云开发信息端点只授予 cloudbase.info 动作，不接触任何密钥原文。
  */
 import { defaultActions, getConfig } from './config'
+import { CLOUDBASE_COLLECTIONS, DEVICE_AUTH_COLLECTIONS } from './constants'
 import { createStore } from './store'
 import type { DeviceAuthLifecycle, DeviceAuthStore, DeviceAuthVerification } from '../../../packages/wechat-auth/src'
 import type { CloudbaseFunctionConfig } from './config'
 import { createDeviceAuthLifecycle, createDeviceAuthVerification } from '../../../packages/wechat-auth/src'
-
-/** 账号提示集合：平台登记数据，不含密钥 */
-const ACCOUNTS_COLLECTION = 'wx_accounts'
 
 /** 设备鉴权完整能力 */
 type DeviceAuthApi = DeviceAuthLifecycle & DeviceAuthVerification
@@ -24,7 +22,7 @@ let verification: DeviceAuthVerification | null = null
 
 /** 列出可用账号提示：只取平台已登记且启用的别名 */
 async function listAccountHints(store: DeviceAuthStore, group: string): Promise<readonly string[]> {
-    const rows = await store.queryDocs(ACCOUNTS_COLLECTION, { status: 'active' }, { limit: 50 })
+    const rows = await store.queryDocs(CLOUDBASE_COLLECTIONS.accounts, { status: 'active' }, { limit: 50 })
     const aliases: string[] = []
     for (const row of rows) {
         const id = row['_id']
@@ -44,6 +42,7 @@ function getDeviceAuth(config?: CloudbaseFunctionConfig): DeviceAuthApi {
     const authConfig = {
         masterKeys: resolved.masterKeys,
         signatureWindowSeconds: resolved.signatureWindowSeconds,
+        collections: DEVICE_AUTH_COLLECTIONS,
         defaultActions: defaultActions(),
         listAccountHints: (group: string): Promise<readonly string[]> => listAccountHints(store, group),
     }
@@ -60,6 +59,7 @@ function getInfoVerification(config: CloudbaseFunctionConfig): DeviceAuthVerific
     const authConfig = {
         masterKeys: [] as readonly Buffer[],
         signatureWindowSeconds: 300,
+        collections: DEVICE_AUTH_COLLECTIONS,
         defaultActions: ['cloudbase.*'] as readonly string[],
     }
     const lifecycle = createDeviceAuthLifecycle(authConfig, store)

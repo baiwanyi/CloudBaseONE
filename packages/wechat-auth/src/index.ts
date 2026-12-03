@@ -9,11 +9,12 @@ export { decryptSecret, encryptSecret, parseMasterKey } from './crypto'
 export { buildSignatureCanonical } from './signature'
 export { createDeviceAuthLifecycle, type DeviceAuthLifecycle } from './service'
 export { createDeviceAuthVerification, resetFailureTable, type DeviceAuthVerification } from './verify'
-export { DEVICE_AUTH_COLLECTIONS, DEFAULT_DEVICE_ACTIONS } from './constants'
+export { DEFAULT_DEVICE_ACTIONS } from './constants'
 export type {
     AuthContext,
     CacheReadResult,
     ClientRecord,
+    DeviceAuthCollections,
     DeviceAuthConfig,
     DeviceAuthErrorCode,
     DeviceAuthErrorKind,

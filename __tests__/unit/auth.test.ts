@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClientRecord, DeviceAuthStore } from '../../packages/wechat-auth/src'
-import { buildSignatureCanonical, createDeviceAuthLifecycle, createDeviceAuthVerification, DEVICE_AUTH_COLLECTIONS, encryptSecret, resetFailureTable } from '../../packages/wechat-auth/src'
+import { buildSignatureCanonical, createDeviceAuthLifecycle, createDeviceAuthVerification, encryptSecret, resetFailureTable } from '../../packages/wechat-auth/src'
 import { isActionAllowed } from '../../packages/wechat-auth/src/authorization'
 import { hmacSha256Hex, randomHex, sha256Hex } from '../../packages/wechat-auth/src/crypto'
 
@@ -39,7 +39,13 @@ const store: DeviceAuthStore = {
     invalidateClientCache,
 }
 
-const config = { masterKeys: [MASTER_KEY], signatureWindowSeconds: WINDOW_SECONDS }
+const TEST_COLLECTIONS = {
+    clients: 'test_clients',
+    pairings: 'test_pairings',
+    sessions: 'test_sessions',
+    nonces: 'test_nonces',
+} as const
+const config = { masterKeys: [MASTER_KEY], signatureWindowSeconds: WINDOW_SECONDS, collections: TEST_COLLECTIONS }
 const lifecycle = createDeviceAuthLifecycle(config, store)
 const verification = createDeviceAuthVerification(config, store, lifecycle)
 const verifySignatureRequest = verification.verifySignatureRequest
@@ -125,7 +131,7 @@ describe('nonce 先占位后执行', () => {
         await expect(verifySignatureRequest(buildInput(timestamp, nonce))).resolves.toMatchObject({ kind: 'signature' })
 
         const call = insertDoc.mock.calls[0]
-        expect(call?.[0]).toBe(DEVICE_AUTH_COLLECTIONS.nonces)
+        expect(call?.[0]).toBe(TEST_COLLECTIONS.nonces)
         expect(call?.[1]).toBe(`${CLIENT_ID}:${nonce}`)
         expect(call?.[2]).toEqual(
             expect.objectContaining({ clientId: CLIENT_ID, nonce, expireAt: expect.any(Number) }),
@@ -201,7 +207,7 @@ describe('会话活跃时间', () => {
         })
         await vi.waitFor(() => {
             expect(updateDoc).toHaveBeenCalledWith(
-                DEVICE_AUTH_COLLECTIONS.sessions,
+                TEST_COLLECTIONS.sessions,
                 sha256Hex(sessionToken),
                 expect.objectContaining({ lastSeenAt: expect.any(Number) }),
             )

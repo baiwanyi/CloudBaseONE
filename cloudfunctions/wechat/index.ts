@@ -15,7 +15,7 @@ import { handleActions } from './lib/handlers/actions'
 import { handleIpDeletion } from './lib/handlers/ipDeletion'
 import { handleIps } from './lib/handlers/ipPolicy'
 import { runInvokePipeline } from './lib/invokePipeline'
-import { guardBeforeAuth, resolveClientIp } from './lib/ipPolicy'
+import { ipGuard } from './lib/ipPolicy'
 import { flushLogs, logRequest } from './lib/logger'
 import { MSG } from './lib/messageTexts'
 import { failResult, type RequestScope } from './lib/requestScope'
@@ -24,7 +24,9 @@ import { defineFunction, type RouteContext, type RouteDefinition } from '../../p
 import {
     assertMethodAllowed,
     createBodySizeGuard,
+    createIpGuardHttpGuard,
     type DispatchResult,
+    resolveClientIp as resolveGatewayClientIp,
     type ScopeSeed,
 } from '../../packages/runtime/src/middleware'
 import { createRequestId, digestPrefix, sha256Hex } from '../../packages/wechat-auth/src/crypto'
@@ -100,7 +102,7 @@ export const main = defineFunction<RequestScope, ProxyResponse>({
     createScope: createRequestScope,
     createRequestId,
     digestBody: (rawBody) => digestPrefix(sha256Hex(rawBody)),
-    resolveClientIp: (event) => resolveClientIp(event),
+    resolveClientIp: (event) => resolveGatewayClientIp(event, getConfig().clientIpField),
     // 响应渲染发生在异常归一之后，仍会求值该回调：配置缺失时必须降级为空数组，
     // 让错误经 normalizeError 映射为 CONFIG_MISSING 六字段响应，而不是让 handler 直接 reject
     corsOrigins: (): readonly string[] => {
@@ -112,9 +114,10 @@ export const main = defineFunction<RequestScope, ProxyResponse>({
     },
     guards: [
         createBodySizeGuard<RequestScope>((): number => getConfig().maxBodyBytes),
-        async (request, scope): Promise<void> => {
-            await guardBeforeAuth(scope.clientIp, hasCredentialHeader(request.headers))
-        },
+        createIpGuardHttpGuard<RequestScope>({
+            guard: ipGuard,
+            hasCredential: (request) => hasCredentialHeader(request.headers),
+        }),
     ],
     routes,
     onMiss: (): never => {

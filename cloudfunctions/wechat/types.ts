@@ -6,30 +6,10 @@
  * SDK 句柄、入口可变作用域）留在各自模块，只有纯类型与字面量联合才上收到本文件；
  * 对外响应包络已上收到 cloudbase/shared，本文件只做业务错误码的参数化。
  */
+import type { ActionRule } from '../../packages/runtime/src/shared/action-registry'
 import type { Envelope, EnvelopeError, EnvelopeMeta } from '../../packages/runtime/src/shared/envelope'
 
-/** 单条转发规则：不可变，表内即白名单 */
-export interface ActionRule {
-    /** 上游相对路径，唯一来源 */
-    readonly path: string
-    readonly method: 'GET' | 'POST'
-    /** token：注入 access_token；none：跳过（showqrcode） */
-    readonly auth: 'token' | 'none'
-    /** 决定是否允许自动重试 */
-    readonly idempotent: boolean
-    /** 允许从客户端透传的 query 键白名单 */
-    readonly query: readonly string[]
-    /** default（8s）或 upload（45s） */
-    readonly timeout: 'default' | 'upload'
-    /** 上游可能返回二进制（仅作提示；实际以响应 Content-Type 判定） */
-    readonly binary: boolean
-    /** multipart 上传 */
-    readonly upload: boolean
-    /** 参与写入配额与更严限流 */
-    readonly write: boolean
-    /** 非幂等动作回放时保留的业务标识字段；幂等动作为空数组 */
-    readonly replayFields: readonly string[]
-}
+export type { ActionRule }
 
 /** 客户端上传载荷：二进制不走 body，单独用 file 字段 */
 export interface UploadPayload {
@@ -88,7 +68,7 @@ export interface DailyQuota {
 /** 配额档位名：与 DailyQuota 的键一致 */
 export type QuotaTier = keyof DailyQuota
 
-/** 设备客户端档案（wx_clients） */
+/** 设备客户端档案（cb_clients） */
 export interface ClientRecord {
     readonly _id: string
     readonly deviceId: string
@@ -107,7 +87,7 @@ export interface ClientRecord {
     readonly lastSeenAt: number | null
 }
 
-/** 配对码（wx_pairings）：库内只有摘要 */
+/** 配对码（cb_pairings）：库内只有摘要 */
 export interface PairingRecord {
     readonly _id: string
     readonly group: string
@@ -117,7 +97,7 @@ export interface PairingRecord {
     readonly createdAt: number
 }
 
-/** 会话（wx_sessions）：主键与 refreshHash 都只存摘要 */
+/** 会话（cb_sessions）：主键与 refreshHash 都只存摘要 */
 export interface SessionRecord {
     readonly _id: string
     readonly clientId: string
@@ -131,7 +111,7 @@ export interface SessionRecord {
     readonly createdAt: number
 }
 
-/** 公众号账号（wx_accounts）：主键为 AppID（账号别名即 AppID），值为 appid + 密文 */
+/** 公众号账号（cb_wechat_accounts）：主键为 AppID（账号别名即 AppID），值为 appid + 密文 */
 export interface AccountRecord {
     readonly _id: string
     readonly appid: string
@@ -143,8 +123,8 @@ export interface AccountRecord {
 }
 
 /**
- * 账号资料（wx_account_profiles）：客户端上报的账号信息快照，主键为账号别名。
- * 关键约束：只存业务元数据，不含任何密钥——secretCipher 始终留在 wx_accounts，
+ * 账号资料（cb_wechat_account_profiles）：客户端上报的账号信息快照，主键为账号别名。
+ * 关键约束：只存业务元数据，不含任何密钥——secretCipher 始终留在 cb_wechat_accounts，
  * 同步接口不得写入或回传密钥字段。
  */
 export interface AccountProfileRecord {
@@ -163,7 +143,7 @@ export interface AccountProfileRecord {
     readonly syncedAt: number
 }
 
-/** access_token（wx_tokens）：version 供抢刷新权 CAS */
+/** access_token（cb_wechat_tokens）：version 供抢刷新权 CAS */
 export interface TokenRecord {
     readonly _id: string
     readonly accessToken: string
@@ -174,7 +154,7 @@ export interface TokenRecord {
     readonly updatedAt: number
 }
 
-/** 幂等记录三状态（wx_idempotency）：result 只保留 replayFields */
+/** 幂等记录三状态（cb_wechat_idempotency）：result 只保留 replayFields */
 export interface IdempotencyRecord {
     readonly _id: string
     readonly clientId: string
@@ -187,7 +167,7 @@ export interface IdempotencyRecord {
     readonly expireAt: number
 }
 
-/** 熔断状态（wx_circuits）：落库保证跨实例一致 */
+/** 熔断状态（cb_wechat_circuits）：落库保证跨实例一致 */
 export interface CircuitRecord {
     readonly _id: string
     readonly state: 'open' | 'probing'
@@ -197,7 +177,7 @@ export interface CircuitRecord {
     readonly updatedAt: number
 }
 
-/** IP 名单（wx_ip_guard）：_id 为 sha256('ip:v1:' + 规范化 IP) */
+/** IP 名单（cb_wechat_ip_guard）：_id 为 sha256('ip:v1:' + 规范化 IP) */
 export interface IpGuardRecord {
     readonly _id: string
     readonly level: 'allow' | 'block'
@@ -212,7 +192,7 @@ export interface IpGuardRecord {
 /** 日志事件类型：请求 / 审计 / 告警 */
 export type LogEventType = 'request' | 'audit' | 'alert'
 
-/** 请求日志（wx_request_logs）：只记元数据，不记正文与令牌 */
+/** 请求日志（cb_wechat_request_logs）：只记元数据，不记正文与令牌 */
 export interface LogRecord {
     readonly _id: string
     readonly requestId: string
@@ -333,6 +313,10 @@ export interface ProxyConfig {
     readonly opsSecretId: string | null
     readonly opsSecretKey: string | null
     readonly opsSessionToken: string | null
+    /** 函数间内部票据共享密钥：与 cloudbase 函数一致 */
+    readonly internalSecret: string
+    /** 内部票据有效期毫秒数 */
+    readonly ticketTtlMs: number
 }
 
 /** 带降级标记的读取结果：isDegraded 为 true 表示走了过期缓存，需拒绝写动作 */
@@ -452,14 +436,4 @@ export interface EventLogInput {
     readonly detail: string
 }
 
-/** 动作自省条目：/v1/actions 的返回结构 */
-export interface ActionDescriptor {
-    readonly name: string
-    readonly path: string
-    readonly method: 'GET' | 'POST'
-    /** 参数位置：query 键白名单 + body / file 标记 */
-    readonly params: readonly string[]
-    readonly idempotent: boolean
-    readonly write: boolean
-    readonly upload: boolean
-}
+export type { ActionDescriptor } from '../../packages/runtime/src/shared/action-registry'

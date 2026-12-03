@@ -214,13 +214,13 @@ await sdk.close()
 ```ts
 import { identifier, sql } from '../sdk/modules/pg'
 
-const table = identifier('wx_sessions') // 转义为 "wx_sessions"，入参必须是代码常量
+const table = identifier('cb_sessions') // 转义为 "cb_sessions"，入参必须是代码常量
 const limit = 20
 
 const rows = await sdk.query(
     sql`SELECT * FROM ${table} WHERE client_id = ${clientId} AND status = ${'active'} LIMIT ${limit}`,
 )
-// 实际 SQL：SELECT * FROM "wx_sessions" WHERE client_id = $1 AND status = $2 LIMIT $3
+// 实际 SQL：SELECT * FROM "cb_sessions" WHERE client_id = $1 AND status = $2 LIMIT $3
 // values：[clientId, 'active', 20]
 ```
 
