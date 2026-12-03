@@ -18,7 +18,7 @@
 | `cbf build [--report] [--update-baseline] [--fail-on-budget]` | 准备 `.env` 并构建；`--report` 与 `baseline.json` 对比（告警 >110%、超预算 >130%），`--fail-on-budget` 必须与 `--report` 同用，`--update-baseline` 重建基线 |
 | `cbf verify [--allow-empty-env-id]` | 产物结构、依赖与可加载性自检 |
 | `cbf check` | 规范门禁（目录 / 配置收口 / 包络 / 边界 / 运行时纯净 / 模板） |
-| `cbf deploy [--dry-run]` | 构建后逐函数部署（需先 `tcb login`）；`--dry-run` 只打印命令清单，不做云端查询与上传 |
+| `cbf deploy [--only <fn>] [--dry-run]` | 构建后逐函数部署（需先 `tcb login`）；`--only health` 只部署指定函数（逗号分隔可多个），用于分批上线；`--dry-run` 只打印命令清单，不做云端查询与上传 |
 | `cbf env list` | 环境变量清单（只显示是否填写） |
 | `cbf function list` | 函数清单与结构性标记（`add` / `remove` 已停用：源码由框架仓库维护，请在仓库端用 `cbf template scaffold`） |
 | `cbf template <子命令>` | 转发模板注册表 |

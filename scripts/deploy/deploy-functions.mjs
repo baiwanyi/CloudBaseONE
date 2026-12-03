@@ -6,7 +6,8 @@
  * 显式传 --install-dependency false，查询与路由命令显式带 -e envId（fn 命令不支持该参数，
  * 环境由 cwd 下 cloudbaserc.json 提供），所有 CLI 调用设超时避免挂起；
  * 自检不通过时不上传任何函数；Web 函数始终传 --httpFn 与 --path；
- * 部署后校验路由为 WEB_SCF + $LATEST + 透传，不符则删除后重建；任一环节失败即以非零码退出。
+ * 部署后校验路由为 WEB_SCF + $LATEST + 透传，不符则删除后重建；任一环节失败即以非零码退出；
+ * --only <a,b> 只部署指定函数，用于分批上线；未匹配到任何产物时直接报错，不做静默降级。
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
@@ -223,6 +224,21 @@ function deployAll(functionNames, cliEntry, envId, isDryRun = false) {
     }
 }
 
+/** 解析 --only 过滤：支持 --only a,b，未指定时返回空数组表示全量部署 */
+function readOnlyFilter(argv) {
+    const names = []
+    for (let index = 0; index < argv.length; index += 1) {
+        if (argv[index] !== '--only') continue
+        const value = argv[index + 1]
+        if (typeof value !== 'string' || value.startsWith('-')) {
+            throw new Error('[deploy] --only 缺少函数名，例：--only health')
+        }
+        names.push(...value.split(',').map((item) => item.trim()).filter((item) => item.length > 0))
+        index += 1
+    }
+    return names
+}
+
 const bundlesVerified = verifyBundles()
 if (!bundlesVerified) {
     console.error('\n[deploy] 部署包自检未通过，已中止部署：未上传任何函数')
@@ -232,9 +248,16 @@ if (!bundlesVerified) {
     if (functionNames.length === 0) {
         throw new Error('.cloudbase/ 下未找到含 cloudbaserc.json 的函数目录，请先执行 build')
     }
+    const onlyNames = readOnlyFilter(process.argv.slice(2))
+    const targets = onlyNames.length === 0 ? functionNames : functionNames.filter((name) => onlyNames.includes(name))
+    const unmatched = onlyNames.filter((name) => !functionNames.includes(name))
+    if (unmatched.length > 0) {
+        throw new Error(`[deploy] --only 指定的函数未找到对应产物：${unmatched.join('、')}（已构建：${functionNames.join('、')}）`)
+    }
     const cliEntry = resolveCliEntry()
     const envId = readEnvId()
     const isDryRun = process.argv.includes('--dry-run')
     console.log(`\n[deploy] 使用 CLI：${cliEntry}${isDryRun ? '（dry-run）' : ''}`)
-    deployAll(functionNames, cliEntry, envId, isDryRun)
+    console.log(`[deploy] 目标函数（${String(targets.length)}）：${targets.join('、')}`)
+    deployAll(targets, cliEntry, envId, isDryRun)
 }

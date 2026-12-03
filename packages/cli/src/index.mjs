@@ -66,7 +66,7 @@ const COMMANDS = {
     build: { ...build, usage: 'build [--report] [--update-baseline] [--fail-on-budget]' },
     verify: { ...verify, usage: 'verify [--allow-empty-env-id]' },
     check: { ...check, usage: 'check' },
-    deploy: { ...deploy, usage: 'deploy [--dry-run]' },
+    deploy: { ...deploy, usage: 'deploy [--only <fn>] [--dry-run]' },
     env: { ...env, usage: 'env list' },
     function: { ...functionCommand, usage: 'function <list|add|remove> [参数]' },
     template: { ...template, usage: 'template <list|show|scaffold|validate>' },

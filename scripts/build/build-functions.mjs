@@ -10,7 +10,9 @@
  * 复用约定：依赖闭包、目录治理与环境解析分别落在 scripts/build/lib/ 下，
  * 本文件只保留「扫描函数 → 构建 → 写配置」主流程，便于单测与复用。
  * 关键约束：包内函数按 .env 的 CLOUDBASE_FUNCTIONS 白名单选择（required 始终构建），
- * 消费端 cloudfunctions/ 自建函数全部参与，与包内同名即报错；产物统一落在消费端 .cloudbase/；
+ * 消费端 cloudfunctions/ 自建函数全部参与，与包内同名即报错；
+ * 当框架包与消费端指向同一目录（本仓库自构建）时只按框架包处理，避免同一批目录被判为同名冲突；
+ * 产物统一落在消费端 .cloudbase/；
  * .env 与依赖清单以消费方项目根为基准（CBF_ROOT 优先，否则 cwd）；
  * SDK 因 createRequire(import.meta.url) 无法内联，保持 external，
  * 由依赖闭包补依赖树；配置出现未展开的 {{env.*}} 模板即判定构建失败；同名依赖解析到不同真实路径直接失败；
@@ -98,7 +100,9 @@ function collectFunctionDirs(root) {
 }
 
 const frameworkFunctions = collectFunctionDirs(functionsRoot)
-const consumerFunctions = collectFunctionDirs(consumerFunctionsRoot)
+// 本仓库自构建时两个根指向同一目录：只收一次，否则每个函数都会被判为「框架包与消费端同名」
+const isFunctionsRootShared = path.resolve(consumerFunctionsRoot) === path.resolve(functionsRoot)
+const consumerFunctions = isFunctionsRootShared ? [] : collectFunctionDirs(consumerFunctionsRoot)
 
 /** 同名冲突直接中止，避免包内与消费端产物互相覆盖 */
 const frameworkNames = new Set(frameworkFunctions.map((item) => item.name))

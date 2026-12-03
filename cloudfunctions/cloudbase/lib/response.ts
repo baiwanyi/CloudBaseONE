@@ -83,7 +83,7 @@ export function normalizeRouteError<TData>(
         return {
             status: error.status,
             payload: failEnvelope<TData, string>(scope.requestId, action, {
-                code: error.status === 405 ? 'METHOD_NOT_ALLOWED' : 'BAD_REQUEST',
+                code: error.status === 405 ? 'METHOD_NOT_ALLOWED' : error.status === 413 ? 'PAYLOAD_TOO_LARGE' : 'BAD_REQUEST',
                 errcode: null,
                 message: error.message,
                 retryable: false,

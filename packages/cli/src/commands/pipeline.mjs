@@ -2,12 +2,12 @@
  * 流水线命令：build / verify / check / deploy，全部复用既有 scripts/ 实现。
  * 复用约定：本层只负责「顺序、退出码映射与结构化输出」，构建与部署细节仍由 scripts/ 承担。
  * 关键约束：build 必须先准备 .env 再打包；deploy 内部先构建，构建失败不得进入上传阶段；
- * 未实现的能力（如 deploy --dry-run）必须显式拒绝，不做静默忽略。
+ * deploy 的 --only 透传给部署脚本以支持分批上线；未实现的能力必须显式拒绝，不做静默忽略。
  */
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { emit, log, packageRoot } from '../lib/context.mjs'
-import { readFlag } from '../lib/args.mjs'
+import { readFlag, readValue } from '../lib/args.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { runScript } from '../lib/exec.mjs'
 import { compareSizes, readBaseline, renderReport, writeBaseline } from '../lib/size-report.mjs'
@@ -124,13 +124,17 @@ export const check = {
     },
 }
 
-/** 部署：先构建，再逐函数上传 */
+/** 部署：先构建，再逐函数上传；--only 只部署指定函数（逗号分隔），用于分批上线 */
 export const deploy = {
     summary: '构建后逐函数部署（需先 tcb login）',
-    async run(ctx) {
+    async run(ctx, { flags }) {
+        const only = readValue(flags, 'only')
         await runBuild(ctx)
         // --dry-run 透传给部署脚本：只打印命令、不做云端查询与上传，因此无需登录
-        const result = runScript(ctx, 'scripts/deploy/deploy-functions.mjs', ctx.dryRun ? ['--dry-run'] : [])
+        const result = runScript(ctx, 'scripts/deploy/deploy-functions.mjs', [
+            ...(ctx.dryRun ? ['--dry-run'] : []),
+            ...(only === null ? [] : ['--only', only]),
+        ])
         if (result.status !== EXIT.OK) {
             throw new CliError('部署失败：请查看上方输出', EXIT.FAILURE, 'E_DEPLOY', {
                 stdout: result.stdout,

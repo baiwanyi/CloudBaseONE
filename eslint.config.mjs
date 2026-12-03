@@ -14,10 +14,10 @@ import tseslint from 'typescript-eslint'
 
 export default defineConfig([
     // 检查各云函数与 packages：runtime 与 cli 是各云函数复用的源码包，必须同口径 lint。
-    // 排除构建产物、隔离的旧产物目录、本地调试临时打包目录（.cbf/）与 node_modules。
+    // 排除构建产物（dist/、.cloudbase/）、隔离的旧产物目录、本地调试临时打包目录（.cbf/）与 node_modules。
     // __tests__ 由 typecheck（tsconfig include）与 vitest 覆盖，不施加生产代码的 eslint 规则集；
     // 提级前测试位于 __tests__/cloudbase/ 时同样不在本配置范围内，这里保持原有边界。
-    globalIgnores(['node_modules/**', 'dist/**', 'dist.stale-*/**', '.cbf/**', '__tests__/**']),
+    globalIgnores(['node_modules/**', 'dist/**', 'dist.stale-*/**', '.cbf/**', '.cloudbase/**', '__tests__/**']),
     js.configs.recommended,
     tseslint.configs.recommendedTypeChecked,
     {

@@ -38,7 +38,7 @@ function readHealthData(): HealthData {
 
 /** 错误归一：健康检查无业务错误类型，任何异常都归为 500 兜底包络 */
 const normalizeError = createEnvelopeNormalizer<HealthPayload, HealthScope>({
-    mapError: (error, scope): NormalizedFailure<HealthPayload> => buildFailure(scope),
+    mapError: (error, scope): NormalizedFailure<HealthPayload> => buildFailure(scope, error),
     fallback: (error, scope): NormalizedFailure<HealthPayload> => ({
         status: 500,
         payload: internalEnvelope<HealthData>(scope.requestId, '健康检查异常', buildMeta(scope)),
