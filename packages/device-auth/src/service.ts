@@ -72,20 +72,23 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
             const pairingId = sha256Hex(normalizedCode)
             const pairing = await store.getDoc(config.collections.pairings, pairingId)
             if (pairing === null) throw authInvalid(LIFECYCLE_MESSAGES.pairingInvalid)
-            const expiresAt = pairing['expiresAt']
-            if (typeof expiresAt !== 'number' || expiresAt <= Date.now()) throw authInvalid(LIFECYCLE_MESSAGES.pairingExpired)
 
             const [masterKey] = config.masterKeys
             if (masterKey === undefined) throw internalError(LIFECYCLE_MESSAGES.missingMasterKey)
             let clientId = `dev-${randomHex(3)}`
             const clientSecret = createToken()
-            const group = typeof pairing['group'] === 'string' ? pairing['group'] : 'home'
-            const isClaimed = await store.updateWhere(
+            const rawGroup = pairing['group']
+            const group = typeof rawGroup === 'string' && /^[A-Za-z0-9_-]{1,64}$/u.test(rawGroup) ? rawGroup : 'home'
+            // 过期判断与未使用状态一并进入原子占位条件，避免临界时刻领取过期码或重复领取
+            const isClaimed = await store.updateWhereGt(
                 config.collections.pairings,
-                { _id: pairingId, used: false },
+                pairingId,
+                'expiresAt',
+                Date.now(),
                 { used: true, usedByClientId: clientId },
+                { used: false },
             )
-            if (isClaimed !== 1) throw authInvalid(LIFECYCLE_MESSAGES.pairingUsed)
+            if (isClaimed !== 1) throw authInvalid(LIFECYCLE_MESSAGES.pairingInvalid)
 
             const now = Date.now()
             const clientDoc: Record<string, unknown> = {
@@ -110,14 +113,22 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
                 isCreated = await store.insertDoc(config.collections.clients, clientId, clientDoc)
                 if (isCreated) break
                 const nextClientId = `dev-${randomHex(3)}`
-                await store.updateWhere(
+                const isRebound = await store.updateWhere(
                     config.collections.pairings,
                     { _id: pairingId, usedByClientId: clientId },
                     { usedByClientId: nextClientId },
                 )
+                if (isRebound !== 1) throw internalError(LIFECYCLE_MESSAGES.clientIdConflict)
                 clientId = nextClientId
             }
-            if (!isCreated) throw internalError(LIFECYCLE_MESSAGES.clientIdConflict)
+            if (!isCreated) {
+                await store.updateWhere(
+                    config.collections.pairings,
+                    { _id: pairingId, usedByClientId: clientId },
+                    { used: false, usedByClientId: null },
+                )
+                throw internalError(LIFECYCLE_MESSAGES.clientIdConflict)
+            }
             return { clientId, clientSecret, accountHints: await listAccountHints(group) }
         },
 
@@ -127,7 +138,8 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
         revokeAllSessions: sessions.revokeAllSessions,
 
         async disableClient(clientId): Promise<void> {
-            await store.updateDoc(config.collections.clients, clientId, { status: 'disabled' })
+            const updated = await store.updateDoc(config.collections.clients, clientId, { status: 'disabled' })
+            if (updated !== 1) return
             store.invalidateClientCache(clientId)
             await sessions.revokeAllSessions(clientId)
         },
@@ -141,12 +153,14 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
 
         /** 按偏移分页：cursor 为下一页起始偏移（0 起），排序稳定字段为 lastSeenAt */
         async listDevices(group, limit, cursor): Promise<readonly DeviceDescriptor[]> {
+            const safeLimit = Math.min(100, Math.max(1, limit))
+            const safeCursor = cursor === null ? 0 : Math.max(0, cursor)
             const rows = await store.queryDocs(
                 config.collections.clients,
                 { group },
                 {
-                    limit,
-                    skip: cursor === null ? 0 : cursor,
+                    limit: safeLimit,
+                    skip: safeCursor,
                     orderByField: 'lastSeenAt',
                     orderDirection: 'desc',
                 },
@@ -176,9 +190,11 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
             const fresh = await store.getDoc(config.collections.clients, clientId)
             const nextCipher = fresh?.['secretCipherNext']
             if (typeof nextCipher !== 'string' || nextCipher.length === 0) return false
-            // 只有当前主密钥能解出下一槽，提升后才不会把设备锁死
+            // 只有当前主密钥能解出下一槽，提升后才不会在旧密钥下线后把设备锁死
+            const [currentKey] = config.masterKeys
+            if (currentKey === undefined) return false
             try {
-                decryptSecret(nextCipher, config.masterKeys)
+                decryptSecret(nextCipher, [currentKey])
             } catch {
                 return false
             }
@@ -195,6 +211,8 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
         async ensureActions(clientId, actions): Promise<boolean> {
             const clientRead = await store.getClient(clientId)
             if (clientRead.record === null) return false
+            // 裸 * 与空串会让设备自我 DoS，入口直接拒绝
+            if (actions.some((action) => action.length === 0 || action === '*')) return false
             for (let attempt = 0; attempt < 2; attempt += 1) {
                 // 绕过 60 秒档案缓存直读最新动作
                 const fresh = await store.getDoc(config.collections.clients, clientId)
@@ -204,18 +222,17 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
                     : clientRead.record.actions
                 const missing = actions.filter((action) => !currentActions.includes(action))
                 if (missing.length === 0) return true
-                const updated = await store.updateDoc(config.collections.clients, clientId, {
-                    actions: [...currentActions, ...missing],
-                })
-                if (updated !== 1) return false
+                // 数组 CAS：仅当当前值仍是读到的快照时追加，避免并发覆盖
+                const updated = await store.appendWhereArray(
+                    config.collections.clients,
+                    clientId,
+                    'actions',
+                    currentActions,
+                    missing,
+                )
+                if (updated !== 1) continue
                 store.invalidateClientCache(clientId)
-                // 回读校验：并发写入可能覆盖本次追加，未全部落库则重试一轮
-                const check = await store.getDoc(config.collections.clients, clientId)
-                const checkRaw = check?.['actions']
-                const checkActions = Array.isArray(checkRaw) && checkRaw.every((item): item is string => typeof item === 'string')
-                    ? checkRaw
-                    : []
-                if (actions.every((action) => checkActions.includes(action))) return true
+                return true
             }
             return false
         },

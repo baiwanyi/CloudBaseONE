@@ -6,8 +6,8 @@
  */
 import type { DailyQuota } from './types'
 
-/** 新配对设备默认动作：业务动作由调用方追加，设备鉴权本身不认识具体业务动作 */
-export const DEFAULT_DEVICE_ACTIONS = ['cloudbase.*'] as const
+/** 新配对设备默认动作：对外动作统一为斜杠形式，device.auth/* 自管理端点由准入闸门豁免 */
+export const DEFAULT_DEVICE_ACTIONS = ['cloudbase/*'] as const
 
 /** 会话与配对有效期 */
 /**
@@ -46,3 +46,6 @@ export const STATUS_BY_CODE = {
     CREDENTIAL_INVALID: 500,
     CONFIG_MISSING: 500,
 } as const
+
+/** 降级拦截的 HTTP 状态：与 STATUS_BY_CODE 同口径，避免调用方硬编码 */
+export const DEGRADED_STATUS = 503

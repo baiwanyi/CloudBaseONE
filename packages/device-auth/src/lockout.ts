@@ -68,7 +68,7 @@ export function createFailureLockout(options: FailureLockoutOptions): FailureLoc
             const until = raw['lockedUntil']
             const failCount = raw['failCount']
             const windowStart = raw['windowStart']
-            const isFresh = typeof windowStart === 'number' && now - windowStart <= options.windowMs
+            const isFresh = typeof windowStart === 'number' && now >= windowStart && now - windowStart <= options.windowMs
             return {
                 lockedUntil: typeof until === 'number' && until > now ? until : null,
                 failCount: isFresh && typeof failCount === 'number' ? failCount : 0,
@@ -78,28 +78,38 @@ export function createFailureLockout(options: FailureLockoutOptions): FailureLoc
         async noteFailure(key: string): Promise<void> {
             const id = recordId(namespace, key)
             const now = Date.now()
-            await ensureRecord(id, now)
-            // 只重置已过期窗口：未过期窗口的计数必须保留，否则连续失败会被拆成多个窗口
-            // 同步刷新 expireAt，避免新窗口的计数被旧 TTL 提前清理
-            await store.updateWhereLt(id, 'windowStart', now - options.windowMs, {
-                failCount: 0,
-                windowStart: now,
-                expireAt: now + options.windowMs,
-            })
-            // 自增上限取 failureLimit - 1：第 failureLimit 次失败时条件不再成立，返回 0 即达阈值
-            const isCounted = await store.incWhereLessThan(id, 'failCount', 1, options.failureLimit - 1)
-            if (isCounted === 1) {
-                // 确保 TTL 覆盖当前窗口终点，避免锁定期前文档被清理
-                await store.update(id, { expireAt: now + options.windowMs })
-                return
+            try {
+                await ensureRecord(id, now)
+                // 只重置已过期窗口：未过期窗口的计数必须保留，否则连续失败会被拆成多个窗口
+                // 同步刷新 expireAt，避免新窗口的计数被旧 TTL 提前清理
+                await store.updateWhereLt(id, 'windowStart', now - options.windowMs, {
+                    failCount: 0,
+                    windowStart: now,
+                    expireAt: now + options.windowMs,
+                })
+                // 自增上限取 failureLimit - 1：第 failureLimit 次失败时条件不再成立，返回 0 即达阈值
+                const isCounted = await store.incWhereLessThan(id, 'failCount', 1, options.failureLimit - 1)
+                if (isCounted === 1) {
+                    // 确保 TTL 覆盖当前窗口终点，避免锁定期前文档被清理
+                    await store.update(id, { expireAt: now + options.windowMs })
+                    return
+                }
+                await store.update(id, { lockedUntil: now + options.lockMs, expireAt: now + options.lockMs })
+            } catch {
+                // 与 read 的 fail-open 口径一致：治理存储故障不应把签名失败放大成 500
             }
-            await store.update(id, { lockedUntil: now + options.lockMs, expireAt: now + options.lockMs })
         },
 
         async lock(key: string, lockedUntil: number): Promise<void> {
             const id = recordId(namespace, key)
-            await ensureRecord(id, Date.now())
-            await store.update(id, { lockedUntil, expireAt: lockedUntil })
+            const now = Date.now()
+            await ensureRecord(id, now)
+            await store.update(id, {
+                failCount: 0,
+                windowStart: now,
+                lockedUntil,
+                expireAt: lockedUntil,
+            })
         },
 
         async clear(key: string): Promise<void> {

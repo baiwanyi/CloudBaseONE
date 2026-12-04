@@ -5,6 +5,9 @@
  * 关键约束：不返回堆栈、令牌、密钥或数据库原始错误，所有失败都转成可展示的中文提示。
  */
 
+/** 设备停用文案：签名与生命周期共用同一句，避免两处漂移 */
+const DEVICE_DISABLED = '该设备已被停用，请重新配对'
+
 /** 通用失败文案 */
 export const AUTH_MESSAGES = {
     internal: '设备鉴权服务异常，请稍后重试',
@@ -22,7 +25,7 @@ export const SIGNATURE_MESSAGES = {
     credentialInvalid: '设备凭据无效，请重新配对',
     signatureMismatch: '请求签名校验未通过，请检查设备凭据与本机时间',
     nonceReplay: '重复的请求标识，疑似重放',
-    deviceDisabled: '该设备已被停用，请重新配对',
+    deviceDisabled: DEVICE_DISABLED,
     signatureLocked: '签名连续失败次数过多，请稍后重试',
     illegalActions: '设备动作配置含非法通配项，请联系管理员重新配对',
 } as const
@@ -44,14 +47,12 @@ export const LIFECYCLE_MESSAGES = {
     pairingLength: '配对码应为 8 位',
     deviceNameInvalid: '设备名不能为空且不超过 40 个字符',
     pairingInvalid: '配对码无效，请重新获取',
-    pairingExpired: '配对码已过期，请重新获取',
-    pairingUsed: '配对码已被使用',
     refreshInvalid: '刷新令牌无效，请重新建立会话',
     refreshIncomplete: '会话记录不完整，请重新建立会话',
     refreshReused: '刷新令牌疑似泄露，该设备全部会话已吊销',
     refreshConcurrent: '会话正在轮换，该设备全部会话已吊销',
     refreshRetry: '会话正在轮换，请稍后重试',
-    deviceDisabled: '该设备已被停用，请重新配对',
+    deviceDisabled: DEVICE_DISABLED,
     refreshExpired: '刷新令牌已过期，请重新建立会话',
     touchClient: '更新设备活跃时间失败',
     touchSession: '更新会话活跃时间失败',

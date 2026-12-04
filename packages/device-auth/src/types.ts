@@ -111,7 +111,6 @@ export interface QueryOptions {
     readonly skip?: number
     readonly orderByField?: string
     readonly orderDirection?: 'asc' | 'desc'
-    readonly lessThan?: { readonly field: string; readonly value: number }
 }
 
 /** A 类签名请求入参 */
@@ -122,6 +121,10 @@ export interface SignatureRequestInput {
     readonly signature: string
     readonly rawBody: string
     readonly clientIp: string | null
+    /** 本次请求对应的动作，命中路由后由调用方传入，用于设备动作白名单校验 */
+    readonly action: string | null
+    /** 本次请求对应的账号，用于设备账号白名单校验 */
+    readonly account: string | null
 }
 
 /** B 类会话请求入参 */
@@ -192,10 +195,15 @@ export interface DeviceAuthStore {
     readonly queryDocs: (collection: string, condition: Record<string, unknown>, options: QueryOptions) => Promise<Record<string, unknown>[]>
     /** 按条件统计文档数：设备列表用它统计活跃会话，避免拉全量再求长度 */
     readonly countDocs: (collection: string, condition: Record<string, unknown>) => Promise<number>
+    /** 原子数组追加：仅当文档当前数组值等于 expected 时追加，返回 1 表示成功 */
+    readonly appendWhereArray: (collection: string, id: string, field: string, expected: readonly unknown[], values: readonly unknown[]) => Promise<number>
+    /** 条件更新：仅当 id 对应文档的 field > value 且满足 extra 时写入 patch，返回 1 表示成功 */
+    readonly updateWhereGt: (collection: string, id: string, field: string, value: number, patch: Record<string, unknown>, extra?: Record<string, unknown>) => Promise<number>
     readonly setDoc: (collection: string, id: string, data: Record<string, unknown>) => Promise<void>
     readonly insertDoc: (collection: string, id: string, data: Record<string, unknown>) => Promise<boolean>
     readonly updateDoc: (collection: string, id: string, patch: Record<string, unknown>) => Promise<number>
     readonly updateWhere: (collection: string, condition: Record<string, unknown>, patch: Record<string, unknown>) => Promise<number>
+    /** 读取设备档案：调用方实现可带 60 秒缓存，回源失败时以 isDegraded=true 返回过期缓存 */
     readonly getClient: (clientId: string) => Promise<CacheReadResult<ClientRecord>>
     readonly invalidateClientCache: (clientId: string) => void
 }

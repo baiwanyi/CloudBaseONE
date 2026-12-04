@@ -5,7 +5,8 @@
  * 关键约束：返回的生命周期与校验服务共享同一份缓存与失败计数语义，禁止调用方各自创建实例。
  */
 export { DeviceAuthError, authForbidden, authInvalid, badRequest, internalError, rateLimited } from './errors'
-export { decryptSecret, encryptSecret, parseMasterKey } from './crypto'
+export { CryptoFormatError, SecretDecryptError, decryptSecret, encryptSecret, parseMasterKey } from './crypto'
+export { isAccountAllowed, isActionAllowed, hasIllegalWildcard } from './authorization'
 export { buildSignatureCanonical } from './signature'
 export { createDeviceAuthLifecycle, type DeviceAuthLifecycle } from './service'
 export { assertNotDegraded, createDeviceAuthVerification, type DeviceAuthVerification } from './verify'

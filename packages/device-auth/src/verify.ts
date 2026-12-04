@@ -14,7 +14,7 @@ import { AUTH_MESSAGES, SESSION_MESSAGES, SIGNATURE_MESSAGES } from './messages'
 import { assertSignatureShape, isSignatureValid, readClientSecrets } from './signature'
 import type { DeviceAuthLifecycle } from './service'
 import type { ClientRecord, DeviceAuthConfig, DeviceAuthStore, SignatureRequestInput, SessionRequestInput, AuthContext, SessionAuthContext, SessionRecord } from './types'
-import { sha256Hex } from '../../runtime/src/middleware'
+import { runSideEffectSafely, sha256Hex } from '../../runtime/src/middleware'
 
 /** 设备鉴权校验接口 */
 export interface DeviceAuthVerification {
@@ -108,7 +108,7 @@ export function createDeviceAuthVerification(
     return {
         async verifySignatureRequest(input): Promise<AuthContext> {
             assertSignatureShape(input, config.signatureWindowSeconds)
-            const { clientId, nonce, rawBody, clientIp } = input
+            const { clientId, nonce, rawBody, clientIp, action, account } = input
             const clientRead = await store.getClient(clientId)
             if (clientRead.record === null) throw authInvalid(SIGNATURE_MESSAGES.credentialInvalid)
             const client = clientRead.record
@@ -125,11 +125,19 @@ export function createDeviceAuthVerification(
                 throw authInvalid(SIGNATURE_MESSAGES.signatureMismatch)
             }
 
-            assertClientUsable(client, null, null)
-            if (lockState.lockedUntil !== null) {
-                throw rateLimited(secondsUntil(lockState.lockedUntil), SIGNATURE_MESSAGES.signatureLocked)
+            assertClientUsable(client, action, account)
+            // 判定前重读锁状态：校验耗时内可能已被并发失败请求锁定
+            const latestLockState = await lockout.read(key)
+            if (latestLockState.lockedUntil !== null) {
+                throw rateLimited(secondsUntil(latestLockState.lockedUntil), SIGNATURE_MESSAGES.signatureLocked)
             }
-            const expireAt = Date.now() + 2 * config.signatureWindowSeconds * 1000 + 60_000
+            // 重放窗口取「服务器当前时间」与「请求时间戳」两者的较小上界，避免远端窗口放大
+            const nowMs = Date.now()
+            const timestampMs = Number.parseInt(input.timestamp, 10) * 1000
+            const expireAt = Math.min(
+                nowMs + 2 * config.signatureWindowSeconds * 1000 + 60_000,
+                timestampMs + config.signatureWindowSeconds * 1000 + 60_000,
+            )
             const isNonceFresh = await store.insertDoc(config.collections.nonces, `${clientId}:${nonce}`, {
                 clientId,
                 nonce,
@@ -140,9 +148,9 @@ export function createDeviceAuthVerification(
                 // 重放不累计失败：否则截获一次合法请求反复重放即可把正常设备锁死
                 throw authInvalid(SIGNATURE_MESSAGES.nonceReplay)
             }
-            // 仅在确有历史失败时清除：正常路径不产生无条件删除写
+            // 仅在确有历史失败时清除：治理存储故障时不能让已消费 nonce 的请求反向失败
             if (lockState.failCount > 0) {
-                await lockout.clear(key)
+                await runSideEffectSafely('清除签名失败计数', () => lockout.clear(key))
             }
 
             return {
@@ -170,12 +178,12 @@ export function createDeviceAuthVerification(
             if (sessionExpiresAt <= Date.now()) throw authInvalid(SESSION_MESSAGES.expired)
 
             const clientRead = await store.getClient(sessionClientId)
-            if (clientRead.record === null) throw authInvalid(SESSION_MESSAGES.deviceMissing)
+            if (clientRead.record === null) throw authInvalid(SESSION_MESSAGES.invalid)
             const client = clientRead.record
             assertClientUsable(client, action, account)
 
             const session = toSessionRecord(rawSession, sessionId, sessionClientId, sessionExpiresAt)
-            void lifecycle.touchSession(sessionId, session.lastSeenAt).catch(() => {})
+            void runSideEffectSafely('更新会话活跃时间', () => lifecycle.touchSession(sessionId, session.lastSeenAt))
             return {
                 kind: 'session',
                 client,

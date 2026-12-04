@@ -96,7 +96,7 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
             rows.push(...page)
             if (page.length < 100) return rows
         }
-        return rows
+        throw new DeviceAuthError({ code: 'INTERNAL_ERROR', message: '活跃会话数超出分页上限', kind: 'internal' })
     }
 
     /** 写入后按最旧优先原子撤销超额活跃会话，供建立与轮换共用 */
@@ -110,7 +110,7 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
                 await store.updateWhere(
                     collections.sessions,
                     { _id: id, status: 'active' },
-                    { status: 'revoked' },
+                    { status: 'revoked', expireAt: Date.now() + REFRESH_GRACE_MS },
                 )
             }
         }
@@ -124,10 +124,11 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
         return grant
     }
 
-    /** 校验设备仍可用：refresh 路径不复用验签层的设备校验，必须单独确认状态 */
+    /** 校验设备仍可用：refresh 是写操作，必须直读最新档案，不能用 60 秒缓存 */
     async function assertClientActive(clientId: string): Promise<void> {
-        const clientRead = await store.getClient(clientId)
-        if (clientRead.record === null || clientRead.record.status !== 'active') {
+        const raw = await store.getDoc(collections.clients, clientId)
+        const status = raw?.['status']
+        if (raw === null || status !== 'active') {
             throw new DeviceAuthError({ code: 'AUTH_REVOKED', message: LIFECYCLE_MESSAGES.deviceDisabled, kind: 'auth' })
         }
     }
@@ -152,22 +153,31 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
         if (status === 'revoked') {
             // 宽限期内重复提交：客户端多半没收到上一次响应，按安全重试处理而不是吊销全部会话。
             // 用条件更新原子占用重试名额：同一旧 token 只能换取一次新会话，第二次即按泄露处理。
+            const now = Date.now()
             const rotatedAt = record['rotatedAt']
-            const isGracePeriod = typeof rotatedAt === 'number' && Date.now() - rotatedAt < REFRESH_GRACE_MS
-            const hasRefreshExpired = typeof refreshExpiresAt !== 'number' || refreshExpiresAt <= Date.now()
+            const isGracePeriod = typeof rotatedAt === 'number' && now >= rotatedAt && now - rotatedAt < REFRESH_GRACE_MS
+            const hasRefreshExpired = typeof refreshExpiresAt !== 'number' || refreshExpiresAt <= now
             if (isGracePeriod && !hasRefreshExpired) {
+                // 先确认设备仍可用再消耗重试名额，避免停用设备占用合法重试机会
+                await assertClientActive(clientId)
                 const claimed = await store.updateWhere(
                     collections.sessions,
                     { _id: sessionId, status: 'revoked', graceConsumedAt: null },
-                    { graceConsumedAt: Date.now() },
+                    { graceConsumedAt: now },
                 )
                 if (claimed === 1) {
-                    await assertClientActive(clientId)
                     const retried = buildSessionDocs(clientId, deviceId, ua)
                     await writeSession(retried.session)
                     await enforceSessionLimit(clientId)
                     await touchClient(clientId)
                     return retried.grant
+                }
+                // 名额已被并发请求占用：回读确认刚被消费，按安全重试要求客户端重发，
+                // 绝不吊销该设备其它会话（与首行约定一致）
+                const latest = await store.getDoc(collections.sessions, sessionId)
+                const consumedAt = latest?.['graceConsumedAt']
+                if (latest !== null && typeof consumedAt === 'number' && now - consumedAt < REFRESH_GRACE_MS) {
+                    throw new DeviceAuthError({ code: 'AUTH_INVALID', message: LIFECYCLE_MESSAGES.refreshRetry, kind: 'auth', retryable: true })
                 }
             }
             await revokeAllSessions(clientId)
@@ -190,7 +200,10 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
         )
         if (isRotated !== 1) {
             // 竞争失败：先撤销刚写入的新会话，避免留下无人认领的孤儿会话
-            await store.updateDoc(collections.sessions, String(session['_id']), { status: 'revoked' })
+            await store.updateDoc(collections.sessions, String(session['_id']), {
+                status: 'revoked',
+                expireAt: Date.now() + REFRESH_GRACE_MS,
+            })
             // 回读旧会话：若已被对方推进到宽限期，说明是并发重试而非泄露，只要求客户端重试
             const latest = await store.getDoc(collections.sessions, sessionId)
             const latestRotatedAt = latest?.['rotatedAt']
@@ -218,6 +231,7 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
     }
 
     async function touchSession(sessionId: string, lastSeenAt: number): Promise<void> {
+        if (sessionId.length === 0) return
         if (Date.now() - lastSeenAt < TOUCH_INTERVAL_MS) return
         await runSideEffectSafely(LIFECYCLE_MESSAGES.touchSession, async () => {
             await store.updateDoc(collections.sessions, sessionId, { lastSeenAt: Date.now() })

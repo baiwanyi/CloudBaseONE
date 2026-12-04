@@ -18,7 +18,8 @@ function isHexOfLength(value: string, length: number): boolean {
 
 /** 断言签名头形状与时间戳窗口 */
 export function assertSignatureShape(input: SignatureRequestInput, windowSeconds: number): void {
-    const { clientId, timestamp, nonce, signature } = input
+    const { clientId, timestamp, nonce, signature, rawBody } = input
+    if (typeof rawBody !== 'string') throw badRequest(SIGNATURE_MESSAGES.badHeader)
     const isShaped = CLIENT_ID_PATTERN.test(clientId)
         && TIMESTAMP_PATTERN.test(timestamp)
         && isHexOfLength(nonce, NONCE_LENGTH)
@@ -61,8 +62,10 @@ export function buildSignatureCanonical(clientId: string, timestamp: string, non
 export function isSignatureValid(input: SignatureRequestInput, secrets: readonly string[], bodyDigest: string): boolean {
     const canonical = buildSignatureCanonical(input.clientId, input.timestamp, input.nonce, bodyDigest)
     const received = input.signature.toLowerCase()
+    let isMatched = false
     for (const secret of secrets) {
-        if (isEqualDigest(hmacSha256Hex(secret, canonical), received)) return true
+        // 对所有槽都完成一次常量时间比较，避免命中顺序形成可测的耗时差异
+        if (isEqualDigest(hmacSha256Hex(secret, canonical), received)) isMatched = true
     }
-    return false
+    return isMatched
 }

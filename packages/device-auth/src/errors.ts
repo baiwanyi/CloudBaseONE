@@ -20,15 +20,23 @@ export class DeviceAuthError extends Error {
         super(init.message ?? AUTH_MESSAGES.internal)
         this.name = 'DeviceAuthError'
         this.code = init.code
+        if (init.status !== undefined && (init.status < 100 || init.status > 599)) {
+            throw new TypeError(`非法 HTTP 状态码：${init.status}`)
+        }
         this.status = init.status ?? STATUS_BY_CODE[init.code]
         this.retryable = init.retryable ?? false
         this.retryAfterSeconds = init.retryAfterSeconds
         this.kind = init.kind ?? defaultKind(init.code)
     }
 
-    /** 同包/同模块实例判定：跨 realm 或重复安装时 instanceof 会失效 */
+    /** 形状判定：先走 instanceof 快路径，再按公开字段识别跨 realm 或重复安装的实例 */
     public static is(error: unknown): error is DeviceAuthError {
-        return error instanceof DeviceAuthError
+        if (error instanceof DeviceAuthError) return true
+        if (typeof error !== 'object' || error === null) return false
+        if (!('name' in error) || error.name !== 'DeviceAuthError') return false
+        if (!('code' in error) || typeof error.code !== 'string') return false
+        if (!('status' in error) || typeof error.status !== 'number') return false
+        return 'kind' in error && typeof error.kind === 'string'
     }
 }
 

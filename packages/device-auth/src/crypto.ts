@@ -31,9 +31,19 @@ export class SecretDecryptError extends Error {
     }
 }
 
+/** 严格解码规范 base64：Node 的 Buffer.from 会忽略非法字符，必须先验证再复编码比对 */
+function decodeStrictBase64(value: string, message: string): Buffer {
+    if (!/^[A-Za-z0-9+/]*={0,2}$/u.test(value) || value.length % 4 !== 0) {
+        throw new CryptoFormatError(message)
+    }
+    const decoded = Buffer.from(value, 'base64')
+    if (decoded.toString('base64') !== value) throw new CryptoFormatError(message)
+    return decoded
+}
+
 /** 解析 32 字节 base64 主密钥，只校验形状不回显内容 */
 export function parseMasterKey(base64Value: string): Buffer {
-    const key = Buffer.from(base64Value, 'base64')
+    const key = decodeStrictBase64(base64Value, AUTH_MESSAGES.cipherFormat)
     if (key.length !== MASTER_KEY_BYTE_LENGTH) {
         throw new CryptoFormatError(AUTH_MESSAGES.keyLength(MASTER_KEY_BYTE_LENGTH, key.length))
     }
@@ -59,9 +69,12 @@ export function decryptSecret(cipherText: string, keys: readonly Buffer[]): stri
     if (parts.length !== 4 || version !== CIPHER_VERSION || ivPart === undefined || tagPart === undefined || dataPart === undefined) {
         throw new SecretDecryptError(AUTH_MESSAGES.cipherFormat)
     }
-    const iv = Buffer.from(ivPart, 'base64')
-    const tag = Buffer.from(tagPart, 'base64')
-    const data = Buffer.from(dataPart, 'base64')
+    const iv = decodeStrictBase64(ivPart, AUTH_MESSAGES.cipherFormat)
+    const tag = decodeStrictBase64(tagPart, AUTH_MESSAGES.cipherFormat)
+    const data = decodeStrictBase64(dataPart, AUTH_MESSAGES.cipherFormat)
+    if (iv.length !== IV_BYTE_LENGTH || tag.length !== 16 || data.length === 0) {
+        throw new SecretDecryptError(AUTH_MESSAGES.cipherFormat)
+    }
     for (const key of keys) {
         try {
             const decipher = createDecipheriv('aes-256-gcm', key, iv)
