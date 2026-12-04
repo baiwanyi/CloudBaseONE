@@ -93,11 +93,18 @@ export function readRawBody(
     event: HttpEvent,
     maxBodyBytes?: number,
 ): { rawBody: string; bodyBytes: number } {
-    const body = typeof event.body === 'string' ? event.body : ''
-    if (maxBodyBytes !== undefined && event.isBase64Encoded === true && body.length > Math.ceil(maxBodyBytes * 4 / 3)) {
-        throw new HttpInputError(`请求体超过 ${maxBodyBytes} 字节上限`, 413)
+    const raw = typeof event.body === 'string' ? event.body : ''
+    const isBase64 = event.isBase64Encoded === true
+    const body = isBase64 ? raw.replace(/[\t\n\v\f\r ]/gu, '') : raw
+    if (isBase64) {
+        if (maxBodyBytes !== undefined && body.length > Math.ceil(maxBodyBytes * 4 / 3)) {
+            throw new HttpInputError(`请求体超过 ${maxBodyBytes} 字节上限`, 413)
+        }
+        if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(body)) {
+            throw new HttpInputError('请求体不是合法的 base64 编码')
+        }
     }
-    const rawBody = event.isBase64Encoded === true ? Buffer.from(body, 'base64').toString('utf8') : body
+    const rawBody = isBase64 ? Buffer.from(body, 'base64').toString('utf8') : body
     return { rawBody, bodyBytes: Buffer.byteLength(rawBody, 'utf8') }
 }
 

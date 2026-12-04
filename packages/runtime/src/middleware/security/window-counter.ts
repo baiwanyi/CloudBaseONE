@@ -43,7 +43,7 @@ export function createWindowCounter(options: WindowCounterOptions = {}): WindowC
             const existing = table.get(key)
             if (existing !== undefined) {
                 // 窗口长度变化时立即重置，避免不同语义的计数混用
-                const isExpired = existing.windowMs !== windowMs || now - existing.windowStart >= windowMs
+                const isExpired = existing.windowMs !== windowMs || now < existing.windowStart || now - existing.windowStart >= windowMs
                 if (isExpired) {
                     existing.count = 1
                     existing.windowStart = now

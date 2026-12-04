@@ -9,7 +9,7 @@
  * internalEnvelope 构造六字段包络，只回固定文案，不回显原始错误文本。
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { renderResponse } from './response'
+import { isValidHeaderName, isValidHeaderValue, renderResponse } from './response'
 import type { HttpEvent, HttpResponse } from './types'
 import { internalEnvelope } from '../../shared/envelope'
 
@@ -22,34 +22,58 @@ const DEFAULT_PORT = 9000
 /** 单次请求的处理入口：与云函数事件入口同签名 */
 type HttpEntry = (event: unknown) => Promise<HttpResponse>
 
-/** 读取完整请求体：超过上限立即中断并抛错 */
+/** 请求体超过适配层上限：区别于普通异常，需回 413 而不是 500 */
+class RequestBodyTooLargeError extends Error {
+    public constructor() {
+        super('请求体超过适配层上限')
+        this.name = 'RequestBodyTooLargeError'
+    }
+}
+
+/** 读取完整请求体：超过上限回 413，不直接断开连接 */
 function readRequestBody(request: IncomingMessage): Promise<Buffer> {
     return new Promise((resolve, reject) => {
         const chunks: Buffer[] = []
         let total = 0
         let isSettled = false
-        const fail = (error: Error): void => {
+        function cleanup(): void {
+            request.removeListener('data', onData)
+            request.removeListener('end', onEnd)
+            request.removeListener('error', onError)
+            request.removeListener('close', onClose)
+        }
+        function settle(finish: () => void): void {
             if (isSettled) return
             isSettled = true
-            reject(error)
+            cleanup()
+            finish()
         }
-        request.on('data', (chunk: Buffer) => {
+        function fail(error: Error): void {
+            settle(() => reject(error))
+        }
+        function onData(chunk: Buffer): void {
             if (isSettled) return
             total += chunk.length
             if (total > MAX_REQUEST_BYTES) {
-                fail(new Error('请求体超过适配层上限'))
-                request.destroy()
+                fail(new RequestBodyTooLargeError())
+                request.resume()
                 return
             }
             chunks.push(chunk)
-        })
-        request.on('end', () => {
-            if (isSettled) return
-            isSettled = true
-            resolve(Buffer.concat(chunks))
-        })
-        request.on('error', fail)
-        request.on('close', () => fail(new Error('请求连接提前关闭')))
+        }
+        function onEnd(): void {
+            settle(() => resolve(Buffer.concat(chunks)))
+        }
+        function onError(error: Error): void {
+            fail(error)
+        }
+        function onClose(): void {
+            fail(new Error('请求连接提前关闭'))
+        }
+        request.on('data', onData)
+        request.on('end', onEnd)
+        request.on('error', onError)
+        request.on('close', onClose)
     })
 }
 
@@ -95,13 +119,26 @@ export async function toHttpEvent(request: IncomingMessage): Promise<HttpEvent> 
     }
 }
 
-/** 写回业务响应：状态码、头集合与 body 原样透出 */
+/** 写回业务响应：先校验全部头，避免部分写入污染 500 兜底响应 */
 export function writeResponse(response: ServerResponse, result: HttpResponse): void {
-    response.statusCode = result.statusCode
-    for (const [key, value] of Object.entries(result.headers)) {
-        response.setHeader(key, value)
+    const entries = Object.entries(result.headers)
+    for (const [key, value] of entries) {
+        if (!isValidHeaderName(key) || !isValidHeaderValue(value)) {
+            throw new Error('响应头不合法')
+        }
     }
-    response.end(result.isBase64Encoded ? Buffer.from(result.body, 'base64') : result.body)
+    response.statusCode = result.statusCode
+    const applied: string[] = []
+    try {
+        for (const [key, value] of entries) {
+            response.setHeader(key, value)
+            applied.push(key)
+        }
+        response.end(result.isBase64Encoded ? Buffer.from(result.body, 'base64') : result.body)
+    } catch (error) {
+        for (const key of applied) response.removeHeader(key)
+        throw error
+    }
 }
 
 /** 处理一次请求：适配 → 调用 → 写回；适配层自身的异常经统一出口降级为 500 */
@@ -109,9 +146,12 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse,
     try {
         const event = await toHttpEvent(request)
         writeResponse(response, await entry(event))
-    } catch {
+    } catch (error) {
         if (response.destroyed || response.writableEnded) return
-        writeResponse(response, renderResponse(500, internalEnvelope('', '请求处理失败', { attempts: 0, durationMs: 0 })))
+        const isTooLarge = error instanceof RequestBodyTooLargeError
+        const status = isTooLarge ? 413 : 500
+        const message = isTooLarge ? '请求体超过适配层上限' : '请求处理失败'
+        writeResponse(response, renderResponse(status, internalEnvelope('', message, { attempts: 0, durationMs: 0 })))
     }
 }
 

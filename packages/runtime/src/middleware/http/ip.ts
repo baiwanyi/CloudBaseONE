@@ -80,18 +80,7 @@ export function resolveClientIp(event: unknown, fieldOverride: string | null = n
             return normalized
         }
     }
-    // 按值兜底：字段名不含 IP 语义的条目一律跳过，避免回显参数等任意字符串影响来源判定
-    for (const [field, value] of Object.entries(context)) {
-        if (typeof value !== 'string' || value.length === 0) {
-            continue
-        }
-        if (!/(?:ip|addr|address)$/iu.test(field)) {
-            continue
-        }
-        const normalized = normalizeIp(value)
-        if (normalized !== null) {
-            return normalized
-        }
-    }
+    // 不按字段名后缀兜底：网关可能把请求头透传进 requestContext（如 xRealIp），
+    // 客户端可写字段一旦被当作来源 IP，就能绕过 IP 锁定与准入。只认显式配置字段。
     return null
 }

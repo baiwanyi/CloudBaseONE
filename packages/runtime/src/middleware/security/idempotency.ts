@@ -46,7 +46,7 @@ export type ClaimOutcome =
 
 /** 幂等能力：complete/fail 必须携带 claim 时的 requestId，防止旧请求覆盖被接管的新状态 */
 export interface IdempotencyManager {
-    readonly claim: (clientId: string, action: string, key: string | null, requestId: string) => Promise<ClaimOutcome | null>
+    readonly claim: (clientId: string, action: string, key: string | null, requestId: string) => Promise<ClaimOutcome>
     readonly complete: (recordId: string, requestId: string, action: string, data: Record<string, unknown>) => Promise<void>
     readonly fail: (recordId: string, requestId: string, errorCode: string) => Promise<void>
 }
@@ -87,7 +87,7 @@ export function createIdempotencyManager(options: IdempotencyOptions): Idempoten
         action: string,
         key: string | null,
         requestId: string,
-    ): Promise<ClaimOutcome | null> {
+    ): Promise<ClaimOutcome> {
         if (key === null) {
             throw options.missingKey()
         }
@@ -109,22 +109,12 @@ export function createIdempotencyManager(options: IdempotencyOptions): Idempoten
         if (record === null) {
             throw options.conflict(1)
         }
-        // 记录已过期：storage TTL 失效时不能永久重放旧结果，重新占位执行
+        // 记录已过期：终态不再重新占位，避免同一幂等键重复产生不可逆副作用
         if (record.expireAt !== null && record.expireAt <= now) {
-            const isReset = await store.replaceWhere(
-                id,
-                { status: record.status, expireAt: record.expireAt },
-                {
-                    status: 'pending',
-                    requestId,
-                    createdAt: now,
-                    updatedAt: now,
-                    expireAt: options.expiry(now),
-                },
-            )
-            return isReset
-                ? { kind: 'claim', recordId: id, requestId }
-                : { kind: 'conflict', retryAfterSeconds: 1 }
+            if (record.status === 'done') {
+                return { kind: 'replay', data: pickReplayData(raw ?? {}, options.replayFields(action)) }
+            }
+            return { kind: 'conflict', retryAfterSeconds: 1 }
         }
         if (record.status === 'done') {
             return { kind: 'replay', data: pickReplayData(raw ?? {}, options.replayFields(action)) }

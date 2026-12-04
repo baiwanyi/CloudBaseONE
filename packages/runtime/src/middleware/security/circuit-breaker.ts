@@ -89,11 +89,19 @@ export function createCircuitBreaker(options: CircuitBreakerOptions): CircuitBre
         return record
     }
 
+    /** 熔断判定必须回源：本地 TTL 缓存会让跨实例的 open/probing 在 TTL 内被绕过 */
+    async function readFresh(id: string): Promise<CircuitRecord | null> {
+        const raw = await options.store.get(id)
+        const record = raw === null ? null : toRecord(raw)
+        cache.set(id, record)
+        return record
+    }
+
     async function assertClosed(scopes: readonly string[]): Promise<void> {
         const now = Date.now()
         for (const scope of scopes) {
             const id = options.recordId(scope)
-            const record = await read(id)
+            const record = await readFresh(id)
             if (record === null) {
                 continue
             }

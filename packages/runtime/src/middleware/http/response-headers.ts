@@ -9,13 +9,21 @@ import { resolveCorsHeaders } from './cors'
 import type { DispatchResult } from './types'
 import { isRecord } from '../guards'
 
-/** 从原始事件读取 Origin：解析失败或守卫抛错时仍能为错误响应附上 CORS 头 */
-export function readEventOrigin(event: unknown): string | undefined {
+/** 按头名读取原始事件头：键大小写不敏感，避免平台保留原始大小写时漏读 */
+export function readEventHeader(event: unknown, name: string): string | undefined {
     if (!isRecord(event)) return undefined
     const headers = event['headers']
     if (!isRecord(headers)) return undefined
-    const origin = headers['origin']
-    return typeof origin === 'string' ? origin : undefined
+    const lowerName = name.toLowerCase()
+    for (const [key, value] of Object.entries(headers)) {
+        if (key.toLowerCase() === lowerName && typeof value === 'string') return value
+    }
+    return undefined
+}
+
+/** 从原始事件读取 Origin：解析失败或守卫抛错时仍能为错误响应附上 CORS 头 */
+export function readEventOrigin(event: unknown): string | undefined {
+    return readEventHeader(event, 'origin')
 }
 
 /** 收集 CORS 与钩子附加头；两项各自降级，避免一项失败连带丢失另一项 */

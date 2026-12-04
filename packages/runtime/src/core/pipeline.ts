@@ -49,14 +49,11 @@ export async function runPipeline<TScope>(
     try {
         await dispatch(0)
     } catch {
-        if (originalError instanceof Error) throw originalError
-        if (originalError !== undefined) throw new Error('中间件执行失败（非 Error 异常）')
-        throw new Error('中间件 next() 被重复调用')
+        // 未被吞掉的异常同样落入 originalError，统一在下方抛出
     }
+    if (originalError instanceof Error) throw originalError
+    if (originalError !== undefined) throw new Error('中间件执行失败（非 Error 异常）')
     if (!isReachedEnd) {
-        // 中间件吞掉下游异常且未走到末端：优先抛出原始错误，保留业务码与文案
-        if (originalError instanceof Error) throw originalError
-        if (originalError !== undefined) throw new Error('中间件执行失败（非 Error 异常）')
         throw new Error('中间件未调用 next()：拦截请抛出业务错误，不要静默跳过')
     }
 }

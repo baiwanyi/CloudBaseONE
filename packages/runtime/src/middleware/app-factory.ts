@@ -110,6 +110,15 @@ function normalizeFailure<TPayload, TScope extends RequestScopeBase>(
     }
 }
 
+type CorsOriginsOption = readonly string[] | (() => readonly string[])
+
+/** 读取并校验跨域白名单：函数形态返回值与数组形态走同一校验，非法配置直接暴露 */
+function resolveValidatedOrigins(corsOrigins: CorsOriginsOption): readonly string[] {
+    const origins = typeof corsOrigins === 'function' ? corsOrigins() : corsOrigins
+    assertCorsOrigins(origins)
+    return origins
+}
+
 /**
  * 创建云函数入口。
  * 返回的函数符合平台「事件进、响应出」的调用约定，可直接作为 handler 导出。
@@ -137,6 +146,9 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
     // 数组形态在构造期校验：跨域配置错误必须立即暴露，不能等到请求时才静默不输出 CORS 头
     if (typeof corsOrigins !== 'function') {
         assertCorsOrigins(corsOrigins)
+    }
+    if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes <= 0) {
+        throw new Error('maxBodyBytes 必须是正整数')
     }
 
     return async function main(event: unknown): Promise<HttpResponse> {
@@ -170,7 +182,7 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
             scope.bodyDigest = request.bodyDigest
             if (request.method === 'OPTIONS') {
                 // 预检只回写 CORS 头，不进入守卫与分发：鉴权类守卫会把浏览器的合法预检挡掉
-                const allowedOrigins = typeof corsOrigins === 'function' ? corsOrigins() : corsOrigins
+                const allowedOrigins = resolveValidatedOrigins(corsOrigins)
                 return renderResponse(204, null, resolvePreflightHeaders(
                     requestOrigin,
                     allowedOrigins,
@@ -194,7 +206,7 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
                     }, { attempts: 0, durationMs: Date.now() - scope.startedAt }) as TPayload,
                 }
                 const fallbackHeaders = collectResponseHeaders<TPayload, TScope>(
-                    requestOrigin, corsOrigins, resolveResponseHeaders, fallbackResult, scope,
+                    requestOrigin, resolveValidatedOrigins(corsOrigins), resolveResponseHeaders, fallbackResult, scope,
                 )
                 return renderResponse(500, fallbackResult.payload, fallbackHeaders, securityHeaders)
             }
@@ -212,7 +224,7 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
         }
 
         const extraHeaders = collectResponseHeaders<TPayload, TScope>(
-            requestOrigin, corsOrigins, resolveResponseHeaders, result, scope,
+            requestOrigin, resolveValidatedOrigins(corsOrigins), resolveResponseHeaders, result, scope,
         )
         return renderResponse(result.status, result.payload, extraHeaders, securityHeaders)
     }

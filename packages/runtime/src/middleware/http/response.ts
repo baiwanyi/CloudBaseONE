@@ -18,6 +18,7 @@ export const DEFAULT_SECURITY_HEADERS: Readonly<Record<string, string>> = {
     'Referrer-Policy': 'no-referrer',
     'Cache-Control': 'no-store',
     'Content-Security-Policy': "default-src 'none'",
+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
 }
 
 /**
@@ -60,9 +61,22 @@ function buildFallbackBody(payload: unknown): string {
 function hasControlChar(value: string): boolean {
     for (const char of value) {
         const code = char.codePointAt(0) ?? 0
-        if (code <= 0x1f || code === 0x7f) return true
+        if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true
     }
     return false
+}
+
+/** RFC 7230 token：头名只允许 tchar */
+const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u
+
+/** 校验头名：必须是 token 且不含控制字符 */
+export function isValidHeaderName(name: string): boolean {
+    return HEADER_NAME_PATTERN.test(name) && !hasControlChar(name)
+}
+
+/** 校验头值：不含 C0/DEL/C1 控制字符 */
+export function isValidHeaderValue(value: string): boolean {
+    return !hasControlChar(value)
 }
 
 /** 合并附加头：过滤非法头名/头值，且不允许覆盖安全基线中的任何头 */
@@ -72,7 +86,7 @@ function mergeHeaders(
 ): Record<string, string> {
     const result: Record<string, string> = { ...baseHeaders }
     for (const [name, value] of Object.entries(extraHeaders)) {
-        if (hasControlChar(name) || hasControlChar(value)) continue
+        if (!isValidHeaderName(name) || !isValidHeaderValue(value)) continue
         if (Object.prototype.hasOwnProperty.call(result, name)) continue
         result[name] = value
     }

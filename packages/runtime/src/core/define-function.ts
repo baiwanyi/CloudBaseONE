@@ -55,11 +55,11 @@ export function defineFunction<TScope extends RequestScopeBase, TPayload>(
         ...rest,
         dispatch: async (request: CloudFunctionRequest, scope: TScope): Promise<DispatchResult<TPayload>> => {
             const ctx: PipelineContext<TScope> = { request, scope }
+            await runPipeline(middlewares, ctx)
             const found = table.lookup(request.method, request.path)
             if ('miss' in found) {
                 return await onMiss(ctx, found.miss)
             }
-            await runPipeline(middlewares, ctx)
             await runGuards(found.hit.value.guards ?? [], request, scope)
             return found.hit.value.handler({ ...ctx, params: found.hit.params })
         },

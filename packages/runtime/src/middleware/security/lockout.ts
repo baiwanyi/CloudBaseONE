@@ -51,6 +51,8 @@ export function createLockoutTable(options: LockoutTableOptions = {}): LockoutTa
                     evictOldestEntry(table)
                 }
             }
+            // 先删后插：已存在的键也要刷新到 Map 末尾，避免过期锁长期停在淘汰前沿
+            table.delete(key)
             table.set(key, lockedUntil)
         },
         clear(): void {

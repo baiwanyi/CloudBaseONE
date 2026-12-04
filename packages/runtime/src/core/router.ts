@@ -86,6 +86,15 @@ function decodeParam(raw: string): string {
     }
 }
 
+/** 路径参数安全校验：拒绝控制字符与父级跳转段，通配段同样适用 */
+function isUnsafePathValue(decoded: string): boolean {
+    for (const char of decoded) {
+        const code = char.codePointAt(0) ?? 0
+        if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true
+    }
+    return decoded.split(/[\\/]/u).some((segment) => segment === '..')
+}
+
 /** 创建路由表：静态与动态分开存放，查找先静态后动态 */
 export function createRouteTable<TValue>(): RouteTable<TValue> {
     const staticTable = new Map<string, Map<string, TValue>>()
@@ -162,8 +171,8 @@ export function createRouteTable<TValue>(): RouteTable<TValue> {
                 const raw = matched[index + 1]
                 if (raw === undefined) return
                 const decoded = decodeParam(raw)
-                // 通配段允许跨段路径；单段参数解码后不得引入分隔符或父级跳转
-                if (key !== 'rest' && /[/\\\0]|(^|\/)\.\.(\/|$)/u.test(decoded)) {
+                // 通配段允许跨段路径，但控制字符与父级跳转一律拒绝；单段参数另禁分隔符
+                if (isUnsafePathValue(decoded) || (key !== 'rest' && /[/\\]/u.test(decoded))) {
                     throw new HttpInputError('路径参数不合法')
                 }
                 params[key] = decoded

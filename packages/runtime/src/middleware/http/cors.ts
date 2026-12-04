@@ -85,7 +85,11 @@ export function resolvePreflightHeaders(
         'Access-Control-Max-Age': String(PREFLIGHT_MAX_AGE_SECONDS),
     }
     if (requestMethod !== undefined && ECHO_PATTERN.test(requestMethod)) {
-        headers['Access-Control-Allow-Methods'] = requestMethod.toUpperCase()
+        const methods = requestMethod.split(',').map((item) => item.trim().toUpperCase())
+        const knownMethods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
+        if (methods.every((method) => knownMethods.has(method))) {
+            headers['Access-Control-Allow-Methods'] = [...new Set(methods)].join(', ')
+        }
     }
     if (requestHeaders !== undefined && ECHO_PATTERN.test(requestHeaders)) {
         headers['Access-Control-Allow-Headers'] = requestHeaders

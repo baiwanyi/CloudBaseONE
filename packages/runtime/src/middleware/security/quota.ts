@@ -77,8 +77,10 @@ export function createQuotaManager<TTier extends string = QuotaTier>(
         return typeof count === 'number' ? count : 0
     }
 
-    /** 回滚一次扣减：调用方已保证文档存在，减 1 不会把计数打成负数 */
+    /** 回滚一次扣减：先确认文档存在，避免跨日/TTL 边界初始化 0 后再减出负计数 */
     async function rollback(id: string, expiry: number): Promise<void> {
+        const current = await store.get(id)
+        if (current === null) return
         await store.inc(id, 'count', -1, { count: 0, expireAt: expiry })
     }
 

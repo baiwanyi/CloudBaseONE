@@ -41,51 +41,45 @@ export function inspectJsonShape(value: unknown, depth: number, counter: ShapeCo
     return walk(value, depth, counter, limits, new WeakSet())
 }
 
-/** 递归遍历：seen 在整棵树内共享，检测循环引用 */
+/** 递归遍历：ancestors 只容纳当前调用栈上的对象，兄弟节点复用同一对象不算循环 */
 function walk(
     value: unknown,
     depth: number,
     counter: ShapeCounter,
     limits: JsonShapeLimits,
-    seen: WeakSet<object>,
+    ancestors: WeakSet<object>,
 ): string | null {
     const maxDepth = limits.maxDepth ?? DEFAULT_MAX_JSON_DEPTH
     const maxKeys = limits.maxKeys ?? DEFAULT_MAX_JSON_KEYS
     if (depth > maxDepth) {
         return `请求体嵌套层级超过 ${maxDepth} 层`
     }
-    if (typeof value === 'object' && value !== null) {
-        if (seen.has(value)) return '请求体含循环引用'
-        seen.add(value)
-    }
-    if (Array.isArray(value)) {
-        const limitError = accumulateKeys(counter, value.length, maxKeys)
-        if (limitError !== null) {
-            return limitError
-        }
-        for (const item of value) {
-            const error = walk(item, depth + 1, counter, limits, seen)
-            if (error !== null) {
-                return error
-            }
-        }
-        return null
-    }
     if (typeof value !== 'object' || value === null) {
         return null
     }
-    const entries = Object.entries(value)
-    const limitError = accumulateKeys(counter, entries.length, maxKeys)
-    if (limitError !== null) {
-        return limitError
-    }
-    for (const [, item] of entries) {
-        const error = walk(item, depth + 1, counter, limits, seen)
-        if (error !== null) {
-            return error
+    if (ancestors.has(value)) return '请求体含循环引用'
+    ancestors.add(value)
+    try {
+        if (Array.isArray(value)) {
+            const limitError = accumulateKeys(counter, value.length, maxKeys)
+            if (limitError !== null) return limitError
+            for (const item of value) {
+                const error = walk(item, depth + 1, counter, limits, ancestors)
+                if (error !== null) return error
+            }
+            return null
         }
+        const entries = Object.entries(value)
+        const limitError = accumulateKeys(counter, entries.length, maxKeys)
+        if (limitError !== null) return limitError
+        for (const [, item] of entries) {
+            const error = walk(item, depth + 1, counter, limits, ancestors)
+            if (error !== null) return error
+        }
+        return null
+    } finally {
+        ancestors.delete(value)
     }
-    return null
 }
 
 /**

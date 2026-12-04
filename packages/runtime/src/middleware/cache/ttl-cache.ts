@@ -25,6 +25,8 @@ export interface TtlCacheOptions {
 export interface TtlCache<T> {
     /** 读取缓存：未命中或已过期时 hit=false，但 stale 仍可能保留旧值 */
     read(key: string): CacheRead<T>
+    /** 读取或回源：同一键的并发回源合并为一次，避免缓存击穿 */
+    getOrLoad(key: string, loader: () => Promise<T>): Promise<T>
     /** 写入值并刷新有效期 */
     set(key: string, value: T): void
     /** 主动使单个键过期但保留值，供降级兜底使用 */
@@ -52,6 +54,7 @@ export function createTtlCache<T>(ttlMs: number, options: TtlCacheOptions = {}):
     const maxEntries = configuredMax
     const effectiveTtl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : 0
     const table = new Map<string, CacheEntry<T>>()
+    const inFlight = new Map<string, Promise<T>>()
 
     /** 写入前按最久未使用淘汰，避免随机键撑爆内存 */
     function ensureCapacity(key: string): void {
@@ -73,7 +76,24 @@ export function createTtlCache<T>(ttlMs: number, options: TtlCacheOptions = {}):
                 table.set(key, entry)
                 return { hit: true, fresh: entry.value, stale: entry.value }
             }
+            // 过期读也刷新 LRU 顺序，避免热点 key 过期后反被淘汰
+            table.delete(key)
+            table.set(key, entry)
             return { hit: false, fresh: null, stale: entry.value }
+        },
+        async getOrLoad(key: string, loader: () => Promise<T>): Promise<T> {
+            const cached = this.read(key)
+            if (cached.hit && cached.fresh !== null) return cached.fresh
+            const pending = inFlight.get(key)
+            if (pending !== undefined) return await pending
+            const task = loader().then((value) => {
+                this.set(key, value)
+                return value
+            }).finally(() => {
+                inFlight.delete(key)
+            })
+            inFlight.set(key, task)
+            return await task
         },
         set(key: string, value: T): void {
             ensureCapacity(key)
