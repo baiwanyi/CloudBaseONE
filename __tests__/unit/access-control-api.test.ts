@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invalidateAccessSnapshot } from '../../cloudfunctions/cloudbase/lib/accessControl'
+import { resetConfigForTest } from '../../cloudfunctions/cloudbase/lib/config'
 import { writeRequestLog } from '../../cloudfunctions/cloudbase/lib/request-log.service'
 import { main } from '../../cloudfunctions/cloudbase/index'
 import type { HttpResponse } from '../../packages/runtime/src/middleware'
@@ -66,23 +67,25 @@ function readEnvelope(response: HttpResponse): { readonly action: string | null;
     return JSON.parse(response.body) as { action: string | null; error: { code: string } | null }
 }
 
-/** 配置白名单并只允许一个来源 */
+/** 配置白名单并只允许一个来源：先加规则再启用，避免管理端点被自身策略锁死 */
 async function configureWhitelist(allowedIp: string): Promise<void> {
-    const config = await invokeRoot({ action: 'accessControl.config', credential: TEST_API_KEY, enabled: true, mode: 'whitelist' })
-    expect(config.statusCode).toBe(200)
     const added = await invokeRoot({ action: 'accessRule.set', credential: TEST_API_KEY, value: allowedIp })
     expect(added.statusCode).toBe(200)
+    const config = await invokeRoot({ action: 'accessControl.config', credential: TEST_API_KEY, enabled: true, mode: 'whitelist' })
+    expect(config.statusCode).toBe(200)
 }
 
 beforeEach(() => {
     dbState.docs.clear()
     dbState.inserts.length = 0
     process.env['CLOUDBASE_APIKEY'] = TEST_API_KEY
+    resetConfigForTest()
     invalidateAccessSnapshot()
 })
 
 afterEach(() => {
     delete process.env['CLOUDBASE_APIKEY']
+    resetConfigForTest()
 })
 
 describe('来源准入管理端点', () => {

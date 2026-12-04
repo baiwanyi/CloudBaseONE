@@ -52,8 +52,12 @@ describe('来源放行判定', () => {
         expect(isSourceAllowed(snapshot(false, 'whitelist', []), '8.8.8.8')).toBe(true)
     })
 
-    it('来源缺失时放行', () => {
-        expect(isSourceAllowed(snapshot(true, 'whitelist', [rule('1.2.3.4')]), null)).toBe(true)
+    it('白名单模式来源缺失时拒绝', () => {
+        expect(isSourceAllowed(snapshot(true, 'whitelist', [rule('1.2.3.4')]), null)).toBe(false)
+    })
+
+    it('黑名单模式来源缺失时放行', () => {
+        expect(isSourceAllowed(snapshot(true, 'blacklist', [rule('1.2.3.4')]), null)).toBe(true)
     })
 
     it('白名单命中放行', () => {

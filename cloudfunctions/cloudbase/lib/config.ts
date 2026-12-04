@@ -38,8 +38,11 @@ function readMasterKeys(): readonly Buffer[] {
     return keys
 }
 
-/** 读取配置：不缓存，便于测试注入不同环境变量 */
+let cachedConfig: CloudbaseFunctionConfig | null = null
+
+/** 读取配置：进程内缓存，避免热路径重复解析主密钥 */
 export function getConfig(): CloudbaseFunctionConfig {
+    if (cachedConfig !== null) return cachedConfig
     const envId = readString('CLOUDBASE_ENV_ID')
     if (envId === null) throw new Error('缺少 CLOUDBASE_ENV_ID')
     const windowValue = readString('CLOUDBASE_SIGNATURE_WINDOW')
@@ -47,7 +50,7 @@ export function getConfig(): CloudbaseFunctionConfig {
     if (!Number.isInteger(signatureWindowSeconds) || signatureWindowSeconds <= 0) {
         throw new Error('CLOUDBASE_SIGNATURE_WINDOW 必须是正整数')
     }
-    return {
+    cachedConfig = {
         envId,
         region: readString('CLOUDBASE_REGION'),
         apiKey: readString('CLOUDBASE_APIKEY'),
@@ -58,6 +61,12 @@ export function getConfig(): CloudbaseFunctionConfig {
         secretKey: readString('CLOUDBASE_SECRET_KEY'),
         secretToken: readString('CLOUDBASE_SECRET_TOKEN'),
     }
+    return cachedConfig
+}
+
+/** 仅供测试重置配置缓存：环境变量变更后须调用，避免跨用例串用 */
+export function resetConfigForTest(): void {
+    cachedConfig = null
 }
 
 /** 新配对设备默认动作 */

@@ -124,9 +124,10 @@ function matchesRule(rule: AccessRule, clientIp: string): boolean {
     return (toInt(clientIp) & mask) === (toInt(network) & mask)
 }
 
-/** 判定来源是否放行：关闭准入或来源缺失时放行；白名单未命中拒绝，黑名单命中拒绝 */
+/** 判定来源是否放行：关闭准入时放行；白名单模式下来源缺失按 fail-closed 拒绝，黑名单命中拒绝 */
 export function isSourceAllowed(snapshot: AccessSnapshot, clientIp: string | null): boolean {
-    if (!snapshot.enabled || clientIp === null || clientIp.length === 0) return true
+    if (!snapshot.enabled) return true
+    if (clientIp === null || clientIp.length === 0) return snapshot.mode === 'blacklist'
     const isMatched = snapshot.rules.some((rule) => rule.enabled && matchesRule(rule, clientIp))
     return snapshot.mode === 'whitelist' ? isMatched : !isMatched
 }

@@ -236,6 +236,29 @@ export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
         })
     }
 
+    async function countGroupedDocs(
+        collection: string,
+        condition: Record<string, unknown>,
+        field: string,
+    ): Promise<Record<string, number>> {
+        const rows = await withCollection(collection, () => service().collection(collection)
+            .aggregate()
+            .match(condition)
+            .group({ _id: `$${field}`, count: { $sum: 1 } })
+            .end())
+        const result: Record<string, number> = {}
+        const data = Array.isArray(rows.data) ? rows.data : []
+        for (const row of data) {
+            if (!isRecord(row)) continue
+            const key = row['_id']
+            const count = row['count']
+            if (typeof key === 'string' && typeof count === 'number' && Number.isFinite(count)) {
+                result[key] = count
+            }
+        }
+        return result
+    }
+
     async function setDoc(collection: string, id: string, data: Record<string, unknown>): Promise<void> {
         await withCollection(collection, () => service().collection(collection).doc(id).set(data))
     }
@@ -390,6 +413,7 @@ export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
         getDoc,
         queryDocs,
         countDocs,
+        countGroupedDocs,
         setDoc,
         insertDoc,
         updateDoc,

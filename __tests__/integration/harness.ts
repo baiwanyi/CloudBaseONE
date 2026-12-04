@@ -6,7 +6,7 @@
  * 清理只针对本夹具生成的标识，不做全表扫描删除。
  */
 import type { ClientRecord } from '../../packages/device-auth/src'
-import { getConfig } from '../../cloudfunctions/cloudbase/lib/config'
+import { getConfig, resetConfigForTest } from '../../cloudfunctions/cloudbase/lib/config'
 import { createStore, resetDatabaseHandle, resetStoreForTest } from '../../cloudfunctions/cloudbase/lib/store'
 import { resetDeviceAuthForTest } from '../../cloudfunctions/cloudbase/lib/deviceAuth'
 import { SHARED_COLLECTIONS } from '../../packages/runtime/src/shared/collections'
@@ -29,6 +29,7 @@ export function applyTestConfig(): void {
     process.env['CLOUDBASE_MASTER_KEY'] = Buffer.alloc(32, 7).toString('base64')
     resetDatabaseHandle()
     // 配置变更后共享实例必须重建，否则仍指向上一轮的数据库句柄与档案缓存
+    resetConfigForTest()
     resetDeviceAuthForTest()
     resetStoreForTest()
 }
@@ -113,6 +114,7 @@ export async function createTestClient(
 export function resetRuntimeState(): void {
     resetDatabaseHandle()
     // 档案缓存与配额计数都挂在共享存储实例上，必须一并重置，否则跨用例会读到上一轮的配置与限流状态
+    resetConfigForTest()
     resetDeviceAuthForTest()
     resetStoreForTest()
 }

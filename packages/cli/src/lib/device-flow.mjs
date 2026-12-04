@@ -167,7 +167,7 @@ export async function runDeviceFlow({ base, apiKey, group, deviceName = 'cbf-smo
     }
 
     // 4. 设备列表：验证 Bearer 会话与按设备的会话计数
-    const listed = getWithBearer(root, '/device/auth.devices', sessionToken)
+    const listed = await getWithBearer(root, '/device/auth.devices', sessionToken)
     const devices = Array.isArray(listed.payload?.data?.devices) ? listed.payload.data.devices : []
     const self = devices.find((item) => item.clientId === clientId)
     record('设备列表', listed.status === 200 && self !== undefined,
@@ -189,7 +189,7 @@ export async function runDeviceFlow({ base, apiKey, group, deviceName = 'cbf-smo
     record('宽限期内旧令牌重试', retried.status === 200, summarize(retried.status, retried.payload))
 
     // 7. 轮换后的会话仍然可用
-    const afterRotate = getWithBearer(root, '/device/auth.devices', rotatedSession)
+    const afterRotate = await getWithBearer(root, '/device/auth.devices', rotatedSession)
     record('轮换后会话可用', afterRotate.status === 200, summarize(afterRotate.status, afterRotate.payload))
 
     // 8. 吊销自身设备：验证归属校验与批量吊销
@@ -197,7 +197,7 @@ export async function runDeviceFlow({ base, apiKey, group, deviceName = 'cbf-smo
     record('吊销自身设备', revoked.status === 200, summarize(revoked.status, revoked.payload))
 
     // 9. 吊销后会话立即失效
-    const afterRevoke = getWithBearer(root, '/device/auth.devices', rotatedSession)
+    const afterRevoke = await getWithBearer(root, '/device/auth.devices', rotatedSession)
     record('吊销后会话失效', afterRevoke.status === 401, summarize(afterRevoke.status, afterRevoke.payload))
 
     return { steps, isAllPassed: steps.every((step) => step.isOk) }

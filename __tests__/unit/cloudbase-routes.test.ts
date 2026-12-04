@@ -108,7 +108,7 @@ describe('配对码签发凭据', () => {
 
         expect(response.statusCode).toBe(401)
         expect(envelope.action).toBeNull()
-        expect(envelope.error?.message).toBe('配对码签发凭据无效')
+        expect(envelope.error?.message).toBe('服务端凭据无效')
     })
 
     it('GET 携带签发动作时按方法白名单拒绝', async () => {
@@ -137,10 +137,10 @@ describe('未命中路由', () => {
 })
 
 describe('安全响应头', () => {
-    it('默认 6 项安全头与 HSTS 在 404 分支仍然输出', async () => {
+    it('默认 7 项安全头在 404 分支仍然输出', async () => {
         const response = await main({ httpMethod: 'GET', path: '/cloudbase/unknown', headers: {} })
 
-        expect(response.headers['Strict-Transport-Security']).toBe('max-age=31536000')
+        expect(response.headers['Strict-Transport-Security']).toBe('max-age=31536000; includeSubDomains')
         expect(response.headers['Content-Security-Policy']).toBe("default-src 'none'")
         expect(response.headers['X-Content-Type-Options']).toBe('nosniff')
         expect(response.headers['X-Frame-Options']).toBe('DENY')
@@ -152,6 +152,6 @@ describe('安全响应头', () => {
         const response = await main({ httpMethod: 'OPTIONS', path: '/cloudbase/info', headers: { origin: 'https://example.com' } })
 
         expect(response.statusCode).toBe(204)
-        expect(response.headers['Strict-Transport-Security']).toBe('max-age=31536000')
+        expect(response.headers['Strict-Transport-Security']).toBe('max-age=31536000; includeSubDomains')
     })
 })

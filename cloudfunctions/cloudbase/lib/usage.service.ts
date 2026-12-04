@@ -15,6 +15,8 @@ import { createCircuitBreaker, runSideEffectSafely, type CircuitBreaker, type Ci
 const CURRENT_DOC_ID = 'current'
 /** 缓存有效期：与前端 15 分钟轮询对齐 */
 const CACHE_TTL_MS = 15 * 60 * 1000
+/** 强制刷新的服务端最小间隔：防止已鉴权设备高频打上游 */
+const FORCE_MIN_INTERVAL_MS = 60 * 1000
 /** 模块中文名 */
 const MODULE_LABELS: Readonly<Record<string, string>> = {
     SCF: '云函数',
@@ -131,9 +133,9 @@ function isCloudbaseInfoData(value: unknown): value is CloudbaseInfoData {
     if (!isRecord(value['env']) || !isRecord(value['billing']) || !isRecord(value['credits'])) return false
     const credits = value['credits']
     return (
-        typeof credits['quota'] === 'number' &&
-        typeof credits['packageUsed'] === 'number' &&
-        typeof credits['remaining'] === 'number' &&
+        typeof credits['quota'] === 'number' && Number.isFinite(credits['quota']) &&
+        typeof credits['packageUsed'] === 'number' && Number.isFinite(credits['packageUsed']) &&
+        typeof credits['remaining'] === 'number' && Number.isFinite(credits['remaining']) &&
         Array.isArray(credits['modules'])
     )
 }
@@ -284,15 +286,14 @@ export class CloudbaseInfoService {
         this.store = createStore(config)
     }
 
-    /** 获取云开发信息：缓存优先，强制刷新或缓存失效时实时查询 */
+    /** 获取云开发信息：普通调用按 15 分钟缓存；force 至少间隔 60 秒才打上游 */
     public async getInfo(options?: { readonly force?: boolean }): Promise<CloudbaseInfoData> {
-        if (options?.force !== true) {
-            try {
-                const cached = await this.readCache()
-                if (cached !== null) return cached
-            } catch {
-                // 缓存读取失败视为未命中
-            }
+        const maxAge = options?.force === true ? FORCE_MIN_INTERVAL_MS : CACHE_TTL_MS
+        try {
+            const cached = await this.readCache(maxAge)
+            if (cached !== null) return cached
+        } catch {
+            // 缓存读取失败视为未命中
         }
         if (!canQueryManagementApi(this.config)) return fallbackData(this.config)
         const circuit = getBreaker()
@@ -320,12 +321,12 @@ export class CloudbaseInfoService {
         return data
     }
 
-    /** 读取 15 分钟内真实快照 */
-    private async readCache(): Promise<CloudbaseInfoData | null> {
+    /** 读取指定新鲜度内的真实快照 */
+    private async readCache(maxAgeMs: number): Promise<CloudbaseInfoData | null> {
         const raw = await this.store.getDoc(USAGE_CACHE_COLLECTION, CURRENT_DOC_ID)
         if (raw === null || raw['type'] !== 'current' || !isRecord(raw['data'])) return null
         const createdAt = raw['createdAt']
-        if (typeof createdAt !== 'number' || Date.now() - createdAt > CACHE_TTL_MS) return null
+        if (typeof createdAt !== 'number' || !Number.isFinite(createdAt) || createdAt > Date.now() || Date.now() - createdAt > maxAgeMs) return null
         const data = raw['data']
         return isCloudbaseInfoData(data) ? data : null
     }

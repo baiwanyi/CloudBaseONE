@@ -25,6 +25,7 @@ const getDoc = vi.fn()
 const getClient = vi.fn()
 const queryDocs = vi.fn()
 const countDocs = vi.fn()
+const countGroupedDocs = vi.fn()
 const setDoc = vi.fn()
 const insertDoc = vi.fn()
 const updateDoc = vi.fn()
@@ -37,6 +38,7 @@ const store: DeviceAuthStore = {
     getDoc,
     queryDocs,
     countDocs,
+    countGroupedDocs,
     setDoc,
     insertDoc,
     updateDoc,
