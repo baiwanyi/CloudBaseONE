@@ -1,12 +1,15 @@
 /**
  * 云开发信息聚合：读取环境、套餐、资源点与模块消耗，并输出前端白名单 DTO。
- * 复用约定：管理 API 仅由本模块经 tcb-api 调用；会话鉴权在入口完成，本模块不接触用户入参。
- * 关键约束：凭证缺失或 API 失败时返回 isLive=false 降级快照；降级数据不写缓存；
- * 缓存固定文档只保存 15 分钟，且仅缓存真实数据。
+ * 复用约定：管理 API 仅由本模块经 tcb-api 调用；会话鉴权在入口完成，本模块不接触用户入参；
+ * 上游故障由 middleware 的熔断器保护，状态落库跨实例共享。
+ * 关键约束：凭证缺失、熔断打开或 API 失败时一律返回 isLive=false 降级快照；降级数据不写缓存；
+ * 缓存固定文档只保存 15 分钟，且仅缓存真实数据；熔断写回失败只降级，不得影响响应。
  */
+import { createCircuitStore } from './circuitStore'
 import { canQueryManagementApi, type CloudbaseFunctionConfig } from './config'
 import { createStore, USAGE_CACHE_COLLECTION } from './store'
 import { callTcbApi } from './tcb-api'
+import { createCircuitBreaker, runSideEffectSafely, type CircuitBreaker, type CircuitFailureKind } from '../../../packages/runtime/src/middleware'
 
 /** 缓存文档 id */
 const CURRENT_DOC_ID = 'current'
@@ -203,6 +206,74 @@ function fallbackData(config: CloudbaseFunctionConfig): CloudbaseInfoData {
     }
 }
 
+/** 熔断作用域：云开发信息查询的上游是 TCB 管理 API */
+const UPSTREAM_SCOPE = 'usage:getInfo'
+/** 熔断状态缓存：一致性靠落库，缓存只减少读 */
+const CIRCUIT_CACHE_TTL_MS = 5_000
+/** 网络错误连续失败阈值与熔断时长 */
+const NETWORK_FAILURE_THRESHOLD = 3
+const NETWORK_FAILURE_MS = 30_000
+/** 半开探测超时：超时未成功视为失败 */
+const PROBE_TIMEOUT_MS = 10_000
+/** 限频类上游错误的熔断时长 */
+const QUOTA_OPEN_MS = 60_000
+
+/** 进程内熔断器：状态缓存必须共享，故做单例；存储每次取当前单例以支持测试重置 */
+let breaker: CircuitBreaker | null = null
+
+/**
+ * 上游失败分类：只有网络与限频类值得熔断。
+ * 权限类（凭证/授权）属配置问题，熔断只会延长故障恢复时间；
+ * 业务类错误说明上游可用，不应触发熔断。
+ */
+export function classifyUpstreamFailure(error: unknown): CircuitFailureKind {
+    if (!(error instanceof Error)) {
+        return 'business'
+    }
+    const message = error.message
+    if (error.name === 'TimeoutError' || error.name === 'AbortError' || message.includes('fetch failed')) {
+        return 'network'
+    }
+    if (/HTTP 5\d\d/u.test(message)) {
+        return 'network'
+    }
+    if (/HTTP 4\d\d/u.test(message) || message.includes('AuthFailure') || message.includes('Unauthorized')) {
+        return 'permission'
+    }
+    if (message.includes('LimitExceeded')) {
+        return 'quota'
+    }
+    return 'business'
+}
+
+/** 打开时长：仅限频类按固定时长熔断，其余走网络连续失败阈值或不熔断 */
+function openDurationMs(kind: CircuitFailureKind): number | null {
+    return kind === 'quota' ? QUOTA_OPEN_MS : null
+}
+
+/** 取得熔断器：惰性创建，避免模块导入时读取环境配置 */
+function getBreaker(): CircuitBreaker {
+    if (breaker === null) {
+        breaker = createCircuitBreaker({
+            store: createCircuitStore(),
+            cacheTtlMs: CIRCUIT_CACHE_TTL_MS,
+            recordId: (scope: string): string => `circuit:${scope}`,
+            openDurationMs,
+            networkFailureThreshold: NETWORK_FAILURE_THRESHOLD,
+            networkFailureMs: NETWORK_FAILURE_MS,
+            probeTimeoutMs: PROBE_TIMEOUT_MS,
+            circuitOpen: (retryAfterSeconds: number): Error =>
+                new Error(`上游熔断中，${String(retryAfterSeconds)} 秒后重试`),
+        })
+    }
+    return breaker
+}
+
+/** 仅供测试重置熔断器单例 */
+export function resetCircuitBreakerForTest(): void {
+    breaker = null
+}
+
 /** 云开发信息服务 */
 export class CloudbaseInfoService {
     private readonly config: CloudbaseFunctionConfig
@@ -224,17 +295,29 @@ export class CloudbaseInfoService {
             }
         }
         if (!canQueryManagementApi(this.config)) return fallbackData(this.config)
+        const circuit = getBreaker()
+        const scopes: readonly string[] = [UPSTREAM_SCOPE]
         try {
-            const data = await this.queryLive()
-            try {
-                await this.writeCache(data)
-            } catch {
-                // 缓存写入失败不影响本次返回
-            }
-            return data
+            await circuit.assertClosed(scopes)
         } catch {
+            // 熔断打开：直接返回降级快照，不再打上游（前端按 isLive=false 区分）
             return fallbackData(this.config)
         }
+        let data: CloudbaseInfoData
+        try {
+            data = await this.queryLive()
+        } catch (error) {
+            await runSideEffectSafely('circuit-failure', (): Promise<void> =>
+                circuit.failure(scopes, null, classifyUpstreamFailure(error)))
+            return fallbackData(this.config)
+        }
+        await runSideEffectSafely('circuit-success', (): Promise<void> => circuit.success(scopes))
+        try {
+            await this.writeCache(data)
+        } catch {
+            // 缓存写入失败不影响本次返回
+        }
+        return data
     }
 
     /** 读取 15 分钟内真实快照 */
