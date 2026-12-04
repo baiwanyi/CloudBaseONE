@@ -84,7 +84,8 @@ export function createQuotaManager<TTier extends string = QuotaTier>(
 
     async function consume(tier: TTier, idempotencyKey: string | null): Promise<QuotaClaim> {
         const limit = options.limits[tier]
-        if (limit <= 0) {
+        // 未登记档位一律拒绝：undefined <= 0 为 false，若放行会让未知档位绕过限额
+        if (!Number.isFinite(limit) || limit <= 0) {
             throw options.limited(options.secondsUntilNextDay(Date.now()), options.noQuotaMessage(tier))
         }
         const now = Date.now()
@@ -107,13 +108,20 @@ export function createQuotaManager<TTier extends string = QuotaTier>(
             throw options.limited(options.secondsUntilNextDay(now), options.noQuotaMessage(tier))
         }
         const reserveId = options.reserveId(tier, idempotencyKey, now)
-        const isReserved = await store.insert(reserveId, {
-            tier,
-            quotaId: id,
-            idempotencyKey,
-            expireAt: expiry,
-            createdAt: now,
-        })
+        let isReserved: boolean
+        try {
+            isReserved = await store.insert(reserveId, {
+                tier,
+                quotaId: id,
+                idempotencyKey,
+                expireAt: expiry,
+                createdAt: now,
+            })
+        } catch {
+            // 预留写入故障：回滚刚才的原子扣减后重抛，避免请求失败却白吃额度
+            await rollback(id, expiry)
+            throw options.limited(options.secondsUntilNextDay(now), options.noQuotaMessage(tier))
+        }
         if (!isReserved) {
             // 同键并发：回滚刚才的原子扣减，避免重复占用额度
             await rollback(id, expiry)

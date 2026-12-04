@@ -47,7 +47,11 @@ const lifecycle = createDeviceAuthLifecycle(
 )
 
 beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
+    // 默认返回空页：会话上限复核等额外查询不会干扰单次 mockResolvedValueOnce 的用例
+    queryDocs.mockResolvedValue([])
+    updateWhere.mockResolvedValue(1)
+    getDoc.mockResolvedValue(null)
 })
 
 describe('disableClient', () => {
@@ -157,18 +161,42 @@ describe('refreshSession', () => {
         expect(setDoc.mock.invocationCallOrder[0]).toBeLessThan(updateWhere.mock.invocationCallOrder[0] ?? 0)
     })
 
-    it('轮换宽限期内重复提交按安全重试处理，不吊销全部会话', async () => {
-        queryDocs.mockResolvedValueOnce([{
+    it('轮换宽限期内重复提交按安全重试处理，且只能重试一次', async () => {
+        const revokedSession = {
             ...activeSession(),
             status: 'revoked',
             rotatedAt: Date.now() - 1_000,
-        }])
-        getClient.mockResolvedValueOnce({ record: { _id: 'dev-1', status: 'active' }, isDegraded: false })
+            graceConsumedAt: null,
+        }
+        queryDocs.mockImplementation(async (_collection, condition) =>
+            'refreshHash' in condition ? [revokedSession] : [])
+        getClient.mockResolvedValue({ record: { _id: 'dev-1', status: 'active' }, isDegraded: false })
+        // 首次宽限期占位成功，第二次重放占位失败；上限复核使用默认返回值 1
+        let isGraceClaimed = false
+        updateWhere.mockImplementation(async (_collection, condition) => {
+            if ('graceConsumedAt' in condition) {
+                const claimed = !isGraceClaimed
+                isGraceClaimed = true
+                return claimed ? 1 : 0
+            }
+            return 1
+        })
 
-        const grant = await lifecycle.refreshSession('refresh-token', 'ua')
+        const first = await lifecycle.refreshSession('refresh-token', 'ua')
+        expect(first.refreshToken).toHaveLength(64)
+        // 条件占位只针对宽限期旧会话
+        expect(updateWhere).toHaveBeenCalledWith(
+            TEST_COLLECTIONS.sessions,
+            { _id: 'session-1', status: 'revoked', graceConsumedAt: null },
+            expect.objectContaining({ graceConsumedAt: expect.any(Number) }),
+        )
 
-        expect(grant.refreshToken).toHaveLength(64)
-        expect(updateWhere).not.toHaveBeenCalled()
+        await expect(lifecycle.refreshSession('refresh-token', 'ua')).rejects.toThrow('疑似泄露')
+        expect(updateWhere).toHaveBeenCalledWith(
+            TEST_COLLECTIONS.sessions,
+            { clientId: 'dev-1', status: 'active' },
+            { status: 'revoked' },
+        )
     })
 
     it('超出宽限期的旧令牌重用吊销该设备全部会话', async () => {
@@ -194,13 +222,40 @@ describe('refreshSession', () => {
         expect(setDoc).not.toHaveBeenCalled()
     })
 
-    it('并发轮换失败时撤销刚写入的新会话并吊销全部', async () => {
+    it('并发轮换失败且旧会话已进入宽限期时只要求重试，不吊销全部会话', async () => {
         queryDocs.mockResolvedValueOnce([activeSession()])
         getClient.mockResolvedValueOnce({ record: { _id: 'dev-1', status: 'active' }, isDegraded: false })
-        updateWhere.mockResolvedValueOnce(0).mockResolvedValueOnce(1)
+        // CAS 撤销旧会话失败
+        updateWhere.mockResolvedValueOnce(0)
+        // 回读旧会话：已被对方推进到宽限期
+        getDoc.mockResolvedValueOnce({
+            _id: 'session-1',
+            status: 'revoked',
+            rotatedAt: Date.now() - 500,
+        })
 
-        await expect(lifecycle.refreshSession('refresh-token', 'ua')).rejects.toThrow('正在轮换')
+        await expect(lifecycle.refreshSession('refresh-token', 'ua')).rejects.toThrow('请稍后重试')
         expect(updateDoc).toHaveBeenCalledWith(TEST_COLLECTIONS.sessions, expect.any(String), { status: 'revoked' })
+        // 没有触发 revokeAllSessions（其条件为 clientId + status active）
+        expect(updateWhere).not.toHaveBeenCalledWith(
+            TEST_COLLECTIONS.sessions,
+            { clientId: 'dev-1', status: 'active' },
+            { status: 'revoked' },
+        )
+    })
+
+    it('并发轮换失败且旧会话超宽限期时按泄露吊销全部会话', async () => {
+        queryDocs.mockResolvedValueOnce([activeSession()])
+        getClient.mockResolvedValueOnce({ record: { _id: 'dev-1', status: 'active' }, isDegraded: false })
+        updateWhere.mockResolvedValueOnce(0)
+        getDoc.mockResolvedValueOnce({
+            _id: 'session-1',
+            status: 'revoked',
+            rotatedAt: Date.now() - 120_000,
+        })
+
+        await expect(lifecycle.refreshSession('refresh-token', 'ua')).rejects.toThrow('全部会话已吊销')
+        expect(getDoc).toHaveBeenCalledWith(TEST_COLLECTIONS.sessions, 'session-1')
     })
 })
 

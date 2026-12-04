@@ -3,8 +3,9 @@
  * 复用约定：数据库能力由 DeviceAuthStore 注入；令牌摘要落库与「轮换即作废旧会话」的不变量在此收口，
  * 供生命周期服务与验签层共同委托，不读取环境变量、不引用任何云函数。
  * 关键约束：旧 refreshToken 重用一律按泄露处理并吊销该设备全部会话，但轮换后宽限期内的
- * 重复提交视为「客户端未收到响应」的安全重试；先写新会话再撤销旧会话，避免中途失败把用户
- * 强制登出；活跃会话分页上限 20 页防死循环。
+ * 重复提交视为「客户端未收到响应」的安全重试，且通过原子占位保证宽限期内只能重试一次；
+ * 并发刷新竞争时区分「宽限期内重试」与「超窗泄露」，前者只撤销自己刚写的会话并要求重试，
+ * 不误伤设备其它会话；先写新会话再撤销旧会话，避免中途失败把用户强制登出；活跃会话分页上限 20 页。
  */
 import { MAX_SESSIONS_PER_DEVICE, REFRESH_GRACE_MS, REFRESH_TTL_SECONDS, SESSION_TTL_SECONDS, TOUCH_INTERVAL_MS } from './constants'
 import { createToken, sha256Hex } from './crypto'
@@ -96,34 +97,27 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
         return rows
     }
 
-    async function createSession(clientId: string, deviceId: string, ua: string): Promise<SessionGrant> {
-        const existing = await listActiveSessions(clientId, 'asc')
-        const overflows = existing.length - MAX_SESSIONS_PER_DEVICE + 1
-        if (overflows > 0) {
-            for (const row of existing.slice(0, overflows)) {
-                const id = row['_id']
-                if (typeof id === 'string') {
-                    await store.updateDoc(collections.sessions, id, { status: 'revoked' })
-                }
-            }
-        }
-        const { session, grant } = buildSessionDocs(clientId, deviceId, ua)
-        await writeSession(session)
-        // 并发建会话时各请求读到的旧列表可能相同，写入后按最旧优先复核并原子撤销超额者
+    /** 写入后按最旧优先原子撤销超额活跃会话，供建立与轮换共用 */
+    async function enforceSessionLimit(clientId: string): Promise<void> {
         const after = await listActiveSessions(clientId, 'asc')
         const extra = after.length - MAX_SESSIONS_PER_DEVICE
-        if (extra > 0) {
-            for (const row of after.slice(0, extra)) {
-                const id = row['_id']
-                if (typeof id === 'string') {
-                    await store.updateWhere(
-                        collections.sessions,
-                        { _id: id, status: 'active' },
-                        { status: 'revoked' },
-                    )
-                }
+        if (extra <= 0) return
+        for (const row of after.slice(0, extra)) {
+            const id = row['_id']
+            if (typeof id === 'string') {
+                await store.updateWhere(
+                    collections.sessions,
+                    { _id: id, status: 'active' },
+                    { status: 'revoked' },
+                )
             }
         }
+    }
+
+    async function createSession(clientId: string, deviceId: string, ua: string): Promise<SessionGrant> {
+        const { session, grant } = buildSessionDocs(clientId, deviceId, ua)
+        await writeSession(session)
+        await enforceSessionLimit(clientId)
         await touchClient(clientId)
         return grant
     }
@@ -154,14 +148,25 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
             throw authInvalid(LIFECYCLE_MESSAGES.refreshIncomplete)
         }
         if (status === 'revoked') {
-            // 宽限期内重复提交：客户端多半没收到上一次响应，按安全重试处理而不是吊销全部会话
+            // 宽限期内重复提交：客户端多半没收到上一次响应，按安全重试处理而不是吊销全部会话。
+            // 用条件更新原子占用重试名额：同一旧 token 只能换取一次新会话，第二次即按泄露处理。
             const rotatedAt = record['rotatedAt']
-            if (typeof rotatedAt === 'number' && Date.now() - rotatedAt < REFRESH_GRACE_MS) {
-                await assertClientActive(clientId)
-                const retried = buildSessionDocs(clientId, deviceId, ua)
-                await writeSession(retried.session)
-                await touchClient(clientId)
-                return retried.grant
+            const isGracePeriod = typeof rotatedAt === 'number' && Date.now() - rotatedAt < REFRESH_GRACE_MS
+            const hasRefreshExpired = typeof refreshExpiresAt !== 'number' || refreshExpiresAt <= Date.now()
+            if (isGracePeriod && !hasRefreshExpired) {
+                const claimed = await store.updateWhere(
+                    collections.sessions,
+                    { _id: sessionId, status: 'revoked', graceConsumedAt: null },
+                    { graceConsumedAt: Date.now() },
+                )
+                if (claimed === 1) {
+                    await assertClientActive(clientId)
+                    const retried = buildSessionDocs(clientId, deviceId, ua)
+                    await writeSession(retried.session)
+                    await enforceSessionLimit(clientId)
+                    await touchClient(clientId)
+                    return retried.grant
+                }
             }
             await revokeAllSessions(clientId)
             throw new DeviceAuthError({ code: 'AUTH_REVOKED', message: LIFECYCLE_MESSAGES.refreshReused, kind: 'auth' })
@@ -177,15 +182,28 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
         const isRotated = await store.updateWhere(
             collections.sessions,
             { _id: sessionId, status: 'active' },
-            // 撤销后的旧会话只需保留到宽限期结束，到期即可被 TTL 清理，避免按 30 天保留堆积
-            { status: 'revoked', rotatedAt, expireAt: rotatedAt + REFRESH_GRACE_MS },
+            // 撤销后的旧会话只需保留到宽限期结束，到期即可被 TTL 清理；graceConsumedAt 显式置空，
+            // 供宽限期重试的条件占位使用（缺失字段在部分查询语义下不等于 null）
+            { status: 'revoked', rotatedAt, graceConsumedAt: null, expireAt: rotatedAt + REFRESH_GRACE_MS },
         )
         if (isRotated !== 1) {
-            // 并发轮换：撤销刚写入的新会话，避免留下无人认领的孤儿会话
+            // 竞争失败：先撤销刚写入的新会话，避免留下无人认领的孤儿会话
             await store.updateDoc(collections.sessions, String(session['_id']), { status: 'revoked' })
+            // 回读旧会话：若已被对方推进到宽限期，说明是并发重试而非泄露，只要求客户端重试
+            const latest = await store.getDoc(collections.sessions, sessionId)
+            const latestRotatedAt = latest?.['rotatedAt']
+            if (
+                latest !== null &&
+                latest['status'] === 'revoked' &&
+                typeof latestRotatedAt === 'number' &&
+                Date.now() - latestRotatedAt < REFRESH_GRACE_MS
+            ) {
+                throw new DeviceAuthError({ code: 'AUTH_INVALID', message: LIFECYCLE_MESSAGES.refreshRetry, kind: 'auth', retryable: true })
+            }
             await revokeAllSessions(clientId)
             throw new DeviceAuthError({ code: 'AUTH_REVOKED', message: LIFECYCLE_MESSAGES.refreshConcurrent, kind: 'auth' })
         }
+        await enforceSessionLimit(clientId)
         await touchClient(clientId)
         return grant
     }

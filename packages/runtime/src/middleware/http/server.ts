@@ -5,11 +5,13 @@
  * 请求体、头、路径归一规则与平台事件保持一致，业务侧无需感知两种入口的差异。
  * 关键约束：请求体有硬上限，超限直接断开；path 与 query 必须拆开填充，否则中间件取不到
  * 查询参数；来源 IP 只从 socket 取，绝不采信客户端可伪造的转发头；
- * 适配层自身异常也必须经 renderResponse 输出，否则会缺失整套安全响应头。
+ * 适配层自身异常也必须经 renderResponse 输出，否则会缺失整套安全响应头；异常响应复用共享
+ * internalEnvelope 构造六字段包络，只回固定文案，不回显原始错误文本。
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { renderResponse } from './response'
 import type { HttpEvent, HttpResponse } from './types'
+import { internalEnvelope } from '../../shared/envelope'
 
 /** 请求体硬上限：8 MiB，略高于业务默认 5.5 MiB，避免在网络层先行截断 */
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024
@@ -107,10 +109,9 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse,
     try {
         const event = await toHttpEvent(request)
         writeResponse(response, await entry(event))
-    } catch (error) {
+    } catch {
         if (response.destroyed || response.writableEnded) return
-        const message = error instanceof Error ? error.message : '适配层异常'
-        writeResponse(response, renderResponse(500, { ok: false, error: { code: 'ADAPTER_ERROR', message } }))
+        writeResponse(response, renderResponse(500, internalEnvelope('', '请求处理失败', { attempts: 0, durationMs: 0 })))
     }
 }
 

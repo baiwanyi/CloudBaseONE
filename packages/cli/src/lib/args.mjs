@@ -4,6 +4,17 @@
  * 关键约束：位置参数保持原顺序；以 `-` 开头的值不会被误判为位置参数。
  */
 
+/** 布尔标志白名单：这些标志永不消耗下一个 token，避免把子命令名当成取值吞掉 */
+const BOOLEAN_FLAGS = new Set([
+    'json', 'dry-run', 'verbose', 'version', 'v', 'help', 'h', 'list', 'device',
+    'fail-on-budget', 'update-baseline', 'report', 'allow-empty-env-id', 'watch', 'w',
+])
+
+/** 判断是否为布尔标志（`--no-x` 同为布尔） */
+function isBooleanFlag(name) {
+    return BOOLEAN_FLAGS.has(name) || name.startsWith('no-')
+}
+
 /**
  * 解析命令行参数。
  * @param {readonly string[]} argv 去掉 node 与脚本名后的参数
@@ -29,7 +40,7 @@ export function parseArgs(argv) {
             continue
         }
         const next = argv[index + 1]
-        if (next !== undefined && !next.startsWith('-')) {
+        if (!isBooleanFlag(body) && next !== undefined && !next.startsWith('-')) {
             flags[body] = next
             index += 1
             continue

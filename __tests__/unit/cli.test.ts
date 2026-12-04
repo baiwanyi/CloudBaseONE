@@ -29,6 +29,13 @@ describe('cbf 命令入口', () => {
         expect(result.stdout).toContain('function list')
     })
 
+    it('布尔全局选项置于命令前不吞掉命令名', () => {
+        const result = runCli(['--json', 'function', 'list'])
+        expect(result.status).toBe(0)
+        const payload: unknown = JSON.parse(result.stdout)
+        expect(payload).toMatchObject({ command: 'function list', ok: true, exitCode: 0 })
+    })
+
     it('未知命令以 2 退出并输出 E_USAGE', () => {
         const result = runCli(['nope'])
         expect(result.status).toBe(2)

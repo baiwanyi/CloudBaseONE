@@ -11,7 +11,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readFlag, readValue } from '../lib/args.mjs'
 import { loadFunctionMain, loadRuntimeServer } from '../lib/bundle.mjs'
-import { functionsRoot, log, logError, packageRoot } from '../lib/context.mjs'
+import { emit, functionsRoot, log, logError, packageRoot } from '../lib/context.mjs'
 import { injectProjectEnv } from '../lib/env-inject.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { listFunctionNames } from '../lib/functions.mjs'
@@ -243,10 +243,15 @@ export const invoke = {
             throw new CliError(`${name}/index.ts 未导出 main 函数`, EXIT.CONFIG, 'E_CONFIG')
         }
         const result = await module.main(event)
-        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
         const statusCode = typeof result === 'object' && result !== null && 'statusCode' in result
             ? result.statusCode
             : EXIT.OK
-        return typeof statusCode === 'number' && statusCode >= 400 ? EXIT.FAILURE : EXIT.OK
+        const exitCode = typeof statusCode === 'number' && statusCode >= 400 ? EXIT.FAILURE : EXIT.OK
+        if (ctx.json) {
+            emit(ctx, { command: 'invoke', ok: exitCode === EXIT.OK, exitCode, data: result })
+        } else {
+            process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+        }
+        return exitCode
     },
 }

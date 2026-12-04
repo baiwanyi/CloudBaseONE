@@ -119,6 +119,16 @@ describe('熔断器', () => {
         await expect(breaker.assertClosed(['acct'])).rejects.toThrow(HttpInputError)
     })
 
+    it('多作用域时首个抢占探测权后仍检查其余被熔断作用域', async () => {
+        const store = createMemoryStore()
+        const breaker = createBreaker(store)
+        // A 已到期可抢占探测，B 仍在熔断中
+        store.seed('circuit:A', { state: 'open', until: Date.now() - 1, failures: 3, updatedAt: 0 })
+        store.seed('circuit:B', { state: 'open', until: Date.now() + 60_000, failures: 3, updatedAt: 0 })
+
+        await expect(breaker.assertClosed(['A', 'B'])).rejects.toThrow(HttpInputError)
+    })
+
     it('成功后清除记录，后续请求放行', async () => {
         const store = createMemoryStore()
         const breaker = createBreaker(store)
@@ -160,6 +170,7 @@ describe('幂等管理器', () => {
         await expect(manager.claim('c1', 'demo.write', 'k1', 'req-1')).resolves.toEqual({
             kind: 'claim',
             recordId: 'c1:demo.write:k1',
+            requestId: 'req-1',
         })
     })
 
@@ -174,7 +185,7 @@ describe('幂等管理器', () => {
         const outcome = await manager.claim('c1', 'demo.write', 'k1', 'req-1')
         if (outcome?.kind !== 'claim') throw new Error('首次占位应为 claim')
 
-        await manager.complete(outcome.recordId, 'demo.write', { result: { id: 1 }, secret: 'hidden' })
+        await manager.complete(outcome.recordId, outcome.requestId, 'demo.write', { result: { id: 1 }, secret: 'hidden' })
 
         await expect(manager.claim('c1', 'demo.write', 'k1', 'req-2')).resolves.toEqual({
             kind: 'replay',
@@ -201,6 +212,7 @@ describe('幂等管理器', () => {
         await expect(manager.claim('c1', 'demo.write', 'k1', 'req-2')).resolves.toEqual({
             kind: 'claim',
             recordId: 'c1:demo.write:k1',
+            requestId: 'req-2',
         })
     })
 
@@ -215,6 +227,29 @@ describe('幂等管理器', () => {
         await expect(manager.claim('c1', 'demo.write', 'k1', 'req-2')).resolves.toEqual({
             kind: 'conflict',
             retryAfterSeconds: 1,
+        })
+    })
+
+    it('被接管后旧请求迟到写回不覆盖新状态', async () => {
+        const store = createMemoryStore()
+        // 构造一个已超时的旧占位，确保新请求走 CAS 接管
+        store.seed('c1:demo.write:k1', {
+            status: 'pending',
+            requestId: 'req-old',
+            createdAt: Date.now() - 5_000,
+            expireAt: Date.now() + 60_000,
+        })
+        const manager = createIdempotencyManager(buildOptions(store))
+        const fresh = await manager.claim('c1', 'demo.write', 'k1', 'req-new')
+        if (fresh?.kind !== 'claim') throw new Error('超时接管应为 claim')
+
+        await manager.complete(fresh.recordId, fresh.requestId, 'demo.write', { result: 'NEW' })
+        // 旧请求迟到写回：CAS 条件中的 requestId 已不匹配，不能覆盖已完成的 NEW
+        await manager.complete(fresh.recordId, 'req-old', 'demo.write', { result: 'STALE' })
+
+        await expect(manager.claim('c1', 'demo.write', 'k1', 'req-3')).resolves.toEqual({
+            kind: 'replay',
+            data: { result: 'NEW' },
         })
     })
 
@@ -310,5 +345,29 @@ describe('配额管理器', () => {
         })
 
         await expect(manager.consume('read', null)).rejects.toThrow(HttpInputError)
+    })
+
+    it('未登记档位按零额度拒绝，不留绕过口', async () => {
+        const manager = createQuotaManager(buildOptions(createQuotaStore()))
+
+        await expect(manager.consume('unknownTier', null)).rejects.toThrow(HttpInputError)
+        expect(await manager.readCount('unknownTier')).toBe(0)
+    })
+
+    it('稀缺档预留写入抛错时回滚主计数', async () => {
+        const store = createQuotaStore()
+        const originalInsert = store.insert
+        const failingStore = {
+            ...store,
+            insert: async (id: string, value: Doc): Promise<boolean> => {
+                if (id.startsWith('reserve:')) throw new Error('write failed')
+                return originalInsert(id, value)
+            },
+        }
+        const manager = createQuotaManager(buildOptions(failingStore))
+
+        await expect(manager.consume('publish', 'k1')).rejects.toThrow(HttpInputError)
+        // 主计数已被回滚，不白吃额度
+        expect(await manager.readCount('publish')).toBe(0)
     })
 })

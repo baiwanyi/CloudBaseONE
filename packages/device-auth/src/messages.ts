@@ -51,6 +51,7 @@ export const LIFECYCLE_MESSAGES = {
     refreshIncomplete: '会话记录不完整，请重新建立会话',
     refreshReused: '刷新令牌疑似泄露，该设备全部会话已吊销',
     refreshConcurrent: '会话正在轮换，该设备全部会话已吊销',
+    refreshRetry: '会话正在轮换，请稍后重试',
     deviceDisabled: '该设备已被停用，请重新配对',
     refreshExpired: '刷新令牌已过期，请重新建立会话',
     touchClient: '更新设备活跃时间失败',

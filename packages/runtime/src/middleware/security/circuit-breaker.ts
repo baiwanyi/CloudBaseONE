@@ -114,7 +114,8 @@ export function createCircuitBreaker(options: CircuitBreakerOptions): CircuitBre
                     throw options.circuitOpen(Math.ceil(options.probeTimeoutMs / 1000))
                 }
                 cache.invalidate(id)
-                return
+                // 抢到探测权只针对当前 scope，剩余 scope 仍须逐一检查
+                continue
             }
             if (record.state === 'open' && record.until <= now) {
                 const claimed = await options.store.updateWhere(
@@ -126,7 +127,8 @@ export function createCircuitBreaker(options: CircuitBreakerOptions): CircuitBre
                     throw options.circuitOpen(Math.ceil(options.probeTimeoutMs / 1000))
                 }
                 cache.invalidate(id)
-                return
+                // 转为探测态后继续检查剩余作用域
+                continue
             }
         }
     }

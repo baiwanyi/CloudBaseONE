@@ -204,7 +204,8 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
         if (onCompleted !== undefined) {
             const runHook = (): void | Promise<void> => onCompleted({ scope, result, method: requestMethod, path: requestPath })
             if (shouldAwaitCompletion) {
-                await runSideEffectSafely('onCompleted', runHook)
+                // 完成钩子绝不能影响已构造的响应：非 Error 抛出也必须吞掉
+                await runSideEffectSafely('onCompleted', runHook, true)
             } else {
                 runSideEffectDetached('onCompleted', runHook)
             }

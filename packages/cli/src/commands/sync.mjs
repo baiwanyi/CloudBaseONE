@@ -6,7 +6,7 @@
  */
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { readFlag, readValue } from '../lib/args.mjs'
+import { readValue } from '../lib/args.mjs'
 import { emit, log, packageRoot } from '../lib/context.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { listFunctionNames } from '../lib/functions.mjs'
@@ -49,15 +49,8 @@ export const sync = {
         for (const item of source) {
             log(ctx, `  ${item.sync.padEnd(9)} ${item.name}${item.sync === 'required' ? '（必选）' : '（可选）'}`)
         }
+        // 裸调用与 --list 等价：都只列出框架自带函数；不再在成功 emit 后抛错造成双输出
         emit(ctx, { command: 'sync', ok: true, exitCode: EXIT.OK, data: { source } })
-
-        if (readFlag(flags, 'list')) {
-            return EXIT.OK
-        }
-        throw new CliError(
-            '云函数随包分发，无需同步到消费端；如需新增或修改函数，请在框架仓库执行 cbf template scaffold',
-            EXIT.USAGE,
-            'E_USAGE',
-        )
+        return EXIT.OK
     },
 }

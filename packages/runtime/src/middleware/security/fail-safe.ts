@@ -1,7 +1,7 @@
 /**
  * 副作用安全执行：把「失败只降级、不影响主流程」的异常处置收敛为一处。
  * 复用约定：仅包裹可安全跳过的副作用（配额回滚、状态标记、日志落库、完成钩子），
- * 调用点自行判断是否使用本工具；等待版对非 Error 一律重抛，脱离版则全部吞掉。
+ * 调用点自行判断是否使用本工具；等待版默认对非 Error 重抛，可显式要求全部吞掉；脱离版一律吞掉。
  * 关键约束：输出只含调用点标签与经脱敏截断的错误摘要，不得写入请求体、令牌或环境变量取值；
  * 同步抛出与异步拒绝同等处理，避免产生未处理的 Promise rejection。
  */
@@ -18,13 +18,18 @@ function reportFailure(label: string, error: unknown, strict: boolean): void {
 
 /**
  * 等待一次可跳过的副作用完成。
- * Error 被吞掉并降级到 console，非 Error 值重抛；调用点需 await。
+ * 默认 Error 被吞掉并降级到 console、非 Error 值重抛；swallowAll 为真时一律吞掉。
+ * 完成钩子这类「绝不能影响已生成响应」的调用点必须传 swallowAll。
  */
-export async function runSideEffectSafely(label: string, task: () => void | Promise<void>): Promise<void> {
+export async function runSideEffectSafely(
+    label: string,
+    task: () => void | Promise<void>,
+    swallowAll = false,
+): Promise<void> {
     try {
         await task()
     } catch (error) {
-        reportFailure(label, error, true)
+        reportFailure(label, error, !swallowAll)
     }
 }
 

@@ -75,8 +75,9 @@ async function sendRequest(base, method, path, options = {}) {
 
 /** 单步结果：名称、是否通过、可展示的细节（不含敏感值） */
 function summarize(status, payload, extra) {
-    const code = payload !== null && typeof payload === 'object' && payload.error !== null
-        ? `code=${String(payload.error.code)}`
+    const error = payload !== null && typeof payload === 'object' ? payload.error : null
+    const code = error !== null && typeof error === 'object'
+        ? `code=${String(error.code ?? '-')}`
         : 'code=ok'
     return extra === undefined ? `status=${status} ${code}` : `status=${status} ${code} ${extra}`
 }

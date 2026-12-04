@@ -3,7 +3,8 @@
  * 复用约定：主键派生、过期时间、重放字段与错误构造由调用方注入；本模块只编排状态流转，
  * 不绑定具体业务集合、动作表或错误码，也不依赖任何 SDK。
  * 关键约束：未登记键缺失一律拒绝，绝不「先执行再补键」；pending 超时按 CAS 接管，
- * 让卡死的占位可以被后续请求接手而不是永久冲突；写回只更新白名单字段，不回显凭据。
+ * 让卡死的占位可以被后续请求接手而不是永久冲突；写回只更新白名单字段且不回显凭据，
+ * 并以 requestId 做 CAS 条件，避免被接管的旧请求迟到覆盖新状态。
  */
 
 /** 幂等记录状态 */
@@ -37,17 +38,17 @@ export interface IdempotencyOptions {
     readonly replayFields: (action: string) => readonly string[]
 }
 
-/** 占位结果 */
+/** 占位结果：claim 分支回传 requestId，供写回时做 CAS 条件 */
 export type ClaimOutcome =
-    | { readonly kind: 'claim'; readonly recordId: string }
+    | { readonly kind: 'claim'; readonly recordId: string; readonly requestId: string }
     | { readonly kind: 'replay'; readonly data: Record<string, unknown> }
     | { readonly kind: 'conflict'; readonly retryAfterSeconds: number }
 
-/** 幂等能力 */
+/** 幂等能力：complete/fail 必须携带 claim 时的 requestId，防止旧请求覆盖被接管的新状态 */
 export interface IdempotencyManager {
     readonly claim: (clientId: string, action: string, key: string | null, requestId: string) => Promise<ClaimOutcome | null>
-    readonly complete: (recordId: string, action: string, data: Record<string, unknown>) => Promise<void>
-    readonly fail: (recordId: string, errorCode: string) => Promise<void>
+    readonly complete: (recordId: string, requestId: string, action: string, data: Record<string, unknown>) => Promise<void>
+    readonly fail: (recordId: string, requestId: string, errorCode: string) => Promise<void>
 }
 
 /** 收窄幂等记录 */
@@ -95,7 +96,7 @@ export function createIdempotencyManager(options: IdempotencyOptions): Idempoten
             expireAt: options.expiry(now),
         })
         if (isInserted) {
-            return { kind: 'claim', recordId: id }
+            return { kind: 'claim', recordId: id, requestId }
         }
 
         const raw = await store.get(id)
@@ -124,27 +125,41 @@ export function createIdempotencyManager(options: IdempotencyOptions): Idempoten
                 },
             )
             return isTakenOver
-                ? { kind: 'claim', recordId: id }
+                ? { kind: 'claim', recordId: id, requestId }
                 : { kind: 'conflict', retryAfterSeconds: 1 }
         }
         return { kind: 'conflict', retryAfterSeconds: 1 }
     }
 
-    async function complete(recordId: string, action: string, data: Record<string, unknown>): Promise<void> {
+    /**
+     * 条件写回：仅当记录仍是本次 claim 的 pending 时生效。
+     * 旧请求迟到时 condition 不命中，直接放弃写回，避免覆盖接管者的新状态。
+     */
+    async function writeBack(
+        recordId: string,
+        requestId: string,
+        value: Record<string, unknown>,
+    ): Promise<void> {
+        const isWritten = await store.replaceWhere(
+            recordId,
+            { status: 'pending', requestId },
+            { ...value, updatedAt: Date.now() },
+        )
+        if (!isWritten) {
+            options.onStuck(recordId)
+        }
+    }
+
+    async function complete(recordId: string, requestId: string, action: string, data: Record<string, unknown>): Promise<void> {
         // 白名单字段平铺存入：回放时按同名字段取回，若整体塞进 result 会多套一层
-        await store.set(recordId, {
+        await writeBack(recordId, requestId, {
             ...pickReplayData(data, options.replayFields(action)),
             status: 'done',
-            updatedAt: Date.now(),
         })
     }
 
-    async function fail(recordId: string, errorCode: string): Promise<void> {
-        await store.set(recordId, {
-            status: 'failed',
-            errorCode,
-            updatedAt: Date.now(),
-        })
+    async function fail(recordId: string, requestId: string, errorCode: string): Promise<void> {
+        await writeBack(recordId, requestId, { status: 'failed', errorCode })
     }
 
     return { claim, complete, fail }
