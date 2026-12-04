@@ -2,8 +2,8 @@
  * 治理原语单元测试：熔断器的「连续失败才打开」、幂等占位的超时接管与配额的原子判限回滚。
  * 复用约定：用内存 Map 模拟注入的存储适配器，只验证状态机语义，不依赖数据库与网络；
  * 断言覆盖命中、未命中与并发抢占失败三种分支。
- * 关键约束：网络失败未达阈值不得进入半开探测；pending 超时只能被一个请求 CAS 接管，
- * 其余请求必须继续得到冲突而不是重复执行；配额必须条件自增判限，被拒请求不得吃掉额度。
+ * 关键约束：网络失败未达阈值不得进入半开探测，并发首次失败用原子插入保证不丢计数；
+ * pending 超时只能被一个请求 CAS 接管，其余请求继续冲突；配额条件自增判限、条件自减回滚。
  */
 import { describe, expect, it } from 'vitest'
 import { tierOfAction } from '../../cloudfunctions/cloudbase/lib/quotaTiers'
@@ -75,6 +75,12 @@ function createQuotaStore() {
             table.set(id, { ...current, [field]: value + delta })
             return 1
         },
+        decIfExists: async (id: string, field: string): Promise<number> => {
+            const current = table.get(id)
+            if (current === undefined || Number(current[field] ?? 0) <= 0) return 0
+            table.set(id, { ...current, [field]: Number(current[field] ?? 0) - 1 })
+            return 1
+        },
         remove: async (id: string): Promise<number> => (table.delete(id) ? 1 : 0),
     }
 }
@@ -109,6 +115,29 @@ describe('熔断器', () => {
         await breaker.failure(['acct'], null, 'network')
 
         await expect(breaker.assertClosed(['acct'])).rejects.toThrow(HttpInputError)
+    })
+
+    it('并发首次失败都计数，不因建初值覆盖而丢计数', async () => {
+        const store = createMemoryStore()
+        let reads = 0
+        const originalGet = store.get
+        const stalledStore = {
+            ...store,
+            get: async (id: string): Promise<Doc | null> => {
+                reads += 1
+                // 前两次读取都返回空，模拟两个请求同时观察到记录不存在
+                return reads <= 2 ? null : originalGet(id)
+            },
+        }
+        const breaker = createBreaker(stalledStore)
+
+        await Promise.all([
+            breaker.failure(['acct'], null, 'network'),
+            breaker.failure(['acct'], null, 'network'),
+        ])
+
+        const record = await store.get('circuit:acct')
+        expect(record?.['failures']).toBe(2)
     })
 
     it('业务失败按注入时长直接打开', async () => {
@@ -369,5 +398,22 @@ describe('配额管理器', () => {
         await expect(manager.consume('publish', 'k1')).rejects.toThrow(HttpInputError)
         // 主计数已被回滚，不白吃额度
         expect(await manager.readCount('publish')).toBe(0)
+    })
+
+    it('配额文档在回滚前被清理时不创建负计数', async () => {
+        const store = createQuotaStore()
+        let clearBeforeDec = false
+        const wrappedStore = {
+            ...store,
+            decIfExists: async (id: string, field: string): Promise<number> => {
+                if (clearBeforeDec) await store.remove(id)
+                return store.decIfExists(id, field)
+            },
+        }
+        const manager = createQuotaManager(buildOptions(wrappedStore))
+        const claim = await manager.consume('read', null)
+        clearBeforeDec = true
+        await claim.release()
+        expect(await manager.readCount('read')).toBe(0)
     })
 })

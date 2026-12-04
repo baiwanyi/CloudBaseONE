@@ -1,11 +1,8 @@
 /**
  * 响应构造层：统一安全响应头与 JSON 序列化出口。
- * 复用约定：所有分支（成功、业务失败、顶层异常、404/405）都必须经 renderResponse 返回，
- * 保证状态码、头集合与 body 形态一致；业务只需提供 payload，不关心序列化细节。
- * 关键约束：安全头默认收紧（CSP default-src 'none'、禁止嵌套、禁止缓存、nosniff），
- * 附加头不得覆盖安全基线且头名/头值含控制字符时整条丢弃，防响应头注入；
- * 序列化失败必须返回六字段中文包络，不得输出英文原文或缺字段的裸 body（S-3 / S-17）；
- * 204 不带 body（CORS 预检），其余状态码一律走 JSON 序列化。
+ * 复用约定：所有分支都必须经 renderResponse 返回，保证状态码、头集合与 body 形态一致。
+ * 关键约束：安全头默认收紧，附加头按头名大小写不敏感去重且不得覆盖基线；头名/头值含控制字符
+ * 整条丢弃；序列化失败返回六字段中文包络；204 不带 body，其余状态码一律 JSON 序列化。
  */
 import type { HttpResponse } from './types'
 import { isRecord } from '../guards'
@@ -79,15 +76,18 @@ export function isValidHeaderValue(value: string): boolean {
     return !hasControlChar(value)
 }
 
-/** 合并附加头：过滤非法头名/头值，且不允许覆盖安全基线中的任何头 */
+/** 合并附加头：过滤非法头名/头值，按头名大小写不敏感去重，不允许覆盖安全基线 */
 function mergeHeaders(
     baseHeaders: Readonly<Record<string, string>>,
     extraHeaders: Readonly<Record<string, string>>,
 ): Record<string, string> {
     const result: Record<string, string> = { ...baseHeaders }
+    const seen = new Set(Object.keys(baseHeaders).map((name) => name.toLowerCase()))
     for (const [name, value] of Object.entries(extraHeaders)) {
         if (!isValidHeaderName(name) || !isValidHeaderValue(value)) continue
-        if (Object.prototype.hasOwnProperty.call(result, name)) continue
+        const lowered = name.toLowerCase()
+        if (seen.has(lowered)) continue
+        seen.add(lowered)
         result[name] = value
     }
     return result

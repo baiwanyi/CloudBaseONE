@@ -1,10 +1,10 @@
 /**
  * 通用分布式配额：按档位日额度计数、稀缺档预留与失败回滚，状态全部经注入的存储适配器读写。
- * 复用约定：档位取值、稀缺档集合、原子自增与条件自增由调用方注入，本模块只编排配额状态机；
+ * 复用约定：档位取值、条件自增与条件自减由调用方注入，本模块只编排配额状态机；
  * 主键派生、时间窗口与错误构造由调用方传入，不绑定任何具体业务集合、档位名或错误码。
- * 关键约束：一次逻辑请求只扣一次；所有档位统一用条件自增原子判限，不得自增后再回读，
- * 否则并发下会超发且被拒请求仍吃掉额度；稀缺档走「预留 → 执行 → 回滚」，
- * 回滚句柄由 consume 返回并捕获原主键，跨日调用也能定位到同一份计数文档。
+ * 关键约束：所有档位统一用条件自增原子判限；回滚用条件自减，文档不存在或计数为 0 时不改动，
+ * 避免 TTL 边界重建文档后减出负计数导致超发；稀缺档走「预留 → 执行 → 回滚」，
+ * 回滚句柄捕获原主键，跨日调用也能定位到同一份计数文档。
  */
 
 /** 配额档位：具体取值由调用方定义 */
@@ -26,6 +26,8 @@ export interface QuotaStore {
         delta: number,
         limit: number,
     ) => Promise<number>
+    /** 条件自减：仅当文档存在且 field > 0 时减 1，返回 1 表示成功；不创建文档 */
+    readonly decIfExists: (id: string, field: string) => Promise<number>
     readonly remove: (id: string) => Promise<number>
 }
 
@@ -77,11 +79,46 @@ export function createQuotaManager<TTier extends string = QuotaTier>(
         return typeof count === 'number' ? count : 0
     }
 
-    /** 回滚一次扣减：先确认文档存在，避免跨日/TTL 边界初始化 0 后再减出负计数 */
-    async function rollback(id: string, expiry: number): Promise<void> {
-        const current = await store.get(id)
-        if (current === null) return
-        await store.inc(id, 'count', -1, { count: 0, expireAt: expiry })
+    /** 原子回滚一次扣减：文档不存在或计数为 0 时不创建、不减负，避免 TTL 边界超发 */
+    async function rollback(id: string): Promise<void> {
+        await store.decIfExists(id, 'count')
+    }
+
+    /** 稀缺档预留：预留失败一律回滚主计数，避免请求失败却占用额度 */
+    async function reserveScarceQuota(
+        tier: TTier,
+        id: string,
+        idempotencyKey: string,
+        now: number,
+        expiry: number,
+    ): Promise<QuotaClaim> {
+        const reserveId = options.reserveId(tier, idempotencyKey, now)
+        let isReserved: boolean
+        try {
+            isReserved = await store.insert(reserveId, {
+                tier,
+                quotaId: id,
+                idempotencyKey,
+                expireAt: expiry,
+                createdAt: now,
+            })
+        } catch {
+            await rollback(id)
+            throw options.limited(options.secondsUntilNextDay(now), options.noQuotaMessage(tier))
+        }
+        if (!isReserved) {
+            await rollback(id)
+            throw options.limited(options.secondsUntilNextDay(now), options.noQuotaMessage(tier))
+        }
+        return {
+            release: async (): Promise<void> => {
+                // remove 返回 1 表示预留记录仍在，只有首次释放才回滚主计数
+                const isRemoved = await store.remove(reserveId)
+                if (isRemoved === 1) {
+                    await rollback(id)
+                }
+            },
+        }
     }
 
     async function consume(tier: TTier, idempotencyKey: string | null): Promise<QuotaClaim> {
@@ -108,44 +145,16 @@ export function createQuotaManager<TTier extends string = QuotaTier>(
                 release: async (): Promise<void> => {
                     if (isReleased) return
                     isReleased = true
-                    await rollback(id, expiry)
+                    await rollback(id)
                 },
             }
         }
         if (idempotencyKey === null) {
             // 稀缺档需要幂等键才能回滚：缺键时退回刚扣的额度再报错，避免额度被白吃
-            await rollback(id, expiry)
+            await rollback(id)
             throw options.limited(options.secondsUntilNextDay(now), options.noQuotaMessage(tier))
         }
-        const reserveId = options.reserveId(tier, idempotencyKey, now)
-        let isReserved: boolean
-        try {
-            isReserved = await store.insert(reserveId, {
-                tier,
-                quotaId: id,
-                idempotencyKey,
-                expireAt: expiry,
-                createdAt: now,
-            })
-        } catch {
-            // 预留写入故障：回滚刚才的原子扣减后重抛，避免请求失败却白吃额度
-            await rollback(id, expiry)
-            throw options.limited(options.secondsUntilNextDay(now), options.noQuotaMessage(tier))
-        }
-        if (!isReserved) {
-            // 同键并发：回滚刚才的原子扣减，避免重复占用额度
-            await rollback(id, expiry)
-            throw options.limited(options.secondsUntilNextDay(now), options.noQuotaMessage(tier))
-        }
-        return {
-            release: async (): Promise<void> => {
-                // remove 返回 1 表示预留记录仍在，只有首次释放才回滚主计数
-                const isRemoved = await store.remove(reserveId)
-                if (isRemoved === 1) {
-                    await rollback(id, expiry)
-                }
-            },
-        }
+        return reserveScarceQuota(tier, id, idempotencyKey, now, expiry)
     }
 
     return {

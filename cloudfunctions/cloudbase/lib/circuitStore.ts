@@ -15,6 +15,7 @@ export function createCircuitStore(): CircuitStore {
     return {
         get: (id): Promise<Record<string, unknown> | null> => getStore().getDoc(collection, id),
         set: (id, value): Promise<void> => getStore().setDoc(collection, id, value),
+        insert: (id, value): Promise<boolean> => getStore().insertDoc(collection, id, value),
         updateWhere: (id, condition, value): Promise<number> =>
             getStore().updateWhere(collection, { _id: id, ...condition }, value),
         remove: (id): Promise<number> => getStore().removeDoc(collection, id),

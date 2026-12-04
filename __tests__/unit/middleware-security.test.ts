@@ -1,10 +1,10 @@
 /**
- * 中间件安全能力单元测试：CORS、日志脱敏、窗口计数、TTL 缓存、
- * 认证头解析、方法校验与副作用安全执行。
+ * 中间件安全能力单元测试：CORS、安全响应头基线、日志脱敏、窗口计数、TTL 缓存、
+ * 认证头解析、方法校验、副作用安全执行与请求体上限。
  * 复用约定：直接调用 middleware 导出的纯函数与守卫工厂，不依赖数据库与网络；
  * 断言逐项独立，覆盖命中、未命中、畸形输入与边界值。
- * 关键约束：白名单含 `*` 必须整项拒绝；窗口计数与 TTL 缓存必须按时间重置并受容量上限约束，
- * 脱敏必须剔除控制字符；请求体超限必须抛 413，令牌桶参数非正数时首次调用即拒绝。
+ * 关键约束：白名单含 `*` 必须整项拒绝；附加头大小写不同也不得覆盖安全基线；
+ * 窗口计数与 TTL 缓存按时间重置并受容量上限约束，请求体超限必须抛 413。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -146,6 +146,31 @@ describe('CORS 预检与空体响应', () => {
         expect(response.isBase64Encoded).toBe(false)
         expect(response.headers['Access-Control-Max-Age']).toBe('600')
         expect(response.headers['X-Content-Type-Options']).toBe('nosniff')
+    })
+})
+
+describe('安全响应头基线', () => {
+    it('附加头大小写不同也不得覆盖安全基线', () => {
+        const response = renderResponse(200, { ok: true }, {
+            'content-type': 'text/html',
+            'strict-transport-security': 'max-age=0',
+            'x-frame-options': 'ALLOWALL',
+        })
+        expect(response.headers['Content-Type']).toBe('application/json; charset=utf-8')
+        expect(response.headers['Strict-Transport-Security']).toBe('max-age=31536000; includeSubDomains')
+        expect(response.headers['X-Frame-Options']).toBe('DENY')
+        expect(response.headers['content-type']).toBeUndefined()
+        expect(response.headers['strict-transport-security']).toBeUndefined()
+        expect(response.headers['x-frame-options']).toBeUndefined()
+    })
+
+    it('附加头之间按大小写不敏感去重，先出现的生效', () => {
+        const response = renderResponse(200, {}, {
+            'X-Trace-Id': 'first',
+            'x-trace-id': 'second',
+        })
+        expect(response.headers['X-Trace-Id']).toBe('first')
+        expect(response.headers['x-trace-id']).toBeUndefined()
     })
 })
 
@@ -343,6 +368,14 @@ describe('实例 TTL 缓存', () => {
         cache.set('k', null)
         expect(cache.read('k').hit).toBe(true)
         expect(cache.read('k').fresh).toBeNull()
+    })
+
+    it('缓存 null 值时 getOrLoad 不触发回源', async () => {
+        const cache = createTtlCache<string | null>(1000)
+        cache.set('k', null)
+        const loader = vi.fn(async (): Promise<string | null> => 'loaded')
+        await expect(cache.getOrLoad('k', loader)).resolves.toBeNull()
+        expect(loader).not.toHaveBeenCalled()
     })
 
     it('过期后 hit=false 但 stale 保留旧值', () => {
@@ -550,5 +583,20 @@ describe('实例令牌桶', () => {
     it('qps 非正数时即使 burst 充足也拒绝', () => {
         const limiter = createRateLimiter({ limited })
         expect(() => limiter.take('client', 0, 10)).toThrow(HttpInputError)
+    })
+
+    it('时钟回拨时不补充令牌，也不产生负计数', () => {
+        vi.useFakeTimers()
+        try {
+            vi.setSystemTime(10_000)
+            const limiter = createRateLimiter({ limited })
+            limiter.take('client', 1, 1)
+            vi.setSystemTime(5_000)
+            expect(() => limiter.take('client', 1, 1)).toThrow(HttpInputError)
+            vi.setSystemTime(6_000)
+            expect(() => limiter.take('client', 1, 1)).not.toThrow()
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })

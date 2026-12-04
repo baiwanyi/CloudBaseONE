@@ -1,7 +1,7 @@
 /**
  * 设备日配额闸门：把设备档案的 dailyQuota 接到中间件的配额状态机，计数落在 cb_quotas。
  * 复用约定：配额状态机与 QPS 令牌桶都来自 middleware，本文件只绑定日窗口、档位映射、文案与集合；
- * 存储复用 lib/store 的条件自增原语，使「判限 + 扣减」在一条语句内完成。
+ * 存储复用 lib/store 的条件自增与条件自减原语，使判限扣减与失败回滚各在一条语句内完成。
  * 关键约束：按调用次数计费（失败重试同样计入，避免用错误绕过额度）；
  * 未登记的动作按最严档位 write 计，新增端点不会成为绕过口；
  * 配额耗尽返回 429 并给出到次日零点的等待秒数，窗口按 UTC 日切分以避免实例时区差异。
@@ -32,6 +32,7 @@ function createQuotaStore(): QuotaStore {
         inc: (id, field, delta, initial): Promise<void> => store.incDoc(collection, id, field, delta, initial),
         incWhereLessThan: (id, field, delta, limit): Promise<number> =>
             store.incWhereLessThan(collection, id, field, delta, limit),
+        decIfExists: (id, field): Promise<number> => store.incWhereGt(collection, id, field, -1, 0),
         remove: (id): Promise<number> => store.removeDoc(collection, id),
     }
 }

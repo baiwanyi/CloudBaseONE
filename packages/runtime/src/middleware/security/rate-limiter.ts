@@ -1,13 +1,11 @@
 /**
  * 实例内令牌桶限流器：按键维护 QPS/burst 令牌，容量打满淘汰最早键。
- * 复用约定：容量常量与淘汰动作复用 bounded-table；超限错误由调用方注入，
- * 本模块只做令牌计算与抛错，不绑定任何业务身份或错误码。
- * 关键约束：限流状态只在实例内存，多实例时总上限约为「实例数 × 单实例 QPS」；
- * 键容量必须有上限，否则攻击者可用海量随机键撑爆实例内存；qps 或 burst 非正数表示禁止，
- * 首次建桶前即拒绝，不能因「首次不检查」而放行一个请求。
+ * 复用约定：容量常量与淘汰动作复用 bounded-table，超限错误由调用方注入，本模块只做令牌计算。
+ * 关键约束：状态仅在实例内存，多实例上限按实例数放大；键容量有上限防随机键撑爆；
+ * qps 或 burst 非正数首次调用即拒绝；时钟回拨时不补充令牌，避免 tokens 变负后长期拒绝该 key。
  */
 
-import { DEFAULT_MAX_ENTRIES, evictOldestEntry } from '../bounded-table'
+import { DEFAULT_MAX_ENTRIES, evictOldestEntry, upsertLruEntry } from '../bounded-table'
 
 /** 单个桶状态 */
 interface BucketState {
@@ -51,14 +49,15 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
                 return
             }
             const elapsedMs = now - current.lastRefillAt
-            const refilled = Math.min(burst, current.tokens + (elapsedMs * qps) / 1000)
-            // 先删后插刷新 LRU 顺序，避免活跃桶被新键挤掉
-            buckets.delete(key)
+            // 时钟回拨时不补充令牌，避免 tokens 变负后该 key 被长期拒绝
+            const refilled = elapsedMs < 0
+                ? current.tokens
+                : Math.min(burst, current.tokens + (elapsedMs * qps) / 1000)
             if (refilled < 1) {
-                buckets.set(key, { tokens: refilled, lastRefillAt: now })
+                upsertLruEntry(buckets, key, { tokens: refilled, lastRefillAt: now })
                 throw options.limited(1)
             }
-            buckets.set(key, { tokens: refilled - 1, lastRefillAt: now })
+            upsertLruEntry(buckets, key, { tokens: refilled - 1, lastRefillAt: now })
         },
         reset(): void {
             buckets.clear()

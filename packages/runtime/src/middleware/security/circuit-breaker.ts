@@ -3,7 +3,7 @@
  * 复用约定：主键派生、TTL 缓存、错误分类与错误构造由调用方注入；本模块只编排熔断状态机，
  * 不绑定具体错误码、业务集合或 SDK，也不决定何种错误算上游失败。
  * 关键约束：状态必须落库，保证多实例一致；到期只放行一个探测请求，避免恢复瞬间被压垮；
- * 失败累计达到阈值才打开，网络错误与业务错误由调用方分类后传入。
+ * 失败累计达到阈值才打开，首次写入用原子 insert 避免并发丢计数，错误分类由调用方传入。
  */
 
 import { createTtlCache } from '../cache/ttl-cache'
@@ -24,6 +24,8 @@ export interface CircuitRecord {
 export interface CircuitStore {
     readonly get: (id: string) => Promise<Record<string, unknown> | null>
     readonly set: (id: string, value: Record<string, unknown>) => Promise<void>
+    /** 不存在则创建并返回 true，已存在返回 false（首次失败并发建初值时用） */
+    readonly insert: (id: string, value: Record<string, unknown>) => Promise<boolean>
     readonly updateWhere: (id: string, condition: Record<string, unknown>, value: Record<string, unknown>) => Promise<number>
     readonly remove: (id: string) => Promise<number>
 }
@@ -97,6 +99,24 @@ export function createCircuitBreaker(options: CircuitBreakerOptions): CircuitBre
         return record
     }
 
+    /** 抢占半开探测权：CAS 失败视为熔断中，成功则刷新探测截止时间 */
+    async function claimProbe(
+        id: string,
+        condition: Record<string, unknown>,
+        now: number,
+        retryAfterSeconds: number,
+    ): Promise<void> {
+        const claimed = await options.store.updateWhere(
+            id,
+            condition,
+            { state: 'probing', until: now + options.probeTimeoutMs, updatedAt: now },
+        )
+        if (claimed === 0) {
+            throw options.circuitOpen(retryAfterSeconds)
+        }
+        cache.invalidate(id)
+    }
+
     async function assertClosed(scopes: readonly string[]): Promise<void> {
         const now = Date.now()
         for (const scope of scopes) {
@@ -112,29 +132,23 @@ export function createCircuitBreaker(options: CircuitBreakerOptions): CircuitBre
                 if (record.until > now) {
                     throw options.circuitOpen(Math.ceil((record.until - now) / 1000))
                 }
-                // CAS 抢占半开探测权：只有抢到的请求放行，其余仍视为熔断中
-                const claimed = await options.store.updateWhere(
+                // 只有抢到探测权的请求放行，其余仍视为熔断中
+                await claimProbe(
                     id,
                     { state: 'probing', until: record.until },
-                    { state: 'probing', until: now + options.probeTimeoutMs, updatedAt: now },
+                    now,
+                    Math.ceil(options.probeTimeoutMs / 1000),
                 )
-                if (claimed === 0) {
-                    throw options.circuitOpen(Math.ceil(options.probeTimeoutMs / 1000))
-                }
-                cache.invalidate(id)
                 // 抢到探测权只针对当前 scope，剩余 scope 仍须逐一检查
                 continue
             }
             if (record.state === 'open' && record.until <= now) {
-                const claimed = await options.store.updateWhere(
+                await claimProbe(
                     id,
                     { state: 'open', until: record.until },
-                    { state: 'probing', until: now + options.probeTimeoutMs, updatedAt: now },
+                    now,
+                    Math.ceil(options.probeTimeoutMs / 1000),
                 )
-                if (claimed === 0) {
-                    throw options.circuitOpen(Math.ceil(options.probeTimeoutMs / 1000))
-                }
-                cache.invalidate(id)
                 // 转为探测态后继续检查剩余作用域
                 continue
             }
@@ -175,11 +189,13 @@ export function createCircuitBreaker(options: CircuitBreakerOptions): CircuitBre
                 const value = isOpening
                     ? { state: 'open', until: now + duration, failures, openedAt: now, updatedAt: now }
                     : { state: 'closed', until: 0, failures, openedAt: record?.openedAt ?? 0, updatedAt: now }
-                // 记录不存在时用 set 建初值；存在时以 failures 作 CAS 条件
+                // 记录不存在时用 insert 原子建初值；并发下只有创建成功者退出，其余重读后走 CAS
                 if (record === null) {
-                    await options.store.set(id, value)
-                    cache.invalidate(id)
-                    break
+                    if (await options.store.insert(id, value)) {
+                        cache.invalidate(id)
+                        break
+                    }
+                    continue
                 }
                 const isWritten = await options.store.updateWhere(id, { failures: currentFailures }, value)
                 if (isWritten === 1) {

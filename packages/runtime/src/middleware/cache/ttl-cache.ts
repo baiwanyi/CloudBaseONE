@@ -6,14 +6,12 @@
  * Map 必须有容量上限，否则攻击者可用海量随机键撑爆实例内存。
  */
 
-import { DEFAULT_MAX_ENTRIES, evictOldestEntry } from '../bounded-table'
+import { DEFAULT_MAX_ENTRIES, evictOldestEntry, upsertLruEntry } from '../bounded-table'
 
-/** 缓存读取结果：hit 表示命中且未过期，stale 是保留的最后一次值（即使已过期） */
-export interface CacheRead<T> {
-    readonly hit: boolean
-    readonly fresh: T | null
-    readonly stale: T | null
-}
+/** 缓存读取结果：命中时 fresh 为缓存值（可为 null），未命中时 fresh 恒为 null；stale 保留最后值 */
+export type CacheRead<T> =
+    | { readonly hit: true; readonly fresh: T; readonly stale: T | null }
+    | { readonly hit: false; readonly fresh: null; readonly stale: T | null }
 
 /** TTL 缓存选项 */
 export interface TtlCacheOptions {
@@ -72,18 +70,16 @@ export function createTtlCache<T>(ttlMs: number, options: TtlCacheOptions = {}):
             }
             if (entry.expiresAt > Date.now()) {
                 // 读命中即上移到 Map 末尾，使淘汰顺序反映真实使用频率
-                table.delete(key)
-                table.set(key, entry)
+                upsertLruEntry(table, key, entry)
                 return { hit: true, fresh: entry.value, stale: entry.value }
             }
             // 过期读也刷新 LRU 顺序，避免热点 key 过期后反被淘汰
-            table.delete(key)
-            table.set(key, entry)
+            upsertLruEntry(table, key, entry)
             return { hit: false, fresh: null, stale: entry.value }
         },
         async getOrLoad(key: string, loader: () => Promise<T>): Promise<T> {
             const cached = this.read(key)
-            if (cached.hit && cached.fresh !== null) return cached.fresh
+            if (cached.hit) return cached.fresh
             const pending = inFlight.get(key)
             if (pending !== undefined) return await pending
             const task = loader().then((value) => {
@@ -97,9 +93,8 @@ export function createTtlCache<T>(ttlMs: number, options: TtlCacheOptions = {}):
         },
         set(key: string, value: T): void {
             ensureCapacity(key)
-            // 先删后插：Map 保持插入顺序，重插即把最近写入的键移到末尾，实现 LRU 淘汰
-            table.delete(key)
-            table.set(key, { value, expiresAt: Date.now() + effectiveTtl })
+            // 重插即把最近写入的键移到末尾，实现 LRU 淘汰
+            upsertLruEntry(table, key, { value, expiresAt: Date.now() + effectiveTtl })
         },
         expire(key: string): void {
             const entry = table.get(key)

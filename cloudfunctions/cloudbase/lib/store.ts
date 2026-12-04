@@ -128,7 +128,7 @@ function toClientRecord(raw: Record<string, unknown>): ClientRecord | null {
     }
 }
 
-/** 设备鉴权存储：在共享域适配器之上补充运维所需的删除原语与日配额所需的原子自增 */
+/** 设备鉴权存储：在共享域适配器之上补充删除原语与配额判限、回滚所需的原子自增与自减 */
 export interface CloudbaseStore extends DeviceAuthStore {
     readonly removeDoc: (collection: string, id: string) => Promise<number>
     /** 原子自增：文档不存在时先按 initial 建初值 */
@@ -146,6 +146,14 @@ export interface CloudbaseStore extends DeviceAuthStore {
         field: string,
         delta: number,
         limit: number,
+    ) => Promise<number>
+    /** 条件自减：仅当 field > lower 时减 delta，文档不存在时不创建，返回受影响行数 */
+    readonly incWhereGt: (
+        collection: string,
+        id: string,
+        field: string,
+        delta: number,
+        lower: number,
     ) => Promise<number>
     /** 条件更新：仅当 field < value 时写入 patch，返回受影响行数 */
     readonly updateDocWhereLt: (
@@ -292,6 +300,23 @@ export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
     }
 
     /**
+     * 条件自减：仅当 field > lower 时自增，文档不存在或计数不足时不创建也不改动。
+     * 用于配额回滚——避免 TTL 边界重建文档后减出负计数。
+     */
+    async function incWhereGt(
+        collection: string,
+        id: string,
+        field: string,
+        delta: number,
+        lower: number,
+    ): Promise<number> {
+        const result = await withCollection(collection, () => service().collection(collection)
+            .where({ _id: id, [field]: service().compare('gt', lower) })
+            .update({ [field]: service().fieldUpdate('inc', delta) }))
+        return result.updated
+    }
+
+    /**
      * 条件更新：仅当 field < value 时写入 patch。
      * 用于失败锁定的跨窗口重置——只重置已过期窗口，未过期窗口的计数保持不变。
      */
@@ -372,6 +397,7 @@ export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
         removeDoc,
         incDoc,
         incWhereLessThan,
+        incWhereGt,
         updateDocWhereLt,
         removeWhereLt,
         appendWhereArray,
