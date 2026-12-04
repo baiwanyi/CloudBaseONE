@@ -19,6 +19,7 @@ export interface DeviceAuthLifecycle {
     readonly pairDevice: (pairingCode: string, deviceName: string) => Promise<PairingResult>
     readonly createSession: (clientId: string, deviceId: string, ua: string) => Promise<SessionGrant>
     readonly refreshSession: (refreshToken: string, ua: string) => Promise<SessionGrant>
+    readonly refreshSessionForClient: (expectedClientId: string, refreshToken: string, ua: string) => Promise<SessionGrant>
     readonly revokeSession: (sessionId: string) => Promise<void>
     readonly revokeAllSessions: (clientId: string) => Promise<void>
     readonly disableClient: (clientId: string) => Promise<void>
@@ -144,6 +145,7 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
 
         createSession: sessions.createSession,
         refreshSession: sessions.refreshSession,
+        refreshSessionForClient: sessions.refreshSessionForClient,
         revokeSession: sessions.revokeSession,
         revokeAllSessions: sessions.revokeAllSessions,
 
@@ -175,6 +177,9 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
                     orderDirection: 'desc',
                 },
             )
+            const activeCounts = rows.length === 0
+                ? {}
+                : await store.countGroupedDocs(config.collections.sessions, { status: 'active' }, 'clientId')
             const descriptors: DeviceDescriptor[] = []
             for (const row of rows) {
                 const id = row['_id']
@@ -187,10 +192,7 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
                     deviceName: typeof deviceName === 'string' ? deviceName : id,
                     status: typeof status === 'string' ? status : 'unknown',
                     lastSeenAt: numericLastSeen,
-                    activeSessions: await store.countDocs(config.collections.sessions, {
-                        clientId: id,
-                        status: 'active',
-                    }),
+                    activeSessions: activeCounts[id] ?? 0,
                 })
             }
             return descriptors

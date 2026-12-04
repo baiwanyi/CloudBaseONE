@@ -7,7 +7,7 @@
  */
 import { MAX_SESSIONS_PER_DEVICE, REFRESH_GRACE_MS, REFRESH_TTL_SECONDS, SESSION_TTL_SECONDS, TOUCH_INTERVAL_MS } from './constants'
 import { createToken, sha256Hex } from './crypto'
-import { DeviceAuthError, authInvalid } from './errors'
+import { DeviceAuthError, authForbidden, authInvalid } from './errors'
 import { LIFECYCLE_MESSAGES } from './messages'
 import type { DeviceAuthCollections, DeviceAuthStore, SessionGrant } from './types'
 import { runSideEffectSafely, sanitizeText } from '../../runtime/src/middleware'
@@ -65,6 +65,7 @@ function parseRefreshRecord(raw: Record<string, unknown>): RefreshedSession {
 export interface SessionManager {
     readonly createSession: (clientId: string, deviceId: string, ua: string) => Promise<SessionGrant>
     readonly refreshSession: (refreshToken: string, ua: string) => Promise<SessionGrant>
+    readonly refreshSessionForClient: (expectedClientId: string, refreshToken: string, ua: string) => Promise<SessionGrant>
     readonly revokeSession: (sessionId: string) => Promise<void>
     readonly revokeAllSessions: (clientId: string) => Promise<void>
     readonly touchSession: (sessionId: string, lastSeenAt: number) => Promise<void>
@@ -257,7 +258,7 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
         return grant
     }
 
-    async function refreshSession(refreshToken: string, ua: string): Promise<SessionGrant> {
+    async function refreshRecorded(refreshToken: string): Promise<RefreshedSession> {
         const refreshHash = sha256Hex(refreshToken)
         const rows = await store.queryDocs(
             collections.sessions,
@@ -266,7 +267,21 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
         )
         const record = rows[0]
         if (record === undefined) throw authInvalid(LIFECYCLE_MESSAGES.refreshInvalid)
-        const refreshed = parseRefreshRecord(record)
+        return parseRefreshRecord(record)
+    }
+
+    async function refreshSession(refreshToken: string, ua: string): Promise<SessionGrant> {
+        const refreshed = await refreshRecorded(refreshToken)
+        return refreshed.status === 'revoked'
+            ? handleRevokedRefresh(refreshed, ua)
+            : rotateActiveSession(refreshed, ua)
+    }
+
+    async function refreshSessionForClient(expectedClientId: string, refreshToken: string, ua: string): Promise<SessionGrant> {
+        const refreshed = await refreshRecorded(refreshToken)
+        if (refreshed.clientId !== expectedClientId) {
+            throw authForbidden(LIFECYCLE_MESSAGES.refreshOwnerMismatch)
+        }
         return refreshed.status === 'revoked'
             ? handleRevokedRefresh(refreshed, ua)
             : rotateActiveSession(refreshed, ua)
@@ -290,6 +305,7 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
     return {
         createSession,
         refreshSession,
+        refreshSessionForClient,
         revokeSession,
         revokeAllSessions,
         touchSession,

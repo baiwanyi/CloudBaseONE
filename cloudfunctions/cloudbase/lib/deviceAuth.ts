@@ -75,6 +75,7 @@ function getInfoVerification(): DeviceAuthVerification {
 export const pairDevice: DeviceAuthLifecycle['pairDevice'] = (...args) => getDeviceAuth().pairDevice(...args)
 export const createSession: DeviceAuthLifecycle['createSession'] = (...args) => getDeviceAuth().createSession(...args)
 export const refreshSession: DeviceAuthLifecycle['refreshSession'] = (...args) => getDeviceAuth().refreshSession(...args)
+export const refreshSessionForClient: DeviceAuthLifecycle['refreshSessionForClient'] = (...args) => getDeviceAuth().refreshSessionForClient(...args)
 export const revokeSession: DeviceAuthLifecycle['revokeSession'] = (...args) => getDeviceAuth().revokeSession(...args)
 export const disableClient: DeviceAuthLifecycle['disableClient'] = (...args) => getDeviceAuth().disableClient(...args)
 export const readClient: DeviceAuthLifecycle['readClient'] = (...args) => getDeviceAuth().readClient(...args)

@@ -196,6 +196,12 @@ export interface DeviceAuthStore {
     readonly queryDocs: (collection: string, condition: Record<string, unknown>, options: QueryOptions) => Promise<Record<string, unknown>[]>
     /** 按条件统计文档数：设备列表用它统计活跃会话，避免拉全量再求长度 */
     readonly countDocs: (collection: string, condition: Record<string, unknown>) => Promise<number>
+    /** 按字段分组统计：设备列表一次聚合得到各设备活跃会话数，避免逐台查询 */
+    readonly countGroupedDocs: (
+        collection: string,
+        condition: Record<string, unknown>,
+        field: string,
+    ) => Promise<Record<string, number>>
     /** 原子数组追加：仅当文档当前数组值等于 expected 时追加，返回 1 表示成功 */
     readonly appendWhereArray: (collection: string, id: string, field: string, expected: readonly unknown[], values: readonly unknown[]) => Promise<number>
     /** 条件更新：仅当 id 对应文档的 field > value 且满足 extra 时写入 patch，返回 1 表示成功 */

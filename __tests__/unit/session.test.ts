@@ -2,7 +2,7 @@
  * 会话停用单元测试：设备停用后档案缓存必须立即失效，设备列表按偏移分页且会话计数下推存储。
  * 复用约定：直接构造独立 device-auth 域的生命周期服务，用 vi.fn 注入 store 验证写库顺序与缓存失效时机。
  * 关键约束：档案缓存 60 秒 TTL 不能拖慢停用生效；即使吊销会话中途失败，缓存也必须已经失效；
- * 设备列表不得退回「拉全量再内存分页」，会话计数必须走 countDocs。
+ * 设备列表不得退回「拉全量再内存分页」，会话计数必须走一次分组聚合。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDeviceAuthLifecycle, type DeviceAuthStore } from '../../packages/device-auth/src'
@@ -12,6 +12,7 @@ const getDoc = vi.fn()
 const getClient = vi.fn()
 const queryDocs = vi.fn()
 const countDocs = vi.fn()
+const countGroupedDocs = vi.fn()
 const setDoc = vi.fn()
 const insertDoc = vi.fn()
 const updateDoc = vi.fn()
@@ -24,6 +25,7 @@ const store: DeviceAuthStore = {
     getDoc,
     queryDocs,
     countDocs,
+    countGroupedDocs,
     setDoc,
     insertDoc,
     updateDoc,
@@ -104,7 +106,7 @@ describe('listDevices', () => {
             { _id: 'dev-1', deviceName: '客厅', status: 'active', lastSeenAt: 100 },
             { _id: 'dev-2', deviceName: '书房', status: 'disabled', lastSeenAt: null },
         ])
-        countDocs.mockResolvedValueOnce(2).mockResolvedValueOnce(0)
+        countGroupedDocs.mockResolvedValueOnce({ 'dev-1': 2, 'dev-2': 0 })
 
         const devices = await lifecycle.listDevices('home', 20, 40)
 
@@ -113,8 +115,7 @@ describe('listDevices', () => {
             { group: 'home' },
             { limit: 20, skip: 40, orderByField: 'lastSeenAt', orderDirection: 'desc' },
         )
-        expect(countDocs).toHaveBeenCalledWith(TEST_COLLECTIONS.sessions, { clientId: 'dev-1', status: 'active' })
-        expect(countDocs).toHaveBeenCalledWith(TEST_COLLECTIONS.sessions, { clientId: 'dev-2', status: 'active' })
+        expect(countGroupedDocs).toHaveBeenCalledWith(TEST_COLLECTIONS.sessions, { status: 'active' }, 'clientId')
         expect(devices.map((item) => item.activeSessions)).toEqual([2, 0])
         expect(devices.map((item) => item.deviceName)).toEqual(['客厅', '书房'])
     })
@@ -130,7 +131,7 @@ describe('listDevices', () => {
             { limit: 20, skip: 0, orderByField: 'lastSeenAt', orderDirection: 'desc' },
         )
         expect(devices).toEqual([])
-        expect(countDocs).not.toHaveBeenCalled()
+        expect(countGroupedDocs).not.toHaveBeenCalled()
     })
 })
 
@@ -164,6 +165,15 @@ describe('refreshSession', () => {
         expect(typeof expireAt).toBe('number')
         expect(expireAt).toBeLessThanOrEqual(Date.now() + 61_000)
         expect(setDoc.mock.invocationCallOrder[0]).toBeLessThan(updateWhere.mock.invocationCallOrder[0] ?? 0)
+    })
+
+    it('绑定设备标识的续期拒绝跨设备令牌', async () => {
+        queryDocs.mockResolvedValueOnce([activeSession()])
+
+        await expect(lifecycle.refreshSessionForClient('dev-2', 'refresh-token', 'ua'))
+            .rejects.toMatchObject({ code: 'AUTH_FORBIDDEN' })
+        expect(setDoc).not.toHaveBeenCalled()
+        expect(updateWhere).not.toHaveBeenCalled()
     })
 
     it('轮换宽限期内重复提交按安全重试处理，且只能重试一次', async () => {

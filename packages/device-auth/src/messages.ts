@@ -54,6 +54,7 @@ export const LIFECYCLE_MESSAGES = {
     refreshRetry: '会话正在轮换，请稍后重试',
     deviceDisabled: DEVICE_DISABLED,
     refreshExpired: '刷新令牌已过期，请重新建立会话',
+    refreshOwnerMismatch: '刷新令牌与设备标识不匹配',
     touchClient: '更新设备活跃时间失败',
     touchSession: '更新会话活跃时间失败',
     missingMasterKey: '主密钥配置为空',
