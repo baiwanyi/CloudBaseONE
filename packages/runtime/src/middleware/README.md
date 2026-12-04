@@ -26,7 +26,7 @@ middleware/
 │   ├── method.ts          # assertMethodAllowed：路径方法白名单，不匹配抛 405 输入错误
 │   ├── request.ts         # 头/路径/查询归一、请求体解码计量、JSON 形状校验、分页参数
 │   ├── response.ts        # DEFAULT_SECURITY_HEADERS + renderResponse（唯一序列化点）
-│   └── server.ts          # startHttpServer：Web 函数直连适配（不经 index.ts 出口）
+│   └── server.ts          # startHttpServer：Web 函数直连适配（不经 index.ts 出口，异常分支也经 renderResponse 输出安全头）
 └── security/
     ├── circuit-breaker.ts # createCircuitBreaker：账号级/动作级熔断，存储由业务注入
     ├── crypto.ts          # sha256Hex / hmacSha256Hex / isEqualDigest / randomHex / canonicalJson 等原语
@@ -87,7 +87,7 @@ export const main = createHttpFunction<Scope, MyPayload>({
 | `guards` | 空数组 | 前置守卫链，按声明顺序串行执行，抛错即中断分发 |
 | `pathPrefix` | 不剥 | 挂载前缀，仅识别 `${prefix}/` 形式（`/fn` 本身不剥） |
 | `securityHeaders` | `DEFAULT_SECURITY_HEADERS` | 整套响应头覆盖，不要只覆盖单条 |
-| `corsOrigins` | 空数组 | 跨域来源白名单，精确匹配；含 `*` 时整项不生效；可传函数延迟读配置 |
+| `corsOrigins` | 空数组 | 跨域来源白名单，精确匹配；数组形态含 `*` 或非法来源时在构造期直接抛错（`assertCorsOrigins`）；可传函数延迟读配置 |
 | `createRequestId` | 8 位十六进制 | 请求标识生成器 |
 | `digestBody` | 空串 | 请求体摘要，需在日志定位时注入 |
 | `maxBodyBytes` | `DEFAULT_MAX_BODY_BYTES`（5.5 MiB） | 请求体字节上限，超限在解析阶段抛 413 输入错误 |
@@ -98,6 +98,7 @@ export const main = createHttpFunction<Scope, MyPayload>({
 ## 行为约束
 
 - 所有分支必须经 `renderResponse` 返回，保证状态码、响应头与 body 形态一致。
+- 声明式入口（`core/define-function.ts`）的每条路由支持可选 `guards`：命中路由后、管道之后、handler 之前串行执行，用于按端点声明鉴权；路由未命中时不执行路由级守卫。全局 `guards` 仍在路由匹配之前执行，只放与端点无关的检查。
 - 错误归一由业务注入：中间件只抛 `HttpInputError`（解析 400、方法 405），业务负责映射成自己的错误码与文案。
 - 请求体不在工厂内强制解析：需要 JSON 的分支自行调用 `parseJsonObject`，因此健康检查等无 body 端点不会被 body 解析拖慢。
 - 请求体超过 `maxBodyBytes` 时在归一阶段抛 413，不会进入守卫与分发；该判定先于 JSON 解析，避免超大体积占用实例内存。

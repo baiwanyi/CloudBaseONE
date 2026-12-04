@@ -12,7 +12,7 @@
 | 安全原语层 | 摘要 / HMAC / 常量时间比较 / 随机标识 / 规范化 JSON、日志文本脱敏、实例滑动窗口计数、副作用失败降级 | `cloudbase/packages/runtime/src/middleware/security` |
 | 通用基础设施层 | 实例内 TTL 缓存（有效期判定、stale 兜底、主动失效、容量淘汰） | `cloudbase/packages/runtime/src/middleware/cache` |
 | 业务鉴权层 | 签名协议与时间窗、会话校验、授权、失败锁定、nonce、配对 | `packages/device-auth/src`（`signature.ts`、`service.ts`、`verify.ts`、`session-manager.ts`） |
-| 业务准入层 | 令牌桶、日配额、幂等、IP 两阶段封禁、熔断 | 业务函数自行实现（云函数侧当前未启用） |
+| 业务准入层 | 设备 QPS 固定窗口、配对准入、失败锁定（均落库、跨实例共享）、日配额、上游熔断、幂等 | 业务函数自行实现：除幂等外均已启用；过期治理文档在 `platform.init` 时按 `expireAt` 条件删除 |
 | 部署/网关层 | 单入口暴露、数据库内网、安全组、HSTS、集合权限、产物校验 | `cloudbaserc.json`、部署手册 |
 
 **硬约束**：中间件不得反向 import 任何云函数的 `lib` 或 `types`；不得读取 `process.env`（配置由业务注入）；运行时只依赖 Node 内置模块。业务函数不得再各自实现摘要、常量时间比较、随机串、日志脱敏、窗口计数、TTL 缓存、副作用降级、Bearer 解析或方法校验——这些一律从本目录取用。
@@ -21,7 +21,7 @@
 
 | 清单条款 | 能力 | 实现位置 | 覆盖的自检项 |
 |---|---|---|---|
-| 6.6 响应头 | 6 项默认安全头（`Content-Type` / `nosniff` / `X-Frame-Options:DENY` / `Referrer-Policy:no-referrer` / `Cache-Control:no-store` / `CSP default-src 'none'`），业务分支经 `renderResponse` 单一出口（Node HTTP 适配层自建响应除外） | `http/response.ts` 的 `DEFAULT_SECURITY_HEADERS`、`renderResponse` | S-3、S-17 |
+| 6.6 响应头 | 6 项默认安全头（`Content-Type` / `nosniff` / `X-Frame-Options:DENY` / `Referrer-Policy:no-referrer` / `Cache-Control:no-store` / `CSP default-src 'none'`），全部业务分支与 Node HTTP 适配层的异常分支都经 `renderResponse` 单一出口 | `http/response.ts` 的 `DEFAULT_SECURITY_HEADERS`、`renderResponse` | S-3、S-17 |
 | 6.6 / S-9 | 响应头整套覆盖能力（`securityHeaders` 选项），业务可替换但默认收紧 | `app-factory.ts` 的 `securityHeaders` | S-9 |
 | 5.2.7 / S-20 | 来源 IP 只从 `requestContext` 候选字段读取，**绝不读** `X-Forwarded-For` / `X-Real-IP`；IPv4 去前导零、IPv6 小写、IPv4-mapped 折叠、非法输入返回 null | `http/ip.ts` 的 `resolveClientIp`、`normalizeIp` | S-20 |
 | 6.5 解析炸弹 | JSON 嵌套深度 ≤ 8、总键数 ≤ 200（数组元素按长度计入），超限抛 `HttpInputError` | `http/request.ts` 的 `inspectJsonShape`、`parseJsonObject`、`DEFAULT_MAX_JSON_DEPTH/KEYS` | — |
@@ -39,6 +39,7 @@
 | 5.1.4 方法白名单 | `assertMethodAllowed` 把「路径只接受哪些方法」收敛为一次断言，不匹配抛 `HttpInputError(405)`，由业务映射为 `METHOD_NOT_ALLOWED` | `http/method.ts` | S-17 |
 | 5.4 / 6.8 状态缓存 | `createTtlCache` 统一有效期判定、stale 兜底、主动失效与容量淘汰；「记录不存在」也作为命中值缓存，避免每请求回源 | `cache/ttl-cache.ts` | — |
 | 6.10 失败降级 | `runSideEffectSafely` 吞 Error、重抛非 Error；`runSideEffectDetached` 供完成钩子使用，全量降级不影响响应；日志只含标签与脱敏摘要 | `security/fail-safe.ts` | — |
+| S-17 路由级守卫 | `RouteDefinition.guards`：命中路由后、管道之后、handler 之前串行执行，按端点声明鉴权方式；路由未命中时既不执行管道也不执行路由级守卫，避免为无主请求产生鉴权开销 | `core/define-function.ts`、`middleware-chain.ts` 的 `runGuards` | S-17 |
 
 **说明**：清单 6.6 的 HSTS 由网关层开启（`Strict-Transport-Security: max-age=31536000`），T-38 负责实测云函数响应头能否原样到达客户端。中间件不预设 HSTS，避免与网关重复设置；实测通过后在网关侧配置。
 
@@ -76,7 +77,7 @@
 |---|---|---|
 | 6.2 签名协议（规范化串、时间窗、nonce）、会话、配对码、refresh 重用检测 | `packages/device-auth/src`（`signature.ts`、`service.ts`、`session-manager.ts`） | 依赖 `clientSecret`、动作/账号授权与业务错误码，中间件无密钥上下文；无协议语义的原语（摘要、HMAC、常量时间比较）已下沉 |
 | 6.3 授权与最小权限、6.4 密钥管理 | `packages/device-auth/src`（`authorization.ts`、`crypto.ts`）与各函数 `lib/config.ts` | 需要读取数据库客户端档案与主密钥，违反中间件零 env/零 DB 约束；AES-GCM 密文格式与主密钥双槽属密钥管理策略 |
-| 5.2.6 令牌桶/日配额、5.2.7 IP 两阶段与阶梯封禁、6.8 熔断 | 业务函数 `lib/` | 依赖集合状态与业务阈值，属于准入策略；实例滑动窗口的计数与容量淘汰已下沉，阈值与封禁时长仍在业务 |
+| 5.2.6 令牌桶/日配额、5.2.7 IP 两阶段与阶梯封禁、6.8 熔断 | 业务函数 `lib/` | 依赖集合状态与业务阈值，属于准入策略；实例滑动窗口的计数与容量淘汰已下沉，阈值与封禁时长仍在业务；锁定与窗口已落库，实例内存实现只保留为本地预检；熔断状态落 `cb_circuits`，只对网络与限频类上游错误生效，权限类不熔断 |
 | 6.7 数据脱敏（正文/令牌/密钥不落库）、6.11 审计与隐私政策 | 业务函数与插件侧 | 涉及业务字段口径与 PIPL 合规声明 |
 | 6.10 部署与运行安全、集合权限、安全组、产物校验 | 部署配置 | 非运行时代码 |
 

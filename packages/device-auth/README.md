@@ -28,3 +28,5 @@ import { createDeviceAuthLifecycle, createDeviceAuthVerification } from '../../p
 ```
 
 集合名通过 `DeviceAuthConfig.collections` 由调用方注入，域内不持有具体集合名；cloudbase 函数按自身集合命名空间注入。
+
+失败锁定状态通过 `DeviceAuthConfig.lockoutStore` 必填注入（`LockoutStore` 契约：读取、建零值、条件自增、条件更新、无条件更新、删除）。锁定必须跨实例共享，域内不提供实例内存实现；存储读失败按未锁定放行（fail-open），HMAC 与配对码熵是主防线。
