@@ -11,7 +11,7 @@ export { type CacheRead, createTtlCache, type TtlCache, type TtlCacheOptions } f
 export { HttpInputError } from './errors'
 export { isRecord } from './guards'
 export { extractBearerToken, readUserAgent } from './http/auth-headers'
-export { resolveCorsHeaders, resolvePreflightHeaders } from './http/cors'
+export { assertCorsOrigins, resolveCorsHeaders, resolvePreflightHeaders } from './http/cors'
 export { normalizeIp, resolveClientIp } from './http/ip'
 export { assertMethodAllowed } from './http/method'
 export {

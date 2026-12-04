@@ -8,7 +8,7 @@
  * OPTIONS 预检在守卫之前短路返回 204，避免鉴权守卫把合法预检挡掉；
  * awaitCompletion 为真时等待完成钩子结束再返回，规避 serverless 冻结前丢日志。
  */
-import { resolvePreflightHeaders } from './http/cors'
+import { assertCorsOrigins, resolvePreflightHeaders } from './http/cors'
 import { resolveClientIp as resolveDefaultClientIp } from './http/ip'
 import { buildCloudFunctionRequest, DEFAULT_MAX_BODY_BYTES } from './http/request'
 import { DEFAULT_SECURITY_HEADERS, renderResponse } from './http/response'
@@ -129,6 +129,11 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
         resolveResponseHeaders,
         securityHeaders = DEFAULT_SECURITY_HEADERS,
     } = options
+
+    // 数组形态在构造期校验：跨域配置错误必须立即暴露，不能等到请求时才静默不输出 CORS 头
+    if (typeof corsOrigins !== 'function') {
+        assertCorsOrigins(corsOrigins)
+    }
 
     return async function main(event: unknown): Promise<HttpResponse> {
         let requestId: string

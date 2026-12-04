@@ -4,9 +4,11 @@
  * 复用约定：只依赖 node:http 与同目录类型，不感知业务包络、不注入配置；
  * 请求体、头、路径归一规则与平台事件保持一致，业务侧无需感知两种入口的差异。
  * 关键约束：请求体有硬上限，超限直接断开；path 与 query 必须拆开填充，否则中间件取不到
- * 查询参数；来源 IP 只从 socket 取，绝不采信客户端可伪造的转发头。
+ * 查询参数；来源 IP 只从 socket 取，绝不采信客户端可伪造的转发头；
+ * 适配层自身异常也必须经 renderResponse 输出，否则会缺失整套安全响应头。
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { renderResponse } from './response'
 import type { HttpEvent, HttpResponse } from './types'
 
 /** 请求体硬上限：8 MiB，略高于业务默认 5.5 MiB，避免在网络层先行截断 */
@@ -100,7 +102,7 @@ export function writeResponse(response: ServerResponse, result: HttpResponse): v
     response.end(result.isBase64Encoded ? Buffer.from(result.body, 'base64') : result.body)
 }
 
-/** 处理一次请求：适配 → 调用 → 写回；适配层自身的异常降级为 500，不污染业务包络 */
+/** 处理一次请求：适配 → 调用 → 写回；适配层自身的异常经统一出口降级为 500 */
 async function handleRequest(request: IncomingMessage, response: ServerResponse, entry: HttpEntry): Promise<void> {
     try {
         const event = await toHttpEvent(request)
@@ -108,9 +110,7 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse,
     } catch (error) {
         if (response.destroyed || response.writableEnded) return
         const message = error instanceof Error ? error.message : '适配层异常'
-        response.statusCode = 500
-        response.setHeader('Content-Type', 'application/json; charset=utf-8')
-        response.end(JSON.stringify({ ok: false, error: { code: 'ADAPTER_ERROR', message } }))
+        writeResponse(response, renderResponse(500, { ok: false, error: { code: 'ADAPTER_ERROR', message } }))
     }
 }
 

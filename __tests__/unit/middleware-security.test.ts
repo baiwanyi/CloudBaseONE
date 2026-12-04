@@ -8,17 +8,22 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+    assertCorsOrigins,
     assertMethodAllowed,
     buildCloudFunctionRequest,
+    createBaseScope,
+    createHttpFunction,
     createLockoutTable,
     createRateLimiter,
     createTtlCache,
     createWindowCounter,
     DEFAULT_MAX_BODY_BYTES,
+    type DispatchResult,
     extractBearerToken,
     HttpInputError,
     normalizeIp,
     readUserAgent,
+    type RequestScopeBase,
     renderResponse,
     resolveClientIp,
     resolveCorsHeaders,
@@ -29,10 +34,11 @@ import {
 } from '../../packages/runtime/src/middleware'
 
 describe('CORS 来源白名单', () => {
-    it('白名单内来源返回精确 Allow-Origin 与 Vary', () => {
+    it('白名单内来源返回精确 Allow-Origin、Vary 与暴露头', () => {
         const headers = resolveCorsHeaders('https://example.com', ['https://example.com'])
         expect(headers['Access-Control-Allow-Origin']).toBe('https://example.com')
         expect(headers['Vary']).toBe('Origin')
+        expect(headers['Access-Control-Expose-Headers']).toBe('Retry-After')
     })
 
     it('白名单外来源不返回任何头', () => {
@@ -61,6 +67,44 @@ describe('CORS 来源白名单', () => {
 
     it('白名单为空时关闭 CORS', () => {
         expect(resolveCorsHeaders('https://example.com', [])).toEqual({})
+    })
+})
+
+describe('CORS 配置校验', () => {
+    it('白名单含 * 时构造期抛错', () => {
+        expect(() => assertCorsOrigins(['*'])).toThrow('不允许 *')
+    })
+
+    it('带路径的来源构造期抛错', () => {
+        expect(() => assertCorsOrigins(['https://example.com/path'])).toThrow('非法来源')
+    })
+
+    it('非 http(s) 来源构造期抛错', () => {
+        expect(() => assertCorsOrigins(['ftp://example.com'])).toThrow('非法来源')
+    })
+
+    it('合法来源通过校验', () => {
+        expect(() => assertCorsOrigins(['https://example.com', 'http://localhost:3000'])).not.toThrow()
+    })
+})
+
+describe('入口工厂 CORS 构造期校验', () => {
+    /** 构造最小入口：只用于触发 corsOrigins 的构造期校验 */
+    function build(corsOrigins: readonly string[]): (event: unknown) => Promise<{ readonly statusCode: number }> {
+        return createHttpFunction<RequestScopeBase, string>({
+            createScope: createBaseScope,
+            corsOrigins,
+            dispatch: (): Promise<DispatchResult<string>> => Promise.resolve({ status: 200, payload: 'ok' }),
+            normalizeError: (): DispatchResult<string> => ({ status: 500, payload: 'error' }),
+        })
+    }
+
+    it('数组形态含 * 时构造即抛错', () => {
+        expect(() => build(['*'])).toThrow('不允许 *')
+    })
+
+    it('数组形态合法来源可正常构造', () => {
+        expect(() => build(['https://example.com'])).not.toThrow()
     })
 })
 
