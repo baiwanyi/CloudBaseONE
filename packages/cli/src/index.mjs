@@ -83,29 +83,46 @@ const COMMANDS = {
 async function main(parsed) {
     const { positionals, flags } = parsed
     if (readFlag(flags, 'version') || readFlag(flags, 'v')) {
-        process.stdout.write(`${readVersion()}\n`)
+        const version = readVersion()
+        if (context.json) {
+            emit(context, { command: activeCommand, ok: true, exitCode: EXIT.OK, data: { version } })
+        } else {
+            process.stdout.write(`${version}\n`)
+        }
         return EXIT.OK
     }
     const name = positionals[0]
     if (name === undefined) {
-        process.stdout.write(`${HELP}\n`)
+        if (context.json) {
+            emit(context, { command: null, ok: true, exitCode: EXIT.OK, data: { help: HELP } })
+        } else {
+            process.stdout.write(`${HELP}\n`)
+        }
         return EXIT.OK
     }
     const command = COMMANDS[name]
     if (command === undefined) {
         if (readFlag(flags, 'help') || readFlag(flags, 'h')) {
-            process.stdout.write(`${HELP}\n`)
+            if (context.json) {
+                emit(context, { command: name, ok: true, exitCode: EXIT.OK, data: { help: HELP } })
+            } else {
+                process.stdout.write(`${HELP}\n`)
+            }
             return EXIT.OK
         }
         throw new CliError(`未知命令：${name}（可用 cbf --help 查看）`, EXIT.USAGE, 'E_USAGE')
     }
     // 命令级帮助：只打印用法，不执行命令（避免 cbf build --help 误触发构建）
     if (readFlag(flags, 'help') || readFlag(flags, 'h')) {
-        process.stdout.write(`cbf ${name} — ${command.summary}\n\n用法：cbf ${command.usage}\n`)
+        const data = { summary: command.summary, usage: command.usage }
+        if (context.json) {
+            emit(context, { command: name, ok: true, exitCode: EXIT.OK, data })
+        } else {
+            process.stdout.write(`cbf ${name} — ${command.summary}\n\n用法：cbf ${command.usage}\n`)
+        }
         return EXIT.OK
     }
-    const ctx = createContext(flags)
-    return await command.run(ctx, { positionals: positionals.slice(1), flags })
+    return await command.run(context, { positionals: positionals.slice(1), flags })
 }
 
 // 只解析一次：错误分支的 emit 与主流程共用同一份 ctx，避免状态漂移

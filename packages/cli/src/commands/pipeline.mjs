@@ -48,24 +48,25 @@ export const build = {
         }
         const result = await runBuild(ctx)
 
-        if (readFlag(flags, 'update-baseline')) {
-            writeBaseline(ctx.root, result.functions)
-            log(ctx, '[sizes] 体积基线已更新：baseline.json')
-        }
+        // 先读旧基线并判定预算，再写新基线：更新基线不能让本次门禁失去参照物
+        const baseline = readBaseline(ctx.root)
+        const rows = readFlag(flags, 'report') ? compareSizes(result.functions, baseline) : []
         if (readFlag(flags, 'report')) {
-            const baseline = readBaseline(ctx.root)
-            const rows = compareSizes(result.functions, baseline)
             for (const line of renderReport(rows, baseline !== null)) {
                 log(ctx, line)
             }
-            if (readFlag(flags, 'fail-on-budget') && rows.some((row) => row.status === 'fail')) {
-                throw new CliError(
-                    '产物体积超出预算（>130% 基线）',
-                    EXIT.BUILD,
-                    'E_BUILD',
-                    { functions: rows },
-                )
-            }
+        }
+        if (readFlag(flags, 'fail-on-budget') && rows.some((row) => row.status === 'fail')) {
+            throw new CliError(
+                '产物体积超出预算（>130% 基线）',
+                EXIT.BUILD,
+                'E_BUILD',
+                { functions: rows },
+            )
+        }
+        if (readFlag(flags, 'update-baseline')) {
+            writeBaseline(ctx.root, result.functions)
+            log(ctx, '[sizes] 体积基线已更新：baseline.json')
         }
 
         emit(ctx, { command: 'build', ok: true, exitCode: EXIT.OK, data: result })

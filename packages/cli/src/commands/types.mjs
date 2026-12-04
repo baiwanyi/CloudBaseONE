@@ -5,7 +5,7 @@
  * 关键约束：包络类型直接 re-export runtime 的定义，禁止另写一份（会漂移）；
  * 生成物用于消费方（前端 / CLI）引用，改配置后须重跑本命令。
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { emit, log, packageRoot } from '../lib/context.mjs'
@@ -16,10 +16,14 @@ import { CliError, EXIT } from '../lib/errors.mjs'
  * @param {readonly Record<string, unknown>[]} functions 函数契约
  * @returns {string}
  */
-function renderDeclaration(functions) {
-    const nameUnion = functions.map((item) => `'${item.name}'`).join(' | ')
-    const routes = functions.filter((item) => item.route !== null).map((item) => `'${item.route}'`)
+function renderDeclaration(functions, declarationPath) {
+    const nameUnion = functions.map((item) => JSON.stringify(String(item.name))).join(' | ')
+    const routes = functions.filter((item) => item.route !== null).map((item) => JSON.stringify(String(item.route)))
     const routeUnion = routes.length > 0 ? routes.join(' | ') : 'never'
+    const envelopePath = path.relative(
+        path.dirname(declarationPath),
+        path.join(packageRoot, 'packages', 'runtime', 'src', 'shared', 'envelope'),
+    ).split(path.sep).join('/')
     return `/**
  * 自动生成，勿手改：由 \`cbf types\` 从各函数的 function.config.ts 派生。
  * 重新生成：pnpm --dir cloudbase run types
@@ -47,7 +51,7 @@ export interface FunctionDescriptor {
 export declare const FUNCTIONS: readonly FunctionDescriptor[]
 
 /** 六字段响应包络：直接复用运行时定义，避免两份契约漂移 */
-export type { Envelope, EnvelopeError } from '../../packages/runtime/src/shared/envelope'
+export type { Envelope, EnvelopeError } from '${envelopePath.startsWith('.') ? envelopePath : `./${envelopePath}`}'
 `
 }
 
@@ -65,12 +69,14 @@ export const types = {
         }
         const outDir = path.join(ctx.root, 'types')
         mkdirSync(outDir, { recursive: true })
-        writeFileSync(
-            path.join(outDir, 'endpoints.json'),
-            `${JSON.stringify({ functions }, null, 4)}\n`,
-            'utf8',
-        )
-        writeFileSync(path.join(outDir, 'endpoints.d.ts'), renderDeclaration(functions), 'utf8')
+        const jsonPath = path.join(outDir, 'endpoints.json')
+        const declarationPath = path.join(outDir, 'endpoints.d.ts')
+        const jsonTemp = `${jsonPath}.${process.pid}.tmp`
+        const declarationTemp = `${declarationPath}.${process.pid}.tmp`
+        writeFileSync(jsonTemp, `${JSON.stringify({ functions }, null, 4)}\n`, 'utf8')
+        writeFileSync(declarationTemp, renderDeclaration(functions, declarationPath), 'utf8')
+        renameSync(jsonTemp, jsonPath)
+        renameSync(declarationTemp, declarationPath)
         log(ctx, `[types] 已生成 ${functions.length} 个函数契约：types/endpoints.json、types/endpoints.d.ts`)
         emit(ctx, { command: 'types', ok: true, exitCode: EXIT.OK, data: { count: functions.length } })
         return EXIT.OK

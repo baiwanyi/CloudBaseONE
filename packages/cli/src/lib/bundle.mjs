@@ -5,7 +5,8 @@
  * 关键约束：产物写入 `.cbf/dev/`（已 gitignore），每次加载前清 require 缓存以支持重复调用；
  * `@cloudbase/js-sdk` 保持 external——其内部使用 createRequire，内联会导致运行时解析失败。
  */
-import { mkdirSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, unlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { build } from 'esbuild'
@@ -23,13 +24,19 @@ const EXTERNAL_PACKAGES = ['@cloudbase/js-sdk']
 export async function loadTsModule(ctx, { entry, outfile, externals = [] }) {
     // 产物必须落在项目根内，防止函数名越界时把临时包写到外部
     const relativeOut = path.relative(ctx.root, outfile)
-    if (relativeOut.startsWith('..') || path.isAbsolute(relativeOut)) {
+    if (relativeOut === '..' || relativeOut.startsWith(`..${path.sep}`) || path.isAbsolute(relativeOut)) {
         throw new Error(`打包产物超出项目根：${outfile}`)
     }
-    mkdirSync(path.dirname(outfile), { recursive: true })
+    // 唯一临时产物：含 pid 与随机串，避免并发进程或热重载互相覆盖
+    const parsed = path.parse(outfile)
+    const uniqueOut = path.join(
+        parsed.dir,
+        `${parsed.name}.${process.pid}.${randomUUID().replace(/-/gu, '')}${parsed.ext}`,
+    )
+    mkdirSync(path.dirname(uniqueOut), { recursive: true })
     await build({
         entryPoints: [entry],
-        outfile,
+        outfile: uniqueOut,
         bundle: true,
         platform: 'node',
         target: 'node24',
@@ -39,9 +46,14 @@ export async function loadTsModule(ctx, { entry, outfile, externals = [] }) {
         external: [...externals],
     })
     const projectRequire = createRequire(path.join(packageRoot, 'package.json'))
-    const resolved = projectRequire.resolve(outfile)
+    const resolved = projectRequire.resolve(uniqueOut)
     delete projectRequire.cache[resolved]
-    return projectRequire(resolved)
+    try {
+        return projectRequire(resolved)
+    } finally {
+        delete projectRequire.cache[resolved]
+        unlinkSync(uniqueOut)
+    }
 }
 
 /**

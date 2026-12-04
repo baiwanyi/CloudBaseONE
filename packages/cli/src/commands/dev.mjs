@@ -142,10 +142,10 @@ export const dev = {
                     ok: false,
                     error: {
                         code: 'DEV_ADAPTER_ERROR',
-                        message: error instanceof Error ? error.message : String(error),
+                        message: '本地适配层处理失败，请查看终端日志',
                     },
                 }))
-                log(ctx, `[dev] ${method} ${pathname} → 500 适配层异常（${String(Date.now() - startedAt)}ms）`)
+                logError(`[dev] ${method} ${pathname} 适配层异常：${error instanceof Error ? error.stack ?? error.message : String(error)}`)
             }
         }
 
@@ -171,19 +171,33 @@ export const dev = {
         // 热重载：变更后重新打包并原位替换路由表；失败保留旧路由，避免一次语法错误中断调试
         if (watchEnabled) {
             let pending = null
+            let isReloading = false
+            let hasQueuedReload = false
+            const reload = async () => {
+                if (isReloading) {
+                    hasQueuedReload = true
+                    return
+                }
+                isReloading = true
+                try {
+                    do {
+                        hasQueuedReload = false
+                        await loadRoutes()
+                        log(ctx, `[dev] 已重载：${String(httpRoutes.length)} 个 http 函数 / ${String(eventOnly.length)} 个 event 函数`)
+                    } while (hasQueuedReload)
+                } catch (error) {
+                    logError(`[dev] 重载失败（保留旧路由）：${error instanceof Error ? error.message : String(error)}`)
+                } finally {
+                    isReloading = false
+                }
+            }
             const onChanged = () => {
                 if (pending !== null) {
                     clearTimeout(pending)
                 }
                 pending = setTimeout(() => {
                     pending = null
-                    loadRoutes()
-                        .then(() => {
-                            log(ctx, `[dev] 已重载：${String(httpRoutes.length)} 个 http 函数 / ${String(eventOnly.length)} 个 event 函数`)
-                        })
-                        .catch((error) => {
-                            logError(`[dev] 重载失败（保留旧路由）：${error instanceof Error ? error.message : String(error)}`)
-                        })
+                    void reload()
                 }, 300)
             }
             // fs.watch 只接受单个路径：函数目录与框架源码各起一个监听
@@ -202,7 +216,6 @@ export const dev = {
         })
         // 长驻等待信号：不 resolve，保持 CLI 进程存活
         await new Promise(() => {})
-        return EXIT.OK
     },
 }
 
@@ -219,7 +232,7 @@ export const invoke = {
             throw new CliError('必须提供 --event <json 或 @文件>', EXIT.USAGE, 'E_USAGE')
         }
         // 函数名走白名单：禁止 ../ 越界加载 cloudfunctions/ 之外的入口
-        const allowedNames = listFunctionNames(ctx.root)
+        const allowedNames = listFunctionNames(packageRoot)
         if (!allowedNames.includes(name)) {
             throw new CliError(`函数不存在：${name}`, EXIT.CONFIG, 'E_CONFIG')
         }
@@ -227,7 +240,12 @@ export const invoke = {
         let eventText = rawEvent
         if (rawEvent.startsWith('@')) {
             try {
-                eventText = readFileSync(path.resolve(ctx.root, rawEvent.slice(1)), 'utf8')
+                const eventPath = path.resolve(ctx.root, rawEvent.slice(1))
+                const relativeEvent = path.relative(ctx.root, eventPath)
+                if (relativeEvent === '..' || relativeEvent.startsWith(`..${path.sep}`) || path.isAbsolute(relativeEvent)) {
+                    throw new CliError('@文件必须位于项目根内', EXIT.USAGE, 'E_USAGE')
+                }
+                eventText = readFileSync(eventPath, 'utf8')
             } catch (error) {
                 throw new CliError(
                     `--event 文件读取失败：${error instanceof Error ? error.message : String(error)}`,

@@ -4,7 +4,7 @@
  * 关键约束：基线缺失时只提示、不阻断；无基线的新函数标 `new`，不计入超预算；
  * 预算判定以 130% 为硬线、110% 为告警线，与方案 §12.2 一致。
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 /** 基线文件名（项目根下） */
@@ -31,7 +31,8 @@ export function readBaseline(root) {
         // 基线损坏不应让构建失败：视为无基线，所有指标标 new
         return null
     }
-    return parsed !== null && typeof parsed === 'object' && typeof parsed.functions === 'object'
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed.functions)
+        && typeof parsed.functions === 'object'
         ? parsed
         : null
 }
@@ -42,7 +43,7 @@ export function readBaseline(root) {
  * @param {readonly Record<string, unknown>[]} functions buildAll 的返回
  */
 export function writeBaseline(root, functions) {
-    const entries = {}
+    const entries = Object.create(null)
     for (const item of functions) {
         entries[item.name] = {
             indexGzipBytes: item.indexGzipBytes,
@@ -51,7 +52,10 @@ export function writeBaseline(root, functions) {
         }
     }
     const payload = { generatedBy: 'cbf build --update-baseline', functions: entries }
-    writeFileSync(path.join(root, BASELINE_FILE), `${JSON.stringify(payload, null, 4)}\n`, 'utf8')
+    const baselinePath = path.join(root, BASELINE_FILE)
+    const tempPath = `${baselinePath}.${process.pid}.tmp`
+    writeFileSync(tempPath, `${JSON.stringify(payload, null, 4)}\n`, 'utf8')
+    renameSync(tempPath, baselinePath)
 }
 
 /** 计算单条指标的对比结果 */

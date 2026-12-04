@@ -33,7 +33,18 @@ function normalizeBase(raw) {
     if (trimmed === '') {
         throw new Error('网关基址为空')
     }
-    return trimmed.endsWith('/cloudbase') ? trimmed : `${trimmed}/cloudbase`
+    let url
+    try {
+        url = new URL(trimmed)
+    } catch {
+        throw new Error('网关基址不是合法 URL')
+    }
+    const isLocalhost = ['127.0.0.1', 'localhost'].includes(url.hostname)
+    if (url.protocol !== 'https:' && !(isLocalhost && url.protocol === 'http:')) {
+        throw new Error('网关基址必须使用 https（本地回环地址除外）')
+    }
+    const base = url.toString().replace(/\/+$/u, '')
+    return base.endsWith('/cloudbase') ? base : `${base}/cloudbase`
 }
 
 /** 构造签名头：clientId、时间戳、随机 nonce 与请求体摘要逐行拼接后 HMAC */

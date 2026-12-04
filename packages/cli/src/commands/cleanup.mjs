@@ -12,12 +12,23 @@ import { emit, log } from '../lib/context.mjs'
 import { readFlag } from '../lib/args.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 
-/** tcb CLI 入口：与部署脚本使用同一份全局安装 CLI */
-const TCB_CLI = path.join(process.env['APPDATA'] ?? '', 'npm', 'node_modules', '@cloudbase', 'cli', 'bin', 'tcb')
+/** 定位 tcb CLI：优先显式配置，其次按全局 npm 根目录解析，不依赖平台专有路径 */
+function resolveTcbCli() {
+    const configured = process.env['CBF_TCB_CLI']
+    if (configured !== undefined && configured.length > 0) return configured
+    const npmRoot = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['root', '-g'], {
+        encoding: 'utf8',
+    })
+    if (npmRoot.status !== 0 || npmRoot.stdout === null) {
+        throw new CliError('无法定位 tcb CLI，请设置 CBF_TCB_CLI', EXIT.CLOUD, 'E_CLOUD')
+    }
+    return path.join(npmRoot.stdout.trim(), '@cloudbase', 'cli', 'bin', 'tcb')
+}
 
 /** 调用 tcb：数组传参避免 shell 转义，stdout/stderr 均捕获 */
 function runTcb(envId, args) {
-    const result = spawnSync(process.execPath, [TCB_CLI, ...args, '-e', envId], {
+    const tcbCli = resolveTcbCli()
+    const result = spawnSync(process.execPath, [tcbCli, ...args, '-e', envId], {
         cwd: process.cwd(),
         encoding: 'utf8',
     })

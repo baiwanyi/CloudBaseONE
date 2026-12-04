@@ -5,6 +5,7 @@
  */
 import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
+import { CliError, EXIT } from './errors.mjs'
 
 /**
  * 列出函数名。
@@ -14,6 +15,9 @@ import path from 'node:path'
  */
 export function listFunctionNames(root, only = null) {
     const functionsRoot = path.join(root, 'cloudfunctions')
+    if (!existsSync(functionsRoot)) {
+        throw new CliError(`云函数目录不存在：${functionsRoot}`, EXIT.CONFIG, 'E_CONFIG')
+    }
     return readdirSync(functionsRoot, { withFileTypes: true })
         .filter((entry) => entry.isDirectory() && !entry.name.startsWith('_') && !entry.name.startsWith('.'))
         .filter((entry) => existsSync(path.join(functionsRoot, entry.name, 'index.ts')))

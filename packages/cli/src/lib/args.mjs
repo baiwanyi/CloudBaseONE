@@ -10,6 +10,9 @@ const BOOLEAN_FLAGS = new Set([
     'fail-on-budget', 'update-baseline', 'report', 'allow-empty-env-id', 'watch', 'w', 'yes',
 ])
 
+/** 取值型标志白名单：这些标志允许以 `-` 开头的值（如负数） */
+const VALUE_FLAGS = new Set(['port', 'only', 'event', 'base', 'group', 'from', 'env-id', 'name'])
+
 /** 判断是否为布尔标志（`--no-x` 同为布尔） */
 function isBooleanFlag(name) {
     return BOOLEAN_FLAGS.has(name) || name.startsWith('no-')
@@ -28,6 +31,10 @@ export function parseArgs(argv) {
         if (typeof token !== 'string' || token.length === 0) {
             continue
         }
+        if (token === '--') {
+            positionals.push(...argv.slice(index + 1))
+            break
+        }
         if (!token.startsWith('-')) {
             positionals.push(token)
             continue
@@ -40,7 +47,9 @@ export function parseArgs(argv) {
             continue
         }
         const next = argv[index + 1]
-        if (!isBooleanFlag(body) && next !== undefined && !next.startsWith('-')) {
+        const nextIsBoolean = typeof next === 'string' && next.startsWith('-') && isBooleanFlag(next.replace(/^--?/u, ''))
+        if (!isBooleanFlag(body) && next !== undefined && !nextIsBoolean
+            && (!next.startsWith('-') || VALUE_FLAGS.has(body))) {
             flags[body] = next
             index += 1
             continue

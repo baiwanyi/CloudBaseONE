@@ -8,6 +8,9 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { packageRoot } from './context.mjs'
 
+/** 禁止从 .env 注入的运行时变量：会改变 Node 启动行为或进程根目录 */
+const BLOCKED_ENV_KEYS = new Set(['NODE_OPTIONS', 'NODE_PATH', 'PATH', 'CBF_ROOT'])
+
 /**
  * 注入项目 `.env`。
  * @param {{ root: string }} ctx CLI 上下文
@@ -19,6 +22,7 @@ export async function injectProjectEnv(ctx) {
     const values = loadEnvFile(path.join(ctx.root, '.env'))
     let count = 0
     for (const [key, value] of Object.entries(values)) {
+        if (BLOCKED_ENV_KEYS.has(key)) continue
         if (process.env[key] === undefined) {
             process.env[key] = value
             count += 1

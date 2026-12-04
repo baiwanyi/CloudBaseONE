@@ -9,6 +9,10 @@ import path from 'node:path'
 import { packageRoot } from './context.mjs'
 import { CliError, EXIT } from './errors.mjs'
 
+/** 子进程超时与输出上限：防止脚本挂死或日志撑爆内存 */
+const TIMEOUT_MS = 120_000
+const MAX_BUFFER = 16 * 1024 * 1024
+
 /**
  * 执行项目内的 Node 脚本。
  * @param {{ root: string, json: boolean }} ctx CLI 上下文
@@ -22,13 +26,17 @@ export function runScript(ctx, relativeScript, argv = []) {
         cwd: ctx.root,
         encoding: 'utf8',
         stdio: ctx.json ? 'pipe' : 'inherit',
+        timeout: TIMEOUT_MS,
+        maxBuffer: MAX_BUFFER,
     })
     if (result.error !== undefined) {
-        throw new CliError(
-            `无法执行 ${relativeScript}：${result.error.message}`,
-            EXIT.FAILURE,
-            'E_EXEC',
-        )
+        if (result.error.code === 'ETIMEDOUT') {
+            throw new CliError(`执行 ${relativeScript} 超时（${String(TIMEOUT_MS)}ms）`, EXIT.NETWORK, 'E_TIMEOUT')
+        }
+        if (result.error.code === 'ENOBUFS') {
+            throw new CliError(`执行 ${relativeScript} 输出超过 ${String(MAX_BUFFER)} 字节上限`, EXIT.FAILURE, 'E_OUTPUT')
+        }
+        throw new CliError(`无法执行 ${relativeScript}：${result.error.message}`, EXIT.FAILURE, 'E_EXEC')
     }
     return {
         status: result.status ?? EXIT.FAILURE,
