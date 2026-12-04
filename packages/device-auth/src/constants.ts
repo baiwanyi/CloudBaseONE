@@ -28,7 +28,6 @@ export const TOUCH_INTERVAL_MS = 60_000
 export const FAILURE_WINDOW_MS = 10 * 60 * 1000
 export const LOCK_DURATION_MS = 15 * 60 * 1000
 export const MAX_SIGNATURE_FAILURES = 5
-export const MAX_FAILURE_ENTRIES = 10_000
 export const NONCE_LENGTH = 32
 export const SIGNATURE_LENGTH = 64
 /** 设备名长度上限：按清洗后的码点计 */

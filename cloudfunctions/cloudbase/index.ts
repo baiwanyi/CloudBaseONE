@@ -2,19 +2,20 @@
  * 统一云函数入口：以单一函数承载设备鉴权、配对码签发与云开发信息三类能力。
  * 复用约定：入口分派交给 packages/runtime 的路由表，业务编排分散在 routes/ 与 lib/；
  * 网关路径补全由 lib/routePath 承担，响应包络与错误归一复用 lib/response。
- * 关键约束：网关可能剥掉 /cloudbase 前缀，必须在进入路由前补回；配对码签发只由 CLI 登录态
- * 配合服务端凭据保护，不对外暴露独立路径；未知路径统一 404 且不写请求日志。
+ * 关键约束：网关可能剥掉 /cloudbase 前缀，必须在进入路由前补回；配对码签发与平台初始化
+ * 只由服务端 API Key 凭据保护，HTTP 形态只接受 POST，Event 形态没有方法语义不参与方法判定；
+ * 未知路径统一 404 且不写请求日志；所有分支的 requestId 必须取自请求作用域，不得另起新标识。
  */
 import { getConfig } from './lib/config'
 import { ENDPOINT_MESSAGES } from './lib/messages'
-import { createRouteScope, failResult, normalizeRouteError, type RoutePayload, type RouteScope } from './lib/response'
+import { buildMeta, createRouteScope, failResult, normalizeRouteError, type RoutePayload, type RouteScope } from './lib/response'
 import { API_PREFIX, isPairingCredentialValid, PAIRING_ACTION, PLATFORM_INIT_ACTION, readCredentialAction, readHttpPath, withPath } from './lib/routePath'
 import { deviceRoutes } from './routes/auth'
 import { handleInfo } from './routes/info'
 import { initializePlatform } from './routes/init'
 import { issuePairingCodeEvent } from './routes/pairing'
 import { defineFunction, type RouteContext, type RouteDefinition } from '../../packages/runtime/src/core'
-import { type DispatchResult, type HttpResponse, createRequestId } from '../../packages/runtime/src/middleware'
+import { assertMethodAllowed, type DispatchResult, type HttpResponse, createRequestId, isRecord } from '../../packages/runtime/src/middleware'
 import { failEnvelope } from '../../packages/runtime/src/shared/envelope'
 import { createEnvelopeNormalizer, type NormalizedFailure } from '../../packages/runtime/src/shared/error-normalizer'
 import { createConsoleRequestLogger } from '../../packages/runtime/src/shared/request-log'
@@ -35,29 +36,30 @@ function internalMessageOf(action: string): string {
     return '云开发信息查询失败'
 }
 
+/** 判定 HTTP 形态调用：Event 形态没有 httpMethod，方法白名单只对 HTTP 生效 */
+function isHttpInvocation(event: unknown): boolean {
+    return isRecord(event) && typeof event['httpMethod'] === 'string'
+}
+
 /** 根路径处理器：识别带凭据的签发/初始化动作，其余交给云开发信息 */
 async function handleRoot(ctx: RouteContext<RouteScope>): Promise<DispatchResult<RoutePayload<unknown>>> {
     const credentialAction = readCredentialAction(ctx.request.event)
     const action = credentialAction?.['action']
     if (credentialAction === null || (action !== PAIRING_ACTION && action !== PLATFORM_INIT_ACTION)) {
-        return handleInfo(ctx.request, ctx.scope)
+        return handleInfo(ctx)
     }
     ctx.scope.action = action === PLATFORM_INIT_ACTION ? PLATFORM_INIT_SCOPE : PAIRING_ACTION_SCOPE
+    // 签发与初始化都是写操作：HTTP 形态只接受 POST；Event 形态无方法语义，不参与判定
+    if (isHttpInvocation(ctx.request.event)) {
+        assertMethodAllowed(ctx.request.method, ['POST'])
+    }
     if (!isPairingCredentialValid(credentialAction['credential'], getConfig().apiKey)) {
-        return {
-            status: 401,
-            payload: failEnvelope(createRequestId(), null, {
-                code: 'AUTH_INVALID',
-                errcode: null,
-                message: '服务端 API Key 凭据无效',
-                retryable: false,
-            }, { attempts: 0, durationMs: 0 }),
-        }
+        return failResult<unknown>(ctx.scope, null, 401, 'AUTH_INVALID', '配对码签发凭据无效')
     }
     if (action === PLATFORM_INIT_ACTION) {
         return initializePlatform(ctx.scope)
     }
-    const envelope = await issuePairingCodeEvent(credentialAction)
+    const envelope = await issuePairingCodeEvent(credentialAction, ctx.scope.requestId)
     return { status: envelope.ok ? 200 : 500, payload: envelope }
 }
 
@@ -67,8 +69,7 @@ const routes: readonly RouteDefinition<RouteScope, RoutePayload<unknown>>[] = [
     {
         method: '*',
         path: '/info',
-        handler: (ctx: RouteContext<RouteScope>): Promise<DispatchResult<RoutePayload<unknown>>> =>
-            handleInfo(ctx.request, ctx.scope),
+        handler: handleInfo,
     },
     {
         method: '*',
@@ -91,14 +92,14 @@ const routerMain = defineFunction<RouteScope, RoutePayload<unknown>>({
     createScope: (seed): RouteScope => createRouteScope(seed, 'cloudbase/router'),
     createRequestId,
     routes,
-    onMiss: (): DispatchResult<RoutePayload<unknown>> => ({
+    onMiss: (ctx): DispatchResult<RoutePayload<unknown>> => ({
         status: 404,
-        payload: failEnvelope(createRequestId(), null, {
+        payload: failEnvelope(ctx.scope.requestId, null, {
             code: 'NOT_FOUND',
             errcode: null,
             message: ENDPOINT_MESSAGES.notFound,
             retryable: false,
-        }, { attempts: 0, durationMs: 0 }),
+        }, buildMeta(ctx.scope)),
     }),
     normalizeError,
     onCompleted: ({ scope, result }): void => {

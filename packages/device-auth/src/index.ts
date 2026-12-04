@@ -8,7 +8,8 @@ export { DeviceAuthError } from './errors'
 export { decryptSecret, encryptSecret, parseMasterKey } from './crypto'
 export { buildSignatureCanonical } from './signature'
 export { createDeviceAuthLifecycle, type DeviceAuthLifecycle } from './service'
-export { assertNotDegraded, createDeviceAuthVerification, resetFailureTable, type DeviceAuthVerification } from './verify'
+export { assertNotDegraded, createDeviceAuthVerification, type DeviceAuthVerification } from './verify'
+export { createFailureLockout, type FailureLockout, type FailureLockoutOptions } from './lockout'
 export { DEFAULT_DAILY_QUOTA, DEFAULT_DEVICE_ACTIONS } from './constants'
 export type {
     AuthContext,
@@ -21,6 +22,8 @@ export type {
     DeviceAuthErrorPayload,
     DeviceAuthStore,
     DeviceDescriptor,
+    LockoutState,
+    LockoutStore,
     PairingResult,
     QueryOptions,
     SessionAuthContext,

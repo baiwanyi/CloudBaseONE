@@ -1,58 +1,101 @@
 /**
- * 签名失败锁定：按 clientId|IP 维护滑动窗口计数与有界锁表，到期自愈。
- * 复用约定：所有校验实例共享同一份状态；窗口计数与锁表操作收口在本模块，验签层只传键。
- * 关键约束：锁表容量有上限，超限淘汰最早条目；成功验签须立即清零，避免历史失败累积误锁。
+ * 失败锁定：跨实例共享的失败计数窗口与锁定期，状态经注入的存储适配器读写。
+ * 复用约定：窗口重置复用条件更新（只重置已过期窗口），达阈值判定复用条件自增；
+ * 阈值、窗口与锁定长度由调用方注入，本模块不绑定任何业务动作或错误文案。
+ * 关键约束：达阈值必须是「条件自增返回 0」而不是先自增后回读，否则并发下会漏锁；
+ * 读失败按未锁定处理（fail-open）——HMAC 与配对码熵仍是主防线，不能因治理存储故障拒绝全部请求；
+ * 成功路径只在确有历史失败时才清除记录，避免每次成功都产生一次删除写。
  */
-import { FAILURE_WINDOW_MS, LOCK_DURATION_MS, MAX_FAILURE_ENTRIES, MAX_SIGNATURE_FAILURES } from './constants'
-import { createWindowCounter } from '../../runtime/src/middleware'
+import type { LockoutState, LockoutStore } from './types'
 
-/** 签名锁定状态机 */
-export interface SignatureLockout {
-    readonly noteFailure: (key: string) => void
-    readonly isLocked: (key: string) => boolean
-    readonly clear: (key: string) => void
-    readonly reset: () => void
+/** 失败锁定选项 */
+export interface FailureLockoutOptions {
+    readonly store: LockoutStore
+    /** 键名前缀：区分不同用途（签名失败、配对尝试等） */
+    readonly namespace: string
+    /** 达到该失败次数即锁定 */
+    readonly failureLimit: number
+    /** 失败计数窗口 */
+    readonly windowMs: number
+    /** 锁定持续时长 */
+    readonly lockMs: number
 }
 
-/** 实例内失败计数与锁定表：所有校验服务实例共享同一份状态 */
-const failureWindow = createWindowCounter()
-const lockTable = new Map<string, number>()
+/** 失败锁定能力 */
+export interface FailureLockout {
+    /** 读取锁定状态：存储不可用时按未锁定返回 */
+    readonly read: (key: string) => Promise<LockoutState>
+    /** 记录一次失败：达到阈值时写入锁定 */
+    readonly noteFailure: (key: string) => Promise<void>
+    /** 直接写入锁定：供「按窗口计数判定」的调用方使用 */
+    readonly lock: (key: string, lockedUntil: number) => Promise<void>
+    /** 清除该键的失败计数与锁定 */
+    readonly clear: (key: string) => Promise<void>
+}
 
-/** 创建签名锁定状态机 */
-export function createSignatureLockout(): SignatureLockout {
+/** 锁定文档主键：命名空间与业务键拼接，避免不同用途共用计数 */
+function recordId(namespace: string, key: string): string {
+    return `lock:${namespace}:${key}`
+}
+
+/** 创建失败锁定状态机 */
+export function createFailureLockout(options: FailureLockoutOptions): FailureLockout {
+    const { store, namespace } = options
+
+    /** 创建初始记录：已存在时跳过，属正常分支 */
+    async function ensureRecord(id: string, now: number): Promise<void> {
+        await store.insert(id, {
+            failCount: 0,
+            windowStart: now,
+            lockedUntil: 0,
+            expireAt: now + options.windowMs,
+        })
+    }
+
     return {
-        noteFailure(key): void {
-            const count = failureWindow.bump(key, FAILURE_WINDOW_MS)
-            if (count < MAX_SIGNATURE_FAILURES) return
-            if (lockTable.size >= MAX_FAILURE_ENTRIES) {
-                const oldest = lockTable.keys().next()
-                if (!oldest.done) lockTable.delete(oldest.value)
+        async read(key: string): Promise<LockoutState> {
+            let raw: Record<string, unknown> | null
+            try {
+                raw = await store.get(recordId(namespace, key))
+            } catch {
+                return { lockedUntil: null, failCount: 0 }
             }
-            lockTable.set(key, Date.now() + LOCK_DURATION_MS)
-        },
-        isLocked(key): boolean {
-            const lockedUntil = lockTable.get(key)
-            if (lockedUntil === undefined) return false
-            if (lockedUntil <= Date.now()) {
-                lockTable.delete(key)
-                failureWindow.reset(key)
-                return false
+            if (raw === null) {
+                return { lockedUntil: null, failCount: 0 }
             }
-            return true
+            const now = Date.now()
+            const until = raw['lockedUntil']
+            const failCount = raw['failCount']
+            const windowStart = raw['windowStart']
+            const isFresh = typeof windowStart === 'number' && now - windowStart <= options.windowMs
+            return {
+                lockedUntil: typeof until === 'number' && until > now ? until : null,
+                failCount: isFresh && typeof failCount === 'number' ? failCount : 0,
+            }
         },
-        clear(key): void {
-            failureWindow.reset(key)
-            lockTable.delete(key)
+
+        async noteFailure(key: string): Promise<void> {
+            const id = recordId(namespace, key)
+            const now = Date.now()
+            await ensureRecord(id, now)
+            // 只重置已过期窗口：未过期窗口的计数必须保留，否则连续失败会被拆成多个窗口
+            await store.updateWhereLt(id, 'windowStart', now - options.windowMs, { failCount: 0, windowStart: now })
+            // 自增上限取 failureLimit - 1：第 failureLimit 次失败时条件不再成立，返回 0 即达阈值
+            const isCounted = await store.incWhereLessThan(id, 'failCount', 1, options.failureLimit - 1)
+            if (isCounted === 1) {
+                return
+            }
+            await store.update(id, { lockedUntil: now + options.lockMs, expireAt: now + options.lockMs })
         },
-        reset(): void {
-            failureWindow.clear()
-            lockTable.clear()
+
+        async lock(key: string, lockedUntil: number): Promise<void> {
+            const id = recordId(namespace, key)
+            await ensureRecord(id, Date.now())
+            await store.update(id, { lockedUntil, expireAt: lockedUntil })
+        },
+
+        async clear(key: string): Promise<void> {
+            await store.remove(recordId(namespace, key))
         },
     }
-}
-
-/** 重置失败计数与锁定状态：仅测试使用 */
-export function resetSignatureLockout(): void {
-    failureWindow.clear()
-    lockTable.clear()
 }

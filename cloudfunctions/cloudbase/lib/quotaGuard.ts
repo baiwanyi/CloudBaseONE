@@ -66,6 +66,6 @@ async function consumeQuota(client: ClientRecord, action: string): Promise<void>
  * @param action 已归一的动作名，用于确定配额档位
  */
 export async function guardDeviceAccess(client: ClientRecord, action: string): Promise<void> {
-    guardClientRate(client)
+    await guardClientRate(client)
     await consumeQuota(client, action)
 }

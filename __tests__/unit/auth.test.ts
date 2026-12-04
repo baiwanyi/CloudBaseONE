@@ -6,9 +6,10 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClientRecord, DeviceAuthStore } from '../../packages/device-auth/src'
-import { assertNotDegraded, buildSignatureCanonical, createDeviceAuthLifecycle, createDeviceAuthVerification, encryptSecret, resetFailureTable } from '../../packages/device-auth/src'
+import { assertNotDegraded, buildSignatureCanonical, createDeviceAuthLifecycle, createDeviceAuthVerification, type DeviceAuthVerification, encryptSecret } from '../../packages/device-auth/src'
 import { isActionAllowed } from '../../packages/device-auth/src/authorization'
 import { hmacSha256Hex, randomHex, sha256Hex } from '../../packages/device-auth/src/crypto'
+import { createMemoryLockoutStore } from '../stubs/memory-lockout-store'
 
 const CLIENT_ID = 'dev-a1b2c3'
 const DEVICE_ID = 'device-a1b2c3'
@@ -47,11 +48,17 @@ const TEST_COLLECTIONS = {
     sessions: 'test_sessions',
     nonces: 'test_nonces',
 } as const
-const config = { masterKeys: [MASTER_KEY], signatureWindowSeconds: WINDOW_SECONDS, collections: TEST_COLLECTIONS }
-const lifecycle = createDeviceAuthLifecycle(config, store)
-const verification = createDeviceAuthVerification(config, store, lifecycle)
-const verifySignatureRequest = verification.verifySignatureRequest
-const verifySessionRequest = verification.verifySessionRequest
+const baseConfig = {
+    masterKeys: [MASTER_KEY],
+    signatureWindowSeconds: WINDOW_SECONDS,
+    collections: TEST_COLLECTIONS,
+    lockoutStore: createMemoryLockoutStore(),
+}
+const lifecycle = createDeviceAuthLifecycle(baseConfig, store)
+
+/** 校验服务按用例重建：失败锁定落在内存存储上，状态必须与用例一一对应 */
+let verifySignatureRequest: DeviceAuthVerification['verifySignatureRequest']
+let verifySessionRequest: DeviceAuthVerification['verifySessionRequest']
 
 /** 构造符合 ClientRecord 契约的客户端档案 */
 function makeClient(): ClientRecord {
@@ -121,7 +128,13 @@ function makeSessionRecord(lastSeenAt: number): Record<string, unknown> {
 
 beforeEach(() => {
     vi.clearAllMocks()
-    resetFailureTable()
+    const verification = createDeviceAuthVerification(
+        { ...baseConfig, lockoutStore: createMemoryLockoutStore() },
+        store,
+        lifecycle,
+    )
+    verifySignatureRequest = verification.verifySignatureRequest
+    verifySessionRequest = verification.verifySessionRequest
     getClient.mockResolvedValue({ record: makeClient(), isDegraded: false })
     insertDoc.mockResolvedValue(true)
 })

@@ -6,6 +6,7 @@
  */
 import { defaultActions, getConfig } from './config'
 import { CLOUDBASE_COLLECTIONS, DEVICE_AUTH_COLLECTIONS } from './constants'
+import { createLockoutStore } from './lockoutStore'
 import { getStore } from './store'
 import type { DeviceAuthLifecycle, DeviceAuthStore, DeviceAuthVerification } from '../../../packages/device-auth/src'
 import type { CloudbaseFunctionConfig } from './config'
@@ -44,6 +45,7 @@ function getDeviceAuth(config?: CloudbaseFunctionConfig): DeviceAuthApi {
         masterKeys: resolved.masterKeys,
         signatureWindowSeconds: resolved.signatureWindowSeconds,
         collections: DEVICE_AUTH_COLLECTIONS,
+        lockoutStore: createLockoutStore(),
         defaultActions: defaultActions(),
         listAccountHints: (group: string): Promise<readonly string[]> => listAccountHints(store, group),
     }
@@ -61,6 +63,7 @@ function getInfoVerification(): DeviceAuthVerification {
         masterKeys: [] as readonly Buffer[],
         signatureWindowSeconds: 300,
         collections: DEVICE_AUTH_COLLECTIONS,
+        lockoutStore: createLockoutStore(),
         defaultActions: ['cloudbase.*'] as readonly string[],
     }
     const lifecycle = createDeviceAuthLifecycle(authConfig, store)

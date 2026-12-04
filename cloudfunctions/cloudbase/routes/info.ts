@@ -1,50 +1,44 @@
 /**
  * 云开发信息处理：对外提供 GET /cloudbase/info，返回环境、套餐与资源点用量。
- * 复用约定：会话校验来自共享 device-auth 域，业务数据来自 lib/usage.service.ts，
- * 响应由 lib/response 统一组装；路径与方法判定由统一入口的路由表承担，本模块只处理业务。
- * 关键约束：未通过设备会话校验不得读取用量；通过后过设备访问闸门（qps/burst 与日配额）；
+ * 复用约定：会话校验与设备准入闸门复用 routes/guards.ts 的同一守卫实例，
+ * 业务数据来自 lib/usage.service.ts，响应由 lib/response 统一组装。
+ * 关键约束：方法断言必须先于鉴权——/info 与根路径共用本处理器，若把鉴权提到路由级守卫，
+ * 两条路由的 405/401 判定顺序会不一致；未通过设备会话校验不得读取用量；
  * 响应只含白名单 DTO，不回显令牌、密钥、环境原始响应或堆栈。
  */
-import { type DispatchResult, extractBearerToken, type CloudFunctionRequest } from '../../../packages/runtime/src/middleware'
+import { createInfoSessionGuard, requireSessionAuth } from './guards'
+import { type RouteContext } from '../../../packages/runtime/src/core'
+import { assertMethodAllowed, type DispatchResult } from '../../../packages/runtime/src/middleware'
 import { getConfig } from '../lib/config'
-import { verifyCloudbaseInfoSession } from '../lib/deviceAuth'
-import { guardDeviceAccess } from '../lib/quotaGuard'
-import { failResult, okResult, type RoutePayload, type RouteScope } from '../lib/response'
+import { okResult, type RoutePayload, type RouteScope } from '../lib/response'
 import { CloudbaseInfoService, type CloudbaseInfoData } from '../lib/usage.service'
 
-/** 对外动作名 */
+/** 对外动作名：日志、配额档位与包络统一使用斜杠形式 */
 const ACTION = 'cloudbase/info'
 
-/** 响应包络 */
-type CloudbaseInfoPayload = RoutePayload<CloudbaseInfoData>
+/** 会话守卫实例：/info 与根路径共用同一份实例，避免两处校验口径漂移 */
+const infoSessionGuard = createInfoSessionGuard(ACTION)
 
-/** 处理云开发信息查询：只接受 GET，先校验 Bearer 会话再查询用量 */
+/** 处理云开发信息查询：先断言方法，再执行会话守卫，最后查询用量 */
 export async function handleInfo(
-    request: CloudFunctionRequest,
-    scope: RouteScope,
-): Promise<DispatchResult<CloudbaseInfoPayload>> {
-    scope.action = ACTION
-    if (request.method !== 'GET') {
-        return failResult<CloudbaseInfoData>(scope, ACTION, 405, 'METHOD_NOT_ALLOWED', '该路径只接受 GET')
-    }
-    const token = extractBearerToken(request.headers['authorization'] ?? '')
-    if (token === null) {
-        return failResult<CloudbaseInfoData>(scope, ACTION, 401, 'AUTH_INVALID', '缺少或错误的会话凭据')
-    }
+    ctx: RouteContext<RouteScope>,
+): Promise<DispatchResult<RoutePayload<CloudbaseInfoData>>> {
+    ctx.scope.action = ACTION
+    assertMethodAllowed(ctx.request.method, ['GET'])
+    await infoSessionGuard(ctx.request, ctx.scope)
+    // 守卫已回填鉴权结果：此处读取一次，确保 handler 不会在守卫被误删时静默放行
+    requireSessionAuth(ctx.scope)
     const config = getConfig()
-    const auth = await verifyCloudbaseInfoSession(token)
-    await guardDeviceAccess(auth.client, ACTION)
-    scope.clientId = auth.client._id
-    const secretId = request.headers['x-zhai-tc-secret-id']
-    const secretKey = request.headers['x-zhai-tc-secret-key']
-    const secretToken = request.headers['x-zhai-tc-token']
+    const secretId = ctx.request.headers['x-zhai-tc-secret-id']
+    const secretKey = ctx.request.headers['x-zhai-tc-secret-key']
+    const secretToken = ctx.request.headers['x-zhai-tc-token']
     const managementConfig = {
         ...config,
         ...(typeof secretId === 'string' && secretId.length > 0 ? { secretId } : {}),
         ...(typeof secretKey === 'string' && secretKey.length > 0 ? { secretKey } : {}),
         ...(typeof secretToken === 'string' && secretToken.length > 0 ? { secretToken } : {}),
     }
-    const isForce = request.query['force'] === '1'
+    const isForce = ctx.request.query['force'] === '1'
     const data = await new CloudbaseInfoService(managementConfig).getInfo({ force: isForce })
-    return okResult<CloudbaseInfoData>(scope, ACTION, data)
+    return okResult<CloudbaseInfoData>(ctx.scope, ACTION, data)
 }

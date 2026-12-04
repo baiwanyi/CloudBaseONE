@@ -155,11 +155,33 @@ export interface DeviceAuthCollections {
     readonly nonces: string
 }
 
+/** 失败锁定状态：锁定截止时间与当前窗口内的失败计数 */
+export interface LockoutState {
+    /** 锁定截止时间：未锁定为 null */
+    readonly lockedUntil: number | null
+    /** 当前窗口内的失败计数：窗口已过期时为 0 */
+    readonly failCount: number
+}
+
+/** 失败锁定存储适配器：由调用方注入，使锁定状态跨实例共享 */
+export interface LockoutStore {
+    readonly get: (id: string) => Promise<Record<string, unknown> | null>
+    readonly insert: (id: string, value: Record<string, unknown>) => Promise<boolean>
+    /** 条件自增：仅当 field < limit 时自增，返回 1 表示自增成功 */
+    readonly incWhereLessThan: (id: string, field: string, delta: number, limit: number) => Promise<number>
+    /** 条件更新：仅当 field < value 时写入 patch */
+    readonly updateWhereLt: (id: string, field: string, value: number, patch: Record<string, unknown>) => Promise<number>
+    readonly update: (id: string, patch: Record<string, unknown>) => Promise<number>
+    readonly remove: (id: string) => Promise<number>
+}
+
 /** 设备鉴权运行时配置：由调用方从自身 lib/config.ts 注入 */
 export interface DeviceAuthConfig {
     readonly masterKeys: readonly Buffer[]
     readonly signatureWindowSeconds: number
     readonly collections: DeviceAuthCollections
+    /** 失败锁定存储：必填，锁定状态必须跨实例共享，不得退化为实例内存 */
+    readonly lockoutStore: LockoutStore
     readonly defaultActions?: readonly string[]
     readonly listAccountHints?: (group: string) => Promise<readonly string[]>
 }

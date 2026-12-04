@@ -6,6 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDeviceAuthLifecycle, type DeviceAuthStore } from '../../packages/device-auth/src'
+import { createMemoryLockoutStore } from '../stubs/memory-lockout-store'
 
 const getDoc = vi.fn()
 const getClient = vi.fn()
@@ -36,7 +37,12 @@ const TEST_COLLECTIONS = {
     nonces: 'test_nonces',
 } as const
 const lifecycle = createDeviceAuthLifecycle(
-    { masterKeys: [Buffer.alloc(32, 7)], signatureWindowSeconds: 300, collections: TEST_COLLECTIONS },
+    {
+        masterKeys: [Buffer.alloc(32, 7)],
+        signatureWindowSeconds: 300,
+        collections: TEST_COLLECTIONS,
+        lockoutStore: createMemoryLockoutStore(),
+    },
     store,
 )
 

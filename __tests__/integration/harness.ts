@@ -10,7 +10,6 @@ import { getConfig } from '../../cloudfunctions/cloudbase/lib/config'
 import { createStore, resetDatabaseHandle, resetStoreForTest } from '../../cloudfunctions/cloudbase/lib/store'
 import { resetDeviceAuthForTest } from '../../cloudfunctions/cloudbase/lib/deviceAuth'
 import { SHARED_COLLECTIONS } from '../../packages/runtime/src/shared/collections'
-import { resetFailureTable } from '../../packages/device-auth/src'
 import { encryptSecret, randomHex } from '../../packages/device-auth/src/crypto'
 
 /** 测试环境 ID：未设置时集成测试整体跳过 */
@@ -112,7 +111,6 @@ export async function createTestClient(
 
 /** 清空进程内缓存：换模块实例前调用，避免读到上一个用例的状态 */
 export function resetRuntimeState(): void {
-    resetFailureTable()
     resetDatabaseHandle()
     // 档案缓存与配额计数都挂在共享存储实例上，必须一并重置，否则跨用例会读到上一轮的配置与限流状态
     resetDeviceAuthForTest()

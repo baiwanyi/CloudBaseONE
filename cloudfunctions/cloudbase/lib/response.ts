@@ -7,15 +7,17 @@
  * 本模块不读配置、不执行业务，只做形状收窄与包络组装。
  */
 import type { NormalizedFailure } from '../../../packages/runtime/src/shared/error-normalizer'
-import { DeviceAuthError } from '../../../packages/device-auth/src'
+import { type AuthContext, DeviceAuthError } from '../../../packages/device-auth/src'
 import { HttpInputError, createBaseScope, type DispatchResult, type RequestScopeBase, type ScopeSeed } from '../../../packages/runtime/src/middleware'
 import { failEnvelope, okEnvelope, type Envelope, type EnvelopeMeta } from '../../../packages/runtime/src/shared/envelope'
 
-/** 路由作用域：在中间件公共字段之上携带客户端标识与动作名 */
+/** 路由作用域：在中间件公共字段之上携带客户端标识、动作名与已完成的鉴权结果 */
 export interface RouteScope extends RequestScopeBase {
     clientId: string | null
     account: string | null
     action: string
+    /** 鉴权结果：由路由级守卫回填，签名通道与会话通道二选一 */
+    auth: AuthContext | null
 }
 
 /** 路由响应包络：错误码为本函数自定义字符串集合 */
@@ -23,7 +25,7 @@ export type RoutePayload<TData> = Envelope<TData | null, string>
 
 /** 创建路由作用域：公共字段委托中间件工厂，业务字段给确定性初值 */
 export function createRouteScope(seed: ScopeSeed, action: string): RouteScope {
-    return { ...createBaseScope(seed), clientId: null, account: null, action }
+    return { ...createBaseScope(seed), clientId: null, account: null, action, auth: null }
 }
 
 /** 组装 meta：本函数不重试、不刷新令牌，只报耗时 */

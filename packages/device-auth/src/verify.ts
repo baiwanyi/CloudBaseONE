@@ -7,9 +7,9 @@
  * 裸 `*` 视为非法配置并直接拒绝该设备；档案降级时写操作必须经 assertNotDegraded 拦截。
  */
 import { hasIllegalWildcard, isAccountAllowed, isActionAllowed } from './authorization'
-import { LOCK_DURATION_MS } from './constants'
+import { FAILURE_WINDOW_MS, LOCK_DURATION_MS, MAX_SIGNATURE_FAILURES } from './constants'
 import { DeviceAuthError, authForbidden, authInvalid, rateLimited } from './errors'
-import { createSignatureLockout, resetSignatureLockout } from './lockout'
+import { createFailureLockout } from './lockout'
 import { AUTH_MESSAGES, SESSION_MESSAGES, SIGNATURE_MESSAGES } from './messages'
 import { assertSignatureShape, isSignatureValid, readClientSecrets } from './signature'
 import type { DeviceAuthLifecycle } from './service'
@@ -23,7 +23,6 @@ export interface DeviceAuthVerification {
     readonly toSessionId: (sessionToken: string) => string
     readonly isActionAllowed: (patterns: readonly string[], action: string) => boolean
     readonly hasIllegalWildcard: (client: { readonly actions: readonly string[] }) => boolean
-    readonly resetFailureTable: () => void
 }
 
 /** 收口设备可用性与动作/账号授权判定，签名与会话两个校验通道共用同一口径 */
@@ -83,9 +82,9 @@ function toSessionRecord(
     }
 }
 
-/** 重置失败计数与锁定状态：仅测试使用 */
-export function resetFailureTable(): void {
-    resetSignatureLockout()
+/** 剩余锁定秒数：向上取整且至少 1 秒，供 Retry-After 与文案使用 */
+function secondsUntil(lockedUntil: number): number {
+    return Math.max(1, Math.ceil((lockedUntil - Date.now()) / 1000))
 }
 
 /** 创建与具体存储实现解耦的校验服务 */
@@ -98,7 +97,13 @@ export function createDeviceAuthVerification(
         return `${clientId}|${clientIp ?? 'unknown'}`
     }
 
-    const lockout = createSignatureLockout()
+    const lockout = createFailureLockout({
+        store: config.lockoutStore,
+        namespace: 'signature',
+        failureLimit: MAX_SIGNATURE_FAILURES,
+        windowMs: FAILURE_WINDOW_MS,
+        lockMs: LOCK_DURATION_MS,
+    })
 
     return {
         async verifySignatureRequest(input): Promise<AuthContext> {
@@ -110,14 +115,20 @@ export function createDeviceAuthVerification(
             const secrets = readClientSecrets(client, config.masterKeys)
             const bodyDigest = sha256Hex(rawBody)
             const key = failureKey(clientId, clientIp)
+            // 一次读取同时拿到锁定与计数：成功路径据此决定是否需要清除历史失败
+            const lockState = await lockout.read(key)
             if (!isSignatureValid(input, secrets, bodyDigest)) {
-                if (lockout.isLocked(key)) throw rateLimited(Math.ceil(LOCK_DURATION_MS / 1000), SIGNATURE_MESSAGES.signatureLocked)
-                lockout.noteFailure(key)
+                if (lockState.lockedUntil !== null) {
+                    throw rateLimited(secondsUntil(lockState.lockedUntil), SIGNATURE_MESSAGES.signatureLocked)
+                }
+                await lockout.noteFailure(key)
                 throw authInvalid(SIGNATURE_MESSAGES.signatureMismatch)
             }
 
             assertClientUsable(client, null, null)
-            if (lockout.isLocked(key)) throw rateLimited(Math.ceil(LOCK_DURATION_MS / 1000), SIGNATURE_MESSAGES.signatureLocked)
+            if (lockState.lockedUntil !== null) {
+                throw rateLimited(secondsUntil(lockState.lockedUntil), SIGNATURE_MESSAGES.signatureLocked)
+            }
             const expireAt = Date.now() + 2 * config.signatureWindowSeconds * 1000 + 60_000
             const isNonceFresh = await store.insertDoc(config.collections.nonces, `${clientId}:${nonce}`, {
                 clientId,
@@ -129,7 +140,10 @@ export function createDeviceAuthVerification(
                 // 重放不累计失败：否则截获一次合法请求反复重放即可把正常设备锁死
                 throw authInvalid(SIGNATURE_MESSAGES.nonceReplay)
             }
-            lockout.clear(key)
+            // 仅在确有历史失败时清除：正常路径不产生无条件删除写
+            if (lockState.failCount > 0) {
+                await lockout.clear(key)
+            }
 
             return {
                 kind: 'signature',
@@ -177,9 +191,5 @@ export function createDeviceAuthVerification(
 
         isActionAllowed,
         hasIllegalWildcard: (client) => hasIllegalWildcard(client.actions),
-
-        resetFailureTable(): void {
-            resetSignatureLockout()
-        },
     }
 }

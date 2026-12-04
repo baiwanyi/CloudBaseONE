@@ -147,6 +147,16 @@ export interface CloudbaseStore extends DeviceAuthStore {
         delta: number,
         limit: number,
     ) => Promise<number>
+    /** 条件更新：仅当 field < value 时写入 patch，返回受影响行数 */
+    readonly updateDocWhereLt: (
+        collection: string,
+        id: string,
+        field: string,
+        value: number,
+        patch: Record<string, unknown>,
+    ) => Promise<number>
+    /** 条件删除：删除 field < value 的文档，返回删除数 */
+    readonly removeWhereLt: (collection: string, field: string, value: number) => Promise<number>
 }
 
 /** 构造统一存储适配器 */
@@ -264,6 +274,31 @@ export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
         return result.updated
     }
 
+    /**
+     * 条件更新：仅当 field < value 时写入 patch。
+     * 用于失败锁定的跨窗口重置——只重置已过期窗口，未过期窗口的计数保持不变。
+     */
+    async function updateDocWhereLt(
+        collection: string,
+        id: string,
+        field: string,
+        value: number,
+        patch: Record<string, unknown>,
+    ): Promise<number> {
+        const result = await withCollection(collection, () => service().collection(collection)
+            .where({ _id: id, [field]: service().compare('lt', value) })
+            .update({ $set: patch }))
+        return result.updated
+    }
+
+    /** 条件删除：按 field < value 批量删除，供过期治理文档清理使用 */
+    async function removeWhereLt(collection: string, field: string, value: number): Promise<number> {
+        const result = await withCollection(collection, () => service().collection(collection)
+            .where({ [field]: service().compare('lt', value) })
+            .remove())
+        return result.deleted
+    }
+
     async function getClient(clientId: string): Promise<CacheReadResult<ClientRecord>> {
         const cached = clientCache.read(clientId)
         if (cached.fresh !== null) return { record: cached.fresh, isDegraded: false }
@@ -293,6 +328,8 @@ export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
         removeDoc,
         incDoc,
         incWhereLessThan,
+        updateDocWhereLt,
+        removeWhereLt,
         getClient,
         invalidateClientCache: (clientId: string): void => clientCache.invalidate(clientId),
     }
