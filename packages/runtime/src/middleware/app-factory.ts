@@ -25,10 +25,14 @@ export interface ScopeSeed {
     readonly startedAt: number
 }
 
-/** 完成钩子入参：供业务写请求日志，不含原始请求体 */
+/** 完成钩子入参：供业务写请求日志，不含原始请求体与请求头 */
 export interface CompletionInput<TScope extends RequestScopeBase, TPayload> {
     readonly scope: TScope
     readonly result: DispatchResult<TPayload>
+    /** 归一化后的 HTTP 方法，解析失败时为空串 */
+    readonly method: string
+    /** 剥掉挂载前缀后的路径，解析失败时为空串 */
+    readonly path: string
 }
 
 /** createHttpFunction 工厂选项 */
@@ -144,6 +148,9 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
         }
         const startedAt = Date.now()
         const seed: ScopeSeed = { requestId, startedAt }
+        // 日志所需的方法与路径在解析前给空串，解析成功后由归一化请求覆盖
+        let requestMethod = ''
+        let requestPath = ''
 
         const { scope, failure: scopeFailure, hasFailure: hasScopeFailure } = resolveScope(createScope, seed)
 
@@ -155,6 +162,8 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
                 throw scopeFailure
             }
             const request = buildCloudFunctionRequest(event, { pathPrefix, requestId, startedAt, digestBody, resolveClientIp, maxBodyBytes })
+            requestMethod = request.method
+            requestPath = request.path
             requestOrigin = request.headers['origin']
             scope.clientIp = request.clientIp
             scope.bodyBytes = request.bodyBytes
@@ -193,7 +202,7 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
         }
 
         if (onCompleted !== undefined) {
-            const runHook = (): void | Promise<void> => onCompleted({ scope, result })
+            const runHook = (): void | Promise<void> => onCompleted({ scope, result, method: requestMethod, path: requestPath })
             if (shouldAwaitCompletion) {
                 await runSideEffectSafely('onCompleted', runHook)
             } else {

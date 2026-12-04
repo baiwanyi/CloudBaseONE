@@ -2,11 +2,11 @@
  * 云开发信息处理：对外提供 GET /cloudbase/info，返回环境、套餐与资源点用量。
  * 复用约定：会话校验与设备准入闸门复用 routes/guards.ts 的同一守卫实例，
  * 业务数据来自 lib/usage.service.ts，响应由 lib/response 统一组装。
- * 关键约束：方法断言必须先于鉴权——/info 与根路径共用本处理器，若把鉴权提到路由级守卫，
- * 两条路由的 405/401 判定顺序会不一致；未通过设备会话校验不得读取用量；
+ * 关键约束：守卫顺序为来源准入 → 方法断言 → 会话校验——/info 与根路径共用本处理器，
+ * 若把鉴权提到路由级守卫，两条路由的 405/401 判定顺序会不一致；未通过设备会话校验不得读取用量；
  * 响应只含白名单 DTO，不回显令牌、密钥、环境原始响应或堆栈。
  */
-import { createInfoSessionGuard, requireSessionAuth } from './guards'
+import { createAccessControlGuard, createInfoSessionGuard, requireSessionAuth } from './guards'
 import { type RouteContext } from '../../../packages/runtime/src/core'
 import { assertMethodAllowed, type DispatchResult } from '../../../packages/runtime/src/middleware'
 import { getConfig } from '../lib/config'
@@ -18,12 +18,15 @@ const ACTION = 'cloudbase/info'
 
 /** 会话守卫实例：/info 与根路径共用同一份实例，避免两处校验口径漂移 */
 const infoSessionGuard = createInfoSessionGuard(ACTION)
+/** 来源准入守卫实例：无数据库读以外的状态，复用单例即可 */
+const accessControlGuard = createAccessControlGuard()
 
-/** 处理云开发信息查询：先断言方法，再执行会话守卫，最后查询用量 */
+/** 处理云开发信息查询：先判来源准入，再断言方法、校验会话，最后查询用量 */
 export async function handleInfo(
     ctx: RouteContext<RouteScope>,
 ): Promise<DispatchResult<RoutePayload<CloudbaseInfoData>>> {
     ctx.scope.action = ACTION
+    await accessControlGuard(ctx.request, ctx.scope)
     assertMethodAllowed(ctx.request.method, ['GET'])
     await infoSessionGuard(ctx.request, ctx.scope)
     // 守卫已回填鉴权结果：此处读取一次，确保 handler 不会在守卫被误删时静默放行

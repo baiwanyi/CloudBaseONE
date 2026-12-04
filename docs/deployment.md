@@ -38,7 +38,8 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 | `cb_sessions` | 共用 | 主键 `_id` = sha256(sessionToken)；TTL `expireAt`；唯一索引 `refreshHash`；组合 `clientId + status` |
 | `cb_nonces` | 共用 | 主键；TTL `expireAt` |
 | `cb_accounts` | cloudbase 专属 | 主键 `_id` = 别名；唯一索引 `appid` |
-| `cb_request_logs` | cloudbase 专属 | 主键；TTL 30 天；组合 `clientId + createdAt`；`eventType` |
+| `cb_request_logs` | cloudbase 专属 | 主键 = requestId；TTL 30 天；组合 `clientId + createdAt`；`eventType` |
+| `cb_access_rules` | cloudbase 专属 | 配置单 `_id = access-control-config`；规则项 `_id = access-rule-<sha256(value)>`、`kind = rule`、按 `priority` 升序读取；文档 ID 不含冒号（CloudBase 约束） |
 | `cb_usage` | cloudbase 专属 | 主键 `_id = current`；仅管理端读写；保存 15 分钟用量快照 |
 | `cb_meta` | cloudbase 专属 | 主键 `_id = cloudbase-platform`；平台元数据 |
 
@@ -130,3 +131,28 @@ tcb routes edit -e <envId> -d '{"domain":"*","routes":[{"path":"/cloudbase","ena
 
 路由变更后若仍返回旧状态（如已删路由仍报 `GATEWAY_ROUTE_DISABLED`），是默认域名走 CDN
 （`AccessType: CDN`）的边缘缓存未过期，等待缓存过期或刷新 CDN 即可，配置层面已生效。
+
+## 7. 来源准入管理
+
+云函数入口守卫从 `cb_access_rules` 读取来源规则，在网关之后、鉴权之前判定是否放行。
+CloudBase 网关 OPA 策略无法读取 NoSQL，因此封禁决策落在函数入口；规则变更由实例内 60 秒
+TTL 缓存承载，管理端写入会主动失效缓存，跨实例最迟一个 TTL 生效。规则读取失败一律放行，
+避免数据库抖动造成全站不可用。
+
+管理接口复用根路径 `/cloudbase`，以 `CLOUDBASE_APIKEY` 作为 `credential` 凭据（与配对码签发同一来源），
+HTTP 形态只接受 POST，`value` 必须是规范化 IP 或 IPv4 CIDR：
+
+| action | 字段 | 作用 |
+|---|---|---|
+| `accessControl.config` | `enabled`、`mode`（`whitelist` / `blacklist`） | 切换准入开关与模式 |
+| `accessRule.set` | `value`、`priority`、`enabled` | 新增或更新规则 |
+| `accessRule.remove` | `value` | 删除规则 |
+| `accessRule.list` | — | 回显配置与全部规则 |
+
+白名单模式只放行命中规则的来源，黑名单模式只拒绝命中规则的来源；来源 IP 缺失时不拦截，
+由后续鉴权与限流守卫处理。规则只支持精确 IP 与 IPv4 CIDR，IPv6 仅支持精确地址。
+
+请求日志落库到 `cb_request_logs`，主键为 requestId，字段固定为 requestId / status / ok /
+durationMs / errorCode / clientIp / clientId / action / method / path / bodyBytes，TTL 30 天；
+配对码签发与平台初始化不写日志。云端地域封禁如需启用，须在 CDN 控制台的「区域访问控制」
+按白名单勾选中国大陆与港澳台，与此处入口守卫独立生效。

@@ -67,13 +67,19 @@ export const main = defineFunction<HealthScope, HealthPayload>({
         miss.status === 404
             ? routeFailure(ctx.scope, 'NOT_FOUND', '路径不存在')
             : routeFailure(ctx.scope, 'METHOD_NOT_ALLOWED', `该路径只接受 ${miss.allowed.join('、')}`),
-    onCompleted: ({ scope, result }): void => {
+    onCompleted: ({ scope, result, method, path }): void => {
         logRequest({
             requestId: scope.requestId,
             status: result.status,
             ok: result.payload.ok,
             durationMs: Date.now() - scope.startedAt,
             errorCode: result.payload.error?.code ?? null,
+            clientIp: scope.clientIp,
+            clientId: null,
+            action: 'health.check',
+            method,
+            path,
+            bodyBytes: scope.bodyBytes,
         })
     },
 })

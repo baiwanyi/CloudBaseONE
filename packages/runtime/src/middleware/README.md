@@ -93,7 +93,8 @@ export const main = createHttpFunction<Scope, MyPayload>({
 | `maxBodyBytes` | `DEFAULT_MAX_BODY_BYTES`（5.5 MiB） | 请求体字节上限，超限在解析阶段抛 413 输入错误 |
 | `resolveClientIp` | 网关候选字段探测 | 需要固定字段名时注入读配置的包装 |
 | `resolveResponseHeaders` | 无 | 按分发结果附加头（如 `Retry-After`） |
-| `onCompleted` | 无 | 响应渲染前写请求日志；异常被吞掉，不影响响应 |
+| `onCompleted` | 无 | 响应渲染前写请求日志；入参含 `method` / `path`，异常被吞掉，不影响响应 |
+| `shouldAwaitCompletion` | false | 是否等待完成钩子结束；审计落库类函数应开启，避免实例冻结丢日志 |
 
 ## 行为约束
 

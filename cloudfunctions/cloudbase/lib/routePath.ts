@@ -12,6 +12,15 @@ import { isRecord } from '../../../packages/runtime/src/middleware'
 /** 配对码签发的 Event 动作名 */
 export const PAIRING_ACTION = 'pairingCode.issue'
 
+/** 来源准入规则新增或更新的动作名 */
+export const ACCESS_RULE_SET_ACTION = 'accessRule.set'
+/** 来源准入规则删除的动作名 */
+export const ACCESS_RULE_REMOVE_ACTION = 'accessRule.remove'
+/** 来源准入配置切换的动作名 */
+export const ACCESS_CONTROL_CONFIG_ACTION = 'accessControl.config'
+/** 来源准入规则与配置查询的动作名 */
+export const ACCESS_RULE_LIST_ACTION = 'accessRule.list'
+
 /** 平台集合初始化的 Event 动作名 */
 export const PLATFORM_INIT_ACTION = 'platform.init'
 

@@ -2,10 +2,10 @@
  * 设备鉴权路由声明：对外提供配对、会话、续期、登出与设备管理端点。
  * 复用约定：来源 IP、方法白名单、鉴权与准入闸门全部以路由级守卫声明（见 routes/guards.ts），
  * 业务编排落在 handlers/，响应包络与错误归一复用 lib/response。
- * 关键约束：守卫顺序固定为「来源 IP → 方法 → 鉴权」，方法校验先于动作赋值，保证 405 响应的
+ * 关键约束：守卫顺序固定为「来源 IP → 来源准入 → 方法 → 鉴权」，方法校验先于动作赋值，保证 405 响应的
  * action 仍为初值；响应只含白名单字段，不回显密钥、环境 ID、请求头、堆栈或客户端 IP 明文。
  */
-import { createClientIpGuard, createMethodGuard, createSessionGuard, createSignatureGuard } from './guards'
+import { createAccessControlGuard, createClientIpGuard, createMethodGuard, createSessionGuard, createSignatureGuard } from './guards'
 import { handleDevices, handleLogout, handleRevokeDevice } from './handlers/device'
 import { handlePair } from './handlers/pair'
 import { handleRefresh, handleSession } from './handlers/session'
@@ -46,7 +46,7 @@ function createDeviceRoute(
     return {
         method: '*',
         path: `${DEVICE_ROOT}${endpoint}`,
-        guards: [createClientIpGuard(), createMethodGuard(action, allowed, methodMessageOf), ...authGuards],
+        guards: [createClientIpGuard(), createAccessControlGuard(), createMethodGuard(action, allowed, methodMessageOf), ...authGuards],
         handler: run,
     }
 }
@@ -57,6 +57,7 @@ const revokeDeviceRoute: RouteDefinition<RouteScope, DeviceAuthPayload> = {
     path: `${DEVICE_ROOT}${ENDPOINTS.devicesPrefix}*`,
     guards: [
         createClientIpGuard(),
+        createAccessControlGuard(),
         createMethodGuard('device.auth/device/revoke', ['DELETE'], methodMessageOf),
         createSessionGuard('device.auth/device/revoke', true),
     ],

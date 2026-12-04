@@ -40,6 +40,7 @@
 | 5.4 / 6.8 状态缓存 | `createTtlCache` 统一有效期判定、stale 兜底、主动失效与容量淘汰；「记录不存在」也作为命中值缓存，避免每请求回源 | `cache/ttl-cache.ts` | — |
 | 6.10 失败降级 | `runSideEffectSafely` 吞 Error、重抛非 Error；`runSideEffectDetached` 供完成钩子使用，全量降级不影响响应；日志只含标签与脱敏摘要 | `security/fail-safe.ts` | — |
 | S-17 路由级守卫 | `RouteDefinition.guards`：命中路由后、管道之后、handler 之前串行执行，按端点声明鉴权方式；路由未命中时既不执行管道也不执行路由级守卫，避免为无主请求产生鉴权开销 | `core/define-function.ts`、`middleware-chain.ts` 的 `runGuards` | S-17 |
+| 完成钩子请求字段 | `CompletionInput` 在 scope 与 result 之外提供 method / path 两个标量，日志钩子无需接触 request 对象即可写审计字段 | `app-factory.ts` 的 `CompletionInput`、`request-log.ts` 的 `RequestLogEntry` | — |
 
 **说明**：清单 6.6 的 HSTS 于 2026-12-04 部署实测确认网关不注入（`GET /health` 响应中无 `strict-transport-security`），因此改由两个云函数入口在 `securityHeaders` 上静态补齐 `Strict-Transport-Security: max-age=31536000`。中间件仍不预设 HSTS，避免本地 HTTP 直连误带该头。
 
@@ -78,6 +79,7 @@
 | 6.2 签名协议（规范化串、时间窗、nonce）、会话、配对码、refresh 重用检测 | `packages/device-auth/src`（`signature.ts`、`service.ts`、`session-manager.ts`） | 依赖 `clientSecret`、动作/账号授权与业务错误码，中间件无密钥上下文；无协议语义的原语（摘要、HMAC、常量时间比较）已下沉 |
 | 6.3 授权与最小权限、6.4 密钥管理 | `packages/device-auth/src`（`authorization.ts`、`crypto.ts`）与各函数 `lib/config.ts` | 需要读取数据库客户端档案与主密钥，违反中间件零 env/零 DB 约束；AES-GCM 密文格式与主密钥双槽属密钥管理策略 |
 | 5.2.6 令牌桶/日配额、5.2.7 IP 两阶段与阶梯封禁、6.8 熔断 | 业务函数 `lib/` | 依赖集合状态与业务阈值，属于准入策略；实例滑动窗口的计数与容量淘汰已下沉，阈值与封禁时长仍在业务；锁定与窗口已落库，实例内存实现只保留为本地预检；熔断状态落 `cb_circuits`，只对网络与限频类上游错误生效，权限类不熔断 |
+| 来源准入黑白名单（IP/网段）与开关 | 业务函数 `lib/accessControl.ts` + `routes/guards.ts` | 规则存 `cb_access_rules`，由 API Key 凭据保护的管理端点编辑，入口守卫读取并判定；网关 OPA 不提供 NoSQL 查询能力，无法在网关层实现动态名单 |
 | 6.7 数据脱敏（正文/令牌/密钥不落库）、6.11 审计与隐私政策 | 业务函数与插件侧 | 涉及业务字段口径与 PIPL 合规声明 |
 | 6.10 部署与运行安全、集合权限、安全组、产物校验 | 部署配置 | 非运行时代码 |
 

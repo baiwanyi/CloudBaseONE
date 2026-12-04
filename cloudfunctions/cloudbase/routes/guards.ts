@@ -9,6 +9,7 @@
 import type { RouteScope } from '../lib/response'
 import { type AuthContext, DeviceAuthError, type SessionAuthContext } from '../../../packages/device-auth/src'
 import { assertMethodAllowed, extractBearerToken, type HttpGuard } from '../../../packages/runtime/src/middleware'
+import { isSourceAllowed, readAccessSnapshot } from '../lib/accessControl'
 import { getConfig } from '../lib/config'
 import { assertNotDegraded, verifyCloudbaseInfoSession, verifySessionRequest, verifySignatureRequest } from '../lib/deviceAuth'
 import { resolveClientIp } from '../lib/ipGuard'
@@ -54,6 +55,20 @@ function readBearer(headers: Record<string, string>): string {
 export function createClientIpGuard(): HttpGuard<RouteScope> {
     return (request, scope): void => {
         scope.clientIp = resolveClientIp(request.event, getConfig())
+    }
+}
+
+/** 来源准入守卫：按 NoSQL 规则判定来源是否放行，须排在来源 IP 守卫之后 */
+export function createAccessControlGuard(): HttpGuard<RouteScope> {
+    return async (_request, scope): Promise<void> => {
+        const snapshot = await readAccessSnapshot()
+        if (!isSourceAllowed(snapshot, scope.clientIp)) {
+            throw new DeviceAuthError({
+                code: 'AUTH_FORBIDDEN',
+                message: ENDPOINT_MESSAGES.accessDenied,
+                kind: 'authz',
+            })
+        }
     }
 }
 

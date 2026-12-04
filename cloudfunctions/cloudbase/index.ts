@@ -9,8 +9,22 @@
  */
 import { getConfig } from './lib/config'
 import { ENDPOINT_MESSAGES } from './lib/messages'
+import { writeRequestLog } from './lib/request-log.service'
 import { buildMeta, createRouteScope, failResult, normalizeRouteError, type RoutePayload, type RouteScope } from './lib/response'
-import { API_PREFIX, isPairingCredentialValid, PAIRING_ACTION, PLATFORM_INIT_ACTION, readCredentialAction, readHttpPath, withPath } from './lib/routePath'
+import {
+    ACCESS_CONTROL_CONFIG_ACTION,
+    ACCESS_RULE_LIST_ACTION,
+    ACCESS_RULE_REMOVE_ACTION,
+    ACCESS_RULE_SET_ACTION,
+    API_PREFIX,
+    isPairingCredentialValid,
+    PAIRING_ACTION,
+    PLATFORM_INIT_ACTION,
+    readCredentialAction,
+    readHttpPath,
+    withPath,
+} from './lib/routePath'
+import { handleAccessControlEvent } from './routes/access-control'
 import { deviceRoutes } from './routes/auth'
 import { handleInfo } from './routes/info'
 import { initializePlatform } from './routes/init'
@@ -19,12 +33,33 @@ import { defineFunction, type RouteContext, type RouteDefinition } from '../../p
 import { assertMethodAllowed, type DispatchResult, DEFAULT_SECURITY_HEADERS, type HttpResponse, createRequestId, isRecord } from '../../packages/runtime/src/middleware'
 import { failEnvelope } from '../../packages/runtime/src/shared/envelope'
 import { createEnvelopeNormalizer, type NormalizedFailure } from '../../packages/runtime/src/shared/error-normalizer'
-import { createConsoleRequestLogger } from '../../packages/runtime/src/shared/request-log'
+import { createConsoleRequestLogger, type RequestLogEntry } from '../../packages/runtime/src/shared/request-log'
 
 /** 配对码签发的动作标记：用于区分日志归属，不进入响应 */
 const PAIRING_ACTION_SCOPE = 'cloudbase/pairing'
 /** 平台初始化的动作标记：同样只用于日志归属 */
 const PLATFORM_INIT_SCOPE = 'cloudbase/init'
+
+/** 需要服务端 API Key 凭据的全部动作 */
+const CREDENTIAL_ACTIONS = [
+    PAIRING_ACTION,
+    PLATFORM_INIT_ACTION,
+    ACCESS_RULE_SET_ACTION,
+    ACCESS_RULE_REMOVE_ACTION,
+    ACCESS_CONTROL_CONFIG_ACTION,
+    ACCESS_RULE_LIST_ACTION,
+] as const
+
+/** 判断动作是否属于来源准入管理端点 */
+type AccessControlAction = typeof ACCESS_RULE_SET_ACTION | typeof ACCESS_RULE_REMOVE_ACTION | typeof ACCESS_CONTROL_CONFIG_ACTION | typeof ACCESS_RULE_LIST_ACTION
+
+/** 收窄来源准入动作 */
+function isAccessControlAction(action: string): action is AccessControlAction {
+    return action === ACCESS_RULE_SET_ACTION
+        || action === ACCESS_RULE_REMOVE_ACTION
+        || action === ACCESS_CONTROL_CONFIG_ACTION
+        || action === ACCESS_RULE_LIST_ACTION
+}
 
 /** 请求日志：设备鉴权与云开发信息各自保持原作用域名 */
 const logDeviceRequest = createConsoleRequestLogger('device-auth')
@@ -46,11 +81,15 @@ function isHttpInvocation(event: unknown): boolean {
 async function handleRoot(ctx: RouteContext<RouteScope>): Promise<DispatchResult<RoutePayload<unknown>>> {
     const credentialAction = readCredentialAction(ctx.request.event)
     const action = credentialAction?.['action']
-    if (credentialAction === null || (action !== PAIRING_ACTION && action !== PLATFORM_INIT_ACTION)) {
+    if (credentialAction === null || typeof action !== 'string' || !CREDENTIAL_ACTIONS.includes(action as typeof CREDENTIAL_ACTIONS[number])) {
         return handleInfo(ctx)
     }
-    ctx.scope.action = action === PLATFORM_INIT_ACTION ? PLATFORM_INIT_SCOPE : PAIRING_ACTION_SCOPE
-    // 签发与初始化都是写操作：HTTP 形态只接受 POST；Event 形态无方法语义，不参与判定
+    ctx.scope.action = action === PLATFORM_INIT_ACTION
+        ? PLATFORM_INIT_SCOPE
+        : action === PAIRING_ACTION
+            ? PAIRING_ACTION_SCOPE
+            : `cloudbase/${action}`
+    // 凭据动作都是写操作或管理查询：HTTP 形态只接受 POST；Event 形态无方法语义，不参与判定
     if (isHttpInvocation(ctx.request.event)) {
         assertMethodAllowed(ctx.request.method, ['POST'])
     }
@@ -59,6 +98,9 @@ async function handleRoot(ctx: RouteContext<RouteScope>): Promise<DispatchResult
     }
     if (action === PLATFORM_INIT_ACTION) {
         return initializePlatform(ctx.scope)
+    }
+    if (isAccessControlAction(action)) {
+        return handleAccessControlEvent(credentialAction, ctx.scope)
     }
     const envelope = await issuePairingCodeEvent(credentialAction, ctx.scope.requestId)
     return { status: envelope.ok ? 200 : 500, payload: envelope }
@@ -108,18 +150,28 @@ const routerMain = defineFunction<RouteScope, RoutePayload<unknown>>({
         }, buildMeta(ctx.scope)),
     }),
     normalizeError,
-    onCompleted: ({ scope, result }): void => {
+    // 审计落库必须等写入完成再返回，规避云函数冻结导致日志丢失
+    shouldAwaitCompletion: true,
+    onCompleted: async ({ scope, result, method, path }): Promise<void> => {
         if (scope.action === PAIRING_ACTION_SCOPE || scope.action === PLATFORM_INIT_SCOPE) {
             return
         }
-        const logger = scope.action.startsWith('device.auth') ? logDeviceRequest : logInfoRequest
-        logger({
+        const entry: RequestLogEntry = {
             requestId: scope.requestId,
             status: result.status,
             ok: result.payload.ok,
             durationMs: Date.now() - scope.startedAt,
             errorCode: result.payload.error?.code ?? null,
-        })
+            clientIp: scope.clientIp,
+            clientId: scope.clientId,
+            action: scope.action,
+            method,
+            path,
+            bodyBytes: scope.bodyBytes,
+        }
+        const logger = scope.action.startsWith('device.auth') ? logDeviceRequest : logInfoRequest
+        logger(entry)
+        await writeRequestLog(entry)
     },
 })
 

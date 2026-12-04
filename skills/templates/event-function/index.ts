@@ -108,13 +108,19 @@ export const main = createHttpFunction<TemplateScope, TemplatePayload>({
     createRequestId,
     dispatch,
     normalizeError,
-    onCompleted: ({ scope, result }): void => {
+    onCompleted: ({ scope, result, method, path }): void => {
         logRequest({
             requestId: scope.requestId,
             status: result.status,
             ok: result.payload.ok,
             durationMs: Date.now() - scope.startedAt,
             errorCode: result.payload.error?.code ?? null,
+            clientIp: scope.clientIp,
+            clientId: null,
+            action: '',
+            method,
+            path,
+            bodyBytes: scope.bodyBytes,
         })
     },
 })

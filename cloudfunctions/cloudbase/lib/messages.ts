@@ -13,5 +13,6 @@ export const ENDPOINT_MESSAGES = {
     methodDelete: '该端点只接受 DELETE',
     notFound: '路径不存在',
     missingBearer: '缺少或错误的会话凭据',
+    accessDenied: '来源地址不在允许范围内',
     internal: '设备鉴权服务异常',
 } as const

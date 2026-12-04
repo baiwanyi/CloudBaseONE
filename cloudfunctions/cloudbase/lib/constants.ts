@@ -19,6 +19,7 @@ export const CLOUDBASE_COLLECTIONS = {
     lockouts: 'cb_lockouts',
     circuits: 'cb_circuits',
     meta: 'cb_meta',
+    accessRules: 'cb_access_rules',
 } as const
 
 /** 注入共享设备鉴权域的集合名 */
@@ -29,3 +30,6 @@ export const META_DOC_ID = 'cloudbase-platform'
 
 /** 来源 IP 诊断结果文档标识：只记录 requestContext 的键名清单，不含任何取值 */
 export const META_IP_DIAGNOSTIC = 'ip-diagnostic'
+
+/** 来源准入配置单标识：白名单模式只放行命中规则的来源，黑名单模式只拒绝命中规则的来源 */
+export const ACCESS_CONTROL_CONFIG_ID = 'access-control-config'
