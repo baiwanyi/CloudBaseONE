@@ -20,6 +20,11 @@ export interface RouteScope extends RequestScopeBase {
     auth: AuthContext | null
 }
 
+/** 带单调时钟起点的作用域：响应组装据此计算耗时 */
+export interface TimedScope extends RequestScopeBase {
+    readonly startMono: number
+}
+
 /** 路由响应包络：错误码为本函数自定义字符串集合 */
 export type RoutePayload<TData> = Envelope<TData | null, string>
 
@@ -28,14 +33,14 @@ export function createRouteScope(seed: ScopeSeed, action: string): RouteScope {
     return { ...createBaseScope(seed), clientId: null, account: null, action, auth: null }
 }
 
-/** 组装 meta：本函数不重试、不刷新令牌，只报耗时 */
-export function buildMeta(scope: RequestScopeBase): EnvelopeMeta {
-    return { attempts: 0, durationMs: Date.now() - scope.startedAt }
+/** 组装 meta：耗时取单调时钟，不受系统时钟回拨影响 */
+export function buildMeta(scope: TimedScope): EnvelopeMeta {
+    return { attempts: 0, durationMs: performance.now() - scope.startMono }
 }
 
 /** 组装成功响应 */
 export function okResult<TData>(
-    scope: RequestScopeBase,
+    scope: TimedScope,
     action: string | null,
     data: TData,
 ): DispatchResult<RoutePayload<TData>> {
@@ -44,7 +49,7 @@ export function okResult<TData>(
 
 /** 组装显式失败响应：404/405/401 等业务判定分支 */
 export function failResult<TData>(
-    scope: RequestScopeBase,
+    scope: TimedScope,
     action: string | null,
     status: number,
     code: string,
@@ -65,11 +70,11 @@ export function failResult<TData>(
 /** 异常归一：鉴权与输入错误保留状态码，其余以调用方给出的文案归为 500 */
 export function normalizeRouteError<TData>(
     error: unknown,
-    scope: RequestScopeBase,
+    scope: TimedScope,
     action: string | null,
     internalMessage: string,
 ): NormalizedFailure<RoutePayload<TData>> {
-    if (error instanceof DeviceAuthError) {
+    if (DeviceAuthError.is(error)) {
         return {
             status: error.status,
             payload: failEnvelope<TData, string>(scope.requestId, action, {

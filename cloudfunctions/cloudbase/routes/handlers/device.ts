@@ -1,22 +1,23 @@
 /**
  * 设备管理端点：登出当前会话、列出本组设备、吊销指定设备。
- * 复用约定：会话校验、降级拦截与准入闸门由路由级守卫承担（见 routes/guards.ts），
- * 本模块只编排业务，响应由 lib/response 统一组装。
+ * 复用约定：会话校验、降级拦截与准入闸门由路由级守卫承担，本模块只编排业务；
+ * 响应由 lib/response 统一组装，鉴权结果经 middleware 的读取函数取得。
  * 关键约束：吊销目标必须属于当前设备组，按主键精确读取归属而不遍历设备列表；
  * 写操作（登出、吊销）在档案读取降级时由守卫统一拒绝，列表查询属只读可放行；
  * 列表游标为下一页起始偏移，路径参数已由路由器统一解码，设备 ID 不写入日志。
  */
+import type { CloudbaseScope } from '../../middleware'
 import { DeviceAuthError } from '../../../../packages/device-auth/src'
 import { type RouteContext } from '../../../../packages/runtime/src/core'
 import { type DispatchResult, parseLimitParam, parsePositiveIntParam } from '../../../../packages/runtime/src/middleware'
 import { disableClient, listDevices, readClient, revokeSession } from '../../lib/deviceAuth'
 import { ENDPOINT_MESSAGES } from '../../lib/messages'
-import { okResult, type RoutePayload, type RouteScope } from '../../lib/response'
-import { requireSessionAuth } from '../guards'
+import { okResult, type RoutePayload } from '../../lib/response'
+import { requireSessionAuth } from '../../middleware'
 
 /** 登出当前会话 */
 export async function handleLogout(
-    ctx: RouteContext<RouteScope>,
+    ctx: RouteContext<CloudbaseScope>,
 ): Promise<DispatchResult<RoutePayload<Record<string, unknown>>>> {
     const auth = requireSessionAuth(ctx.scope)
     await revokeSession(auth.session._id)
@@ -25,7 +26,7 @@ export async function handleLogout(
 
 /** 列出本组设备 */
 export async function handleDevices(
-    ctx: RouteContext<RouteScope>,
+    ctx: RouteContext<CloudbaseScope>,
 ): Promise<DispatchResult<RoutePayload<Record<string, unknown>>>> {
     const auth = requireSessionAuth(ctx.scope)
     const limit = parseLimitParam(ctx.request.query['limit'], 20, 100)
@@ -46,7 +47,7 @@ export async function handleDevices(
 
 /** 吊销当前设备组内指定设备 */
 export async function handleRevokeDevice(
-    ctx: RouteContext<RouteScope>,
+    ctx: RouteContext<CloudbaseScope>,
 ): Promise<DispatchResult<RoutePayload<Record<string, unknown>>>> {
     const auth = requireSessionAuth(ctx.scope)
     const targetId = ctx.params['rest'] ?? ''

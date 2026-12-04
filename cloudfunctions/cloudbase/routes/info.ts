@@ -1,17 +1,18 @@
 /**
  * 云开发信息处理：对外提供 GET /cloudbase/info，返回环境、套餐与资源点用量。
- * 复用约定：会话校验与设备准入闸门复用 routes/guards.ts 的同一守卫实例，
- * 业务数据来自 lib/usage.service.ts，响应由 lib/response 统一组装。
- * 关键约束：守卫顺序为来源准入 → 方法断言 → 会话校验——/info 与根路径共用本处理器，
- * 若把鉴权提到路由级守卫，两条路由的 405/401 判定顺序会不一致；未通过设备会话校验不得读取用量；
+ * 复用约定：会话校验与准入守卫复用 middleware 的同一份实例，业务数据来自 lib/usage.service，
+ * 响应由 lib/response 统一组装。
+ * 关键约束：守卫顺序为来源准入 → 方法断言 → 会话校验；/info 与根路径共用本处理器，
+ * 不把鉴权提到路由级守卫，避免两条路由的 405/401 判定顺序不一致；未通过会话校验不得读取用量；
  * 响应只含白名单 DTO，不回显令牌、密钥、环境原始响应或堆栈。
  */
-import { createAccessControlGuard, createInfoSessionGuard, requireSessionAuth } from './guards'
+import type { CloudbaseScope } from '../middleware'
 import { type RouteContext } from '../../../packages/runtime/src/core'
 import { assertMethodAllowed, type DispatchResult } from '../../../packages/runtime/src/middleware'
 import { getConfig } from '../lib/config'
-import { okResult, type RoutePayload, type RouteScope } from '../lib/response'
+import { okResult, type RoutePayload } from '../lib/response'
 import { CloudbaseInfoService, type CloudbaseInfoData } from '../lib/usage.service'
+import { createAccessControlGuard, createInfoSessionGuard, requireSessionAuth } from '../middleware'
 
 /** 对外动作名：日志、配额档位与包络统一使用斜杠形式 */
 const ACTION = 'cloudbase/info'
@@ -23,7 +24,7 @@ const accessControlGuard = createAccessControlGuard()
 
 /** 处理云开发信息查询：先判来源准入，再断言方法、校验会话，最后查询用量 */
 export async function handleInfo(
-    ctx: RouteContext<RouteScope>,
+    ctx: RouteContext<CloudbaseScope>,
 ): Promise<DispatchResult<RoutePayload<CloudbaseInfoData>>> {
     ctx.scope.action = ACTION
     await accessControlGuard(ctx.request, ctx.scope)

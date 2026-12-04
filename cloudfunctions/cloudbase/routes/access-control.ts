@@ -5,6 +5,7 @@
  * 关键约束：规则值必须经 normalizeRuleValue 规范化后才落库，非法值直接拒绝；
  * 本端点不接收令牌、不回显密钥与来源 IP 以外的任何客户端信息，写操作一律幂等。
  */
+import type { CloudbaseScope } from '../middleware'
 import { DeviceAuthError } from '../../../packages/device-auth/src'
 import { isRecord, type DispatchResult } from '../../../packages/runtime/src/middleware'
 import {
@@ -16,7 +17,7 @@ import {
     setAccessRule,
     type AccessMode,
 } from '../lib/accessControl'
-import { okResult, type RoutePayload, type RouteScope } from '../lib/response'
+import { okResult, type RoutePayload } from '../lib/response'
 import {
     ACCESS_CONTROL_CONFIG_ACTION,
     ACCESS_RULE_LIST_ACTION,
@@ -80,7 +81,7 @@ function readRuleValue(event: Record<string, unknown>): string {
 /** 分发来源准入管理动作，调用方已完成 API Key 凭据校验 */
 export async function handleAccessControlEvent(
     event: Record<string, unknown>,
-    scope: RouteScope,
+    scope: CloudbaseScope,
 ): Promise<DispatchResult<RoutePayload<unknown>>> {
     if (!isRecord(event)) {
         throw invalidInput('请求必须是对象')

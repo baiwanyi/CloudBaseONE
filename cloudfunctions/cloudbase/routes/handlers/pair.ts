@@ -1,21 +1,22 @@
 /**
  * 设备配对端点：用一次性配对码换取设备凭据。
- * 复用约定：方法白名单与来源 IP 由路由级守卫承担（见 routes/guards.ts），
+ * 复用约定：来源准入与方法白名单由路由级守卫承担，来源 IP 由全局管道解析，
  * 配对前置准入走 lib/ipGuard，配对能力来自 lib/deviceAuth，响应由 lib/response 统一组装。
  * 关键约束：配对码只显示一次；入口准入需要配对码摘要作为计数维度，故先解析请求体
  * （体积与 JSON 形状已在解析层限制）再限频；clientSecret 仅本次响应返回。
  */
+import type { CloudbaseScope } from '../../middleware'
 import { DeviceAuthError } from '../../../../packages/device-auth/src'
 import { type RouteContext } from '../../../../packages/runtime/src/core'
 import { digestPrefix, type DispatchResult, parseJsonObject, sha256Hex } from '../../../../packages/runtime/src/middleware'
 import { pairDevice } from '../../lib/deviceAuth'
 import { guardPairingAttempt } from '../../lib/ipGuard'
 import { ENDPOINT_MESSAGES } from '../../lib/messages'
-import { okResult, type RoutePayload, type RouteScope } from '../../lib/response'
+import { okResult, type RoutePayload } from '../../lib/response'
 
 /** 处理设备配对 */
 export async function handlePair(
-    ctx: RouteContext<RouteScope>,
+    ctx: RouteContext<CloudbaseScope>,
 ): Promise<DispatchResult<RoutePayload<Record<string, unknown>>>> {
     const body = parseJsonObject(ctx.request.rawBody)
     const pairingCode = body['pairingCode']

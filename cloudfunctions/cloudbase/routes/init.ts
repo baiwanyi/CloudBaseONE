@@ -6,13 +6,14 @@
  * 不依赖平台是否提供 TTL 索引。
  */
 import type { DispatchResult } from '../../../packages/runtime/src/middleware'
+import type { CloudbaseScope } from '../middleware'
 import { getConfig } from '../lib/config'
 import { CLOUDBASE_COLLECTIONS, META_DOC_ID } from '../lib/constants'
-import { okResult, type RoutePayload, type RouteScope } from '../lib/response'
+import { okResult, type RoutePayload } from '../lib/response'
 import { createStore, ensureCollections } from '../lib/store'
 
 /** 建齐集合、写入元数据并回收过期治理文档：重复调用只刷新更新时间 */
-export async function initializePlatform(scope: RouteScope): Promise<DispatchResult<RoutePayload<unknown>>> {
+export async function initializePlatform(scope: CloudbaseScope): Promise<DispatchResult<RoutePayload<unknown>>> {
     const config = getConfig()
     const collections = await ensureCollections(config)
     const store = createStore(config)

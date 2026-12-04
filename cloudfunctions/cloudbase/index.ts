@@ -1,16 +1,16 @@
 /**
- * 统一云函数入口：以单一函数承载设备鉴权、配对码签发与云开发信息三类能力。
- * 复用约定：入口分派交给 packages/runtime 的路由表，业务编排分散在 routes/ 与 lib/；
- * 网关路径补全由 lib/routePath 承担，响应包络与错误归一复用 lib/response。
+ * 统一云函数入口：以单一函数承载设备鉴权、配对码签发、平台初始化与云开发信息能力。
+ * 复用约定：事件归一、路由匹配、全局管道与统一出口由 runtime 编排；本文件只声明入口选项，
+ * 来源 IP 解析与耗时由 middleware 的管道写入作用域，路由级守卫由 middleware 提供。
  * 关键约束：网关可能剥掉 /cloudbase 前缀，必须在进入路由前补回；配对码签发与平台初始化
- * 只由服务端 API Key 凭据保护，HTTP 形态只接受 POST，Event 形态没有方法语义不参与方法判定；
- * 未知路径统一 404 且不写请求日志；所有分支的 requestId 必须取自请求作用域，不得另起新标识；
- * 2026-12-04 实测网关不注入 HSTS，故在本入口的 securityHeaders 中静态补齐。
+ * 只由服务端 API Key 凭据保护，HTTP 形态只接受 POST，Event 形态无方法语义不参与判定；
+ * 未知路径统一 404 且不写请求日志；所有分支的 requestId 必须取自请求作用域；
+ * 安全响应头直接沿用运行时默认基线，不在入口重复覆盖。
  */
 import { getConfig } from './lib/config'
 import { ENDPOINT_MESSAGES } from './lib/messages'
 import { writeRequestLog } from './lib/request-log.service'
-import { buildMeta, createRouteScope, failResult, normalizeRouteError, type RoutePayload, type RouteScope } from './lib/response'
+import { buildMeta, failResult, normalizeRouteError, type RoutePayload } from './lib/response'
 import {
     ACCESS_CONTROL_CONFIG_ACTION,
     ACCESS_RULE_LIST_ACTION,
@@ -24,13 +24,14 @@ import {
     readHttpPath,
     withPath,
 } from './lib/routePath'
+import { createAccessControlGuard, createCloudbaseScope, resolveScopeClientIp, type CloudbaseScope } from './middleware'
 import { handleAccessControlEvent } from './routes/access-control'
 import { deviceRoutes } from './routes/auth'
 import { handleInfo } from './routes/info'
 import { initializePlatform } from './routes/init'
 import { issuePairingCodeEvent } from './routes/pairing'
 import { defineFunction, type RouteContext, type RouteDefinition } from '../../packages/runtime/src/core'
-import { assertMethodAllowed, type DispatchResult, DEFAULT_SECURITY_HEADERS, type HttpResponse, createRequestId, isRecord } from '../../packages/runtime/src/middleware'
+import { assertMethodAllowed, createRequestId, type DispatchResult, type HttpResponse, isRecord, sanitizeText } from '../../packages/runtime/src/middleware'
 import { failEnvelope } from '../../packages/runtime/src/shared/envelope'
 import { createEnvelopeNormalizer, type NormalizedFailure } from '../../packages/runtime/src/shared/error-normalizer'
 import { createConsoleRequestLogger, type RequestLogEntry } from '../../packages/runtime/src/shared/request-log'
@@ -65,11 +66,17 @@ function isAccessControlAction(action: string): action is AccessControlAction {
 const logDeviceRequest = createConsoleRequestLogger('device-auth')
 const logInfoRequest = createConsoleRequestLogger('cloudbase-info')
 
-/** 未识别异常的兜底文案：按动作域区分，保持迁移前的对外表现 */
+/** 来源准入守卫实例：凭据端点与信息端点共用同一判定口径 */
+const credentialAccessGuard = createAccessControlGuard()
+
+/** 未识别异常的兜底文案：按动作域区分，未识别动作使用中性文案 */
 function internalMessageOf(action: string): string {
     if (action.startsWith('device.auth')) return ENDPOINT_MESSAGES.internal
     if (action === PLATFORM_INIT_SCOPE) return '平台初始化失败'
-    return '云开发信息查询失败'
+    if (action === PAIRING_ACTION_SCOPE) return '配对码签发失败'
+    if (action.startsWith('cloudbase/')) return '云开发管理操作失败'
+    if (action === 'cloudbase/info' || action === 'cloudbase/router') return '云开发信息查询失败'
+    return '请求处理失败'
 }
 
 /** 判定 HTTP 形态调用：Event 形态没有 httpMethod，方法白名单只对 HTTP 生效 */
@@ -78,23 +85,24 @@ function isHttpInvocation(event: unknown): boolean {
 }
 
 /** 根路径处理器：识别带凭据的签发/初始化动作，其余交给云开发信息 */
-async function handleRoot(ctx: RouteContext<RouteScope>): Promise<DispatchResult<RoutePayload<unknown>>> {
+async function handleRoot(ctx: RouteContext<CloudbaseScope>): Promise<DispatchResult<RoutePayload<unknown>>> {
     const credentialAction = readCredentialAction(ctx.request.event)
     const action = credentialAction?.['action']
     if (credentialAction === null || typeof action !== 'string' || !CREDENTIAL_ACTIONS.includes(action as typeof CREDENTIAL_ACTIONS[number])) {
         return handleInfo(ctx)
+    }
+    // 方法校验先于动作赋值：405 时 action 保留初值，与设备路由守卫口径一致
+    await credentialAccessGuard(ctx.request, ctx.scope)
+    if (isHttpInvocation(ctx.request.event)) {
+        assertMethodAllowed(ctx.request.method, ['POST'])
     }
     ctx.scope.action = action === PLATFORM_INIT_ACTION
         ? PLATFORM_INIT_SCOPE
         : action === PAIRING_ACTION
             ? PAIRING_ACTION_SCOPE
             : `cloudbase/${action}`
-    // 凭据动作都是写操作或管理查询：HTTP 形态只接受 POST；Event 形态无方法语义，不参与判定
-    if (isHttpInvocation(ctx.request.event)) {
-        assertMethodAllowed(ctx.request.method, ['POST'])
-    }
     if (!isPairingCredentialValid(credentialAction['credential'], getConfig().apiKey)) {
-        return failResult<unknown>(ctx.scope, null, 401, 'AUTH_INVALID', '配对码签发凭据无效')
+        return failResult<unknown>(ctx.scope, null, 401, 'AUTH_INVALID', '服务端凭据无效')
     }
     if (action === PLATFORM_INIT_ACTION) {
         return initializePlatform(ctx.scope)
@@ -102,12 +110,12 @@ async function handleRoot(ctx: RouteContext<RouteScope>): Promise<DispatchResult
     if (isAccessControlAction(action)) {
         return handleAccessControlEvent(credentialAction, ctx.scope)
     }
-    const envelope = await issuePairingCodeEvent(credentialAction, ctx.scope.requestId)
+    const envelope = await issuePairingCodeEvent(credentialAction, ctx.scope)
     return { status: envelope.ok ? 200 : 500, payload: envelope }
 }
 
 /** 路由汇总：设备鉴权（6 条）+ 云开发信息 + 根路径（配对码兼容） */
-const routes: readonly RouteDefinition<RouteScope, RoutePayload<unknown>>[] = [
+const routes: readonly RouteDefinition<CloudbaseScope, RoutePayload<unknown>>[] = [
     ...deviceRoutes,
     {
         method: '*',
@@ -122,23 +130,19 @@ const routes: readonly RouteDefinition<RouteScope, RoutePayload<unknown>>[] = [
 ]
 
 /** 错误归一：识别业务异常，其余按动作域给出统一文案 */
-const normalizeError = createEnvelopeNormalizer<RoutePayload<unknown>, RouteScope>({
+const normalizeError = createEnvelopeNormalizer<RoutePayload<unknown>, CloudbaseScope>({
     mapError: (error, scope): NormalizedFailure<RoutePayload<unknown>> =>
         normalizeRouteError<unknown>(error, scope, scope.action, internalMessageOf(scope.action)),
     fallback: (error, scope): NormalizedFailure<RoutePayload<unknown>> =>
         failResult<unknown>(scope, scope.action, 500, 'INTERNAL_ERROR', internalMessageOf(scope.action)),
 })
 
-/** 路径补全后的路由入口 */
-const routerMain = defineFunction<RouteScope, RoutePayload<unknown>>({
+/** 管道 + 路由入口 */
+const routerMain = defineFunction<CloudbaseScope, RoutePayload<unknown>>({
     pathPrefix: API_PREFIX,
-    createScope: (seed): RouteScope => createRouteScope(seed, 'cloudbase/router'),
+    createScope: createCloudbaseScope,
     createRequestId,
-    // 实测网关不注入 HSTS：在默认 6 项安全头之上静态补齐，避免全部响应缺失该头
-    securityHeaders: {
-        ...DEFAULT_SECURITY_HEADERS,
-        'Strict-Transport-Security': 'max-age=31536000',
-    },
+    middlewares: [resolveScopeClientIp],
     routes,
     onMiss: (ctx): DispatchResult<RoutePayload<unknown>> => ({
         status: 404,
@@ -160,13 +164,13 @@ const routerMain = defineFunction<RouteScope, RoutePayload<unknown>>({
             requestId: scope.requestId,
             status: result.status,
             ok: result.payload.ok,
-            durationMs: Date.now() - scope.startedAt,
+            durationMs: performance.now() - scope.startMono,
             errorCode: result.payload.error?.code ?? null,
             clientIp: scope.clientIp,
             clientId: scope.clientId,
             action: scope.action,
             method,
-            path,
+            path: sanitizeText(path, 200),
             bodyBytes: scope.bodyBytes,
         }
         const logger = scope.action.startsWith('device.auth') ? logDeviceRequest : logInfoRequest
