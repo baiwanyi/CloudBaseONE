@@ -11,7 +11,6 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs, readFlag } from './lib/args.mjs'
 import { createContext, emit, logError } from './lib/context.mjs'
 import { CliError, EXIT } from './lib/errors.mjs'
-import { cleanup } from './commands/cleanup.mjs'
 import { dev, invoke } from './commands/dev.mjs'
 import { build, check, deploy, verify } from './commands/pipeline.mjs'
 import { env, functionCommand, template } from './commands/resources.mjs'
@@ -35,8 +34,6 @@ const HELP = `cbf <命令> [选项]
   env list                     环境变量清单（只显示是否已填写）
   function list                函数清单（add / remove 已停用：源码由框架仓库维护）
   template <子命令>            转发模板注册表（list / show / scaffold / validate）
-  cleanup functions --yes     一次性删除云端全部云函数及其关联路由（危险操作，不带 --yes 只预览）
-  cleanup collections --yes   一次性删除云端全部 NoSQL 集合（危险操作，不带 --yes 只预览）
 
 全局选项
   --json       结构化输出（stdout 只输出一个对象）
@@ -72,7 +69,6 @@ const COMMANDS = {
     env: { ...env, usage: 'env list' },
     function: { ...functionCommand, usage: 'function list（add / remove 已停用：源码由框架仓库维护）' },
     template: { ...template, usage: 'template <list|show|scaffold|validate>' },
-    cleanup: { ...cleanup, usage: 'cleanup <functions|collections> [--yes]' },
 }
 
 /**

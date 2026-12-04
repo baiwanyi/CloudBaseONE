@@ -151,7 +151,6 @@ pnpm run cbf deploy --dry-run     # 仅预览，不构建不上传
 
 - 唯一配置来源：`.env`（不入库），键清单见 [`.env.example`](.env.example)。
 - 构建期展开 `.env` 注入产物；不提供任何 `--token` / `--apikey` 命令行参数，凭据只从环境变量读取。
-- `cleanup` 命令的环境 ID 只取 `CLOUDBASE_ENV_ID` 或 `--env-id`，刻意不读 `.env`。
 - `smoke --device` 需要 `CLOUDBASE_APIKEY` 与 `CLOUDBASE_GATEWAY_BASE`。
 - `.env` 注入黑名单：`NODE_OPTIONS`、`NODE_PATH`、`PATH`、`CBF_ROOT`。
 

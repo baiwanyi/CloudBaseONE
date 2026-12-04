@@ -9,7 +9,7 @@
 |---|---|---|
 | 内联 | `build` / `verify` / `check` | 直接调用 `scripts/` 导出的函数，少一层进程；`--json` 下进度转 stderr、明细进 `data` |
 | 转发 | `deploy` | 调用 `scripts/deploy/deploy-functions.mjs`，需 tcb 登录态 |
-| 自研 | `dev` / `invoke` / `smoke` / `sync` / `types` / `env` / `function` / `template` / `cleanup` | 位于 `src/commands/`；`cleanup` 的 tcb 协议与清理流程分别收敛到 `src/lib/tcb-cli.mjs` 与 `src/lib/cleanup-runner.mjs` |
+| 自研 | `dev` / `invoke` / `smoke` / `sync` / `types` / `env` / `function` / `template` | 位于 `src/commands/` |
 
 ## 命令
 
@@ -55,27 +55,17 @@
 | `function` | `list` | 列出包内函数与结构性标记。`add` / `remove` 已停用并返回 `E_USAGE`：源码由框架仓库维护，新增请在仓库端用 `cbf template scaffold` |
 | `template` | `list \| show \| scaffold \| validate` | 转发 `scripts/template/template.mjs` |
 
-### 云端清理（破坏性）
-
-| 命令 | 参数 | 说明 |
-|---|---|---|
-| `cleanup functions` | `[--yes]` | 一次性删除云端**全部云函数及其关联网关路由**；按 `UpstreamResourceName` 精确匹配路由，先删路由再删函数；不带 `--yes` 只列出函数与路由 |
-| `cleanup collections` | `[--yes]` | 一次性删除云端**全部 NoSQL 集合**；不带 `--yes` 只列出集合。需登录账号具备 `RunCommands` 权限，否则以 `E_CLOUD` 报错 |
-
-> `cleanup` 是不可逆的破坏性命令：必须显式传 `--yes` 才执行，`--dry-run` 永远只预览；
-> 逐项删除、任一项失败即中止。环境 ID 只取 `CLOUDBASE_ENV_ID` 或 `--env-id`，不自动读取 `.env`。
-
 ## 全局选项
 
 | 选项 | 说明 |
 |---|---|
 | `--json` | stdout 只输出一个结果对象 `{ command, ok, exitCode, data?, error? }`；诊断走 stderr |
-| `--dry-run` | 只预演不执行。`deploy` 跳过构建与上传；`cleanup` 强制预览（即使带 `--yes`） |
+| `--dry-run` | 只预演不执行；`deploy` 跳过构建与上传 |
 | `--verbose` | 输出更详细日志 |
 | `-h, --help` | 无命令时打印全局帮助；跟在命令后只打印该命令用法，不执行 |
 | `-v, --version` | 打印包版本号（读取 `packages/cli/package.json`） |
 
-布尔选项（含 `--yes`、`--device`、`--watch`、`--report` 等）不消耗下一个 token，
+布尔选项（含 `--device`、`--watch`、`--report` 等）不消耗下一个 token，
 因此 `cbf --json function list` 这类全局选项前置写法与 `cbf function list --json` 等价。
 
 ## 退出码
@@ -98,8 +88,7 @@
 
 ## 约定
 
-- **环境配置**：`build` / `dev` / `invoke` / `smoke` / `env` 从 `.env` 或进程环境读取配置；
-  `cleanup` 例外——环境 ID 只取 `CLOUDBASE_ENV_ID` 或 `--env-id`，防止误连未预期的环境。
+- **环境配置**：`build` / `dev` / `invoke` / `smoke` / `env` 从 `.env` 或进程环境读取配置。
 - **不接收令牌类参数**：无 `--token` / `--secret` / `--apikey` 等凭据参数；API Key 只从环境读取。
 - **不打印取值**：`env list` 只输出键名与是否填写；`smoke --device` 只输出状态码与错误码。
 - **未实现的能力显式拒绝**：不支持的参数返回 `E_USAGE` 并说明原因，不静默忽略。
@@ -118,17 +107,14 @@ packages/cli/
     ├── lib/
     │   ├── args.mjs                    # parseArgs / readFlag / readValue，布尔标志白名单
     │   ├── bundle.mjs                  # esbuild 打包并加载 TS 入口，产物路径约束在项目根内
-    │   ├── cleanup-runner.mjs          # 预览/确认/逐项删除/失败中止的通用清理流程
     │   ├── context.mjs                 # 项目根、全局开关、log / logError / emit
     │   ├── device-flow.mjs             # 线上设备链路 9 步探测（只依赖 node:crypto 与 fetch）
     │   ├── env-inject.mjs              # .env 注入进程环境
     │   ├── errors.mjs                  # EXIT 表与 CliError
     │   ├── exec.mjs                    # spawnSync 封装，JSON 模式捕获 stdout/stderr
     │   ├── functions.mjs               # cloudfunctions/ 目录与函数名枚举（白名单来源）
-    │   ├── size-report.mjs             # 体积基线读写与对比报告
-    │   └── tcb-cli.mjs                 # tcb 定位、数组传参、JSON 解析与错误提取
+    │   └── size-report.mjs             # 体积基线读写与对比报告
     └── commands/
-        ├── cleanup.mjs                 # cleanup functions / collections
         ├── dev.mjs                     # dev / invoke 的参数校验、启动与命令分派
         ├── dev-handlers.mjs            # 路由加载、请求处理与热重载装配（依赖注入）
         ├── pipeline.mjs                # build / verify / check / deploy

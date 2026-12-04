@@ -4,7 +4,6 @@
  * env list 的 JSON 只允许出现键名与是否填写，不得携带取值。
  */
 import { spawnSync } from 'node:child_process'
-import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
@@ -35,39 +34,6 @@ describe('cbf 命令入口', () => {
         expect(result.status).toBe(0)
         const payload: unknown = JSON.parse(result.stdout)
         expect(payload).toMatchObject({ command: 'function list', ok: true, exitCode: 0 })
-    })
-
-    it('cleanup 未知子命令以 E_USAGE 拒绝', () => {
-        const result = runCli(['cleanup', 'everything'])
-        expect(result.status).toBe(2)
-        expect(result.stderr).toContain('E_USAGE')
-    })
-
-    it('--help 列出 cleanup 命令', () => {
-        const result = runCli(['--help'])
-        expect(result.status).toBe(0)
-        expect(result.stdout).toContain('cleanup functions --yes')
-        expect(result.stdout).toContain('cleanup collections --yes')
-    })
-
-    it('cleanup 按 UpstreamResourceName 精确匹配关联路由', async () => {
-        const require = createRequire(import.meta.url)
-        const { routesForFunction } = require('../../packages/cli/src/commands/cleanup.mjs') as {
-            routesForFunction: (payload: unknown, name: string) => Array<{ domain: string; path: string }>
-        }
-        const payload = {
-            data: {
-                Domains: [{
-                    Domain: '*',
-                    Routes: [
-                        { Path: '/cloudbase', UpstreamResourceName: 'cloudbase' },
-                        { Path: '/health', UpstreamResourceName: 'health' },
-                    ],
-                }],
-            },
-        }
-        expect(routesForFunction(payload, 'cloudbase')).toEqual([{ domain: '*', path: '/cloudbase' }])
-        expect(routesForFunction(payload, 'missing')).toEqual([])
     })
 
     it('未知命令以 2 退出并输出 E_USAGE', () => {
