@@ -47,7 +47,7 @@ function readJson(filePath) {
 
 /** 在隔离临时目录中加载 index.js，验证它导出 main */
 function probeLoadable(deployDirectory) {
-    const tempDirectory = mkdtempSync(path.join(tmpdir(), 'zhai-fn-probe-'))
+    const tempDirectory = mkdtempSync(path.join(tmpdir(), 'cbf-fn-probe-'))
     try {
         cpSync(deployDirectory, tempDirectory, { recursive: true, dereference: true })
         const probe = "const m = require('./index.js'); if (typeof m.main !== 'function') { console.error('main 不是函数'); process.exit(3) } console.log('exports=' + Object.keys(m).join(','))"

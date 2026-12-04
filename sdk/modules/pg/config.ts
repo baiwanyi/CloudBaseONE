@@ -20,7 +20,7 @@ export const PG_DEFAULT_CONFIG = {
     connectionTimeoutMs: 10000,
     statementTimeoutMs: 15000,
     queryTimeoutMs: 20000,
-    applicationName: 'zhai-pg-sdk',
+    applicationName: 'cloudbase-pg-sdk',
     allowExitOnIdle: true,
     keepAlive: true,
     transactionRetries: 0,

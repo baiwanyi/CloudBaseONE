@@ -124,7 +124,7 @@ interface PgConfig {
 | `connectionTimeoutMs` | `10000` | 建连超时，超时归一为 `PG_POOL_EXHAUSTED` |
 | `statementTimeoutMs` | `15000` | 服务端语句超时（`statement_timeout`），超时 SQLSTATE `57014` |
 | `queryTimeoutMs` | `20000` | 客户端查询超时（`query_timeout`） |
-| `applicationName` | `zhai-pg-sdk` | 出现在 `pg_stat_activity`，便于定位来源 |
+| `applicationName` | `cloudbase-pg-sdk` | 出现在 `pg_stat_activity`，便于定位来源 |
 | `searchPath` | 无 | 仅允许字母数字下划线与逗号；以 `-c search_path=` 传给连接 |
 | `allowExitOnIdle` | `true` | 池空闲时不阻止进程退出（云函数必需） |
 | `keepAlive` | `true` | TCP keepAlive |

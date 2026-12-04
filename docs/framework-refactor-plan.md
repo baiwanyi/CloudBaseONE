@@ -64,7 +64,7 @@
 | 2 | 新增函数必改 2 处框架外文件，脚手架另有改写耦合 | 必改：`scripts/build/build-functions.mjs:74-90` `functionEnvAllowList`、`tsconfig.json` include；耦合：`scripts/template/template.mjs:159-216` 需按目录深度重写相对 import | "只专注 cloudfunctions/" 无法成立 |
 | 3 | 三份同构 `server.ts` + 两套响应工具 | `wechat/server.ts:8-11` ≡ `health/server.ts:7-10` ≡ `cloudbase/server.ts:8-11`；`health/lib/response.ts:28` 与 `cloudbase/lib/response.ts:29` | 重复样板 |
 | 4 | 入口内残留适配与日志组装 | `wechat/index.ts:71-85` 手填 11 字段作用域、`:88-90` `dispatchRequest` 摊平、`:127-149` 手写 18 字段日志对象 | 每个函数都要重抄一遍 |
-| 5 | 宿主耦合 | `scripts/build/prepare-env.mjs:22-38,127-135` 解析 VSCode `settings.json` 的 `zhai.cloudbase.envId` | 换项目即失效 |
+| 5 | 宿主耦合 | `scripts/build/prepare-env.mjs:22-38,127-135` 解析 VSCode `settings.json` 的 `cloudbase.envId` | 换项目即失效 |
 | 6 | 业务下沉共享层 | `middleware/device/constants.ts:9-13` 硬编码 `wx_*` 表名、`:17` 默认动作 `cloudbase.*`；`shared/config-probe.ts:57-69` 认 `CLOUDBASE_MASTER_KEY`；`shared/action-manifest.ts:8` 写死 57 | 框架带业务味 |
 | 7 | 运行时参数硬编码 | `scripts/build/build-functions.mjs:50-67`（timeout 60 / memory 1024 / Nodejs24.11）；`middleware/http/server.ts:13,16,126`（8 MiB / 9000 / 30s） | 消费方无法按函数覆写 |
 | 8 | 身份信息入库 | `cloudbaserc.json:2` envId、`:4` region | 泄露 + 换环境需改代码 |
@@ -140,7 +140,7 @@
 ### 5.1 包结构
 
 ```
-cloudbase-framework/                 # 独立仓库（可先在 zhai-press 内做 monorepo）
+cloudbase-framework/                 # 独立仓库（可先在 宿主项目 内做 monorepo）
 ├── packages/
 │   ├── runtime/                     # @cbf/runtime —— 零第三方运行时依赖
 │   │   ├── src/core/                #   defineFunction / createApp / 洋葱中间件 / 生命周期
@@ -366,11 +366,11 @@ export default defineFunctionConfig({
 
 ## 11. 决策点与建议
 
-### 决策 1：框架落地形态 → 先在 zhai-press 内做 monorepo，目录按"未来独立仓库"排列
+### 决策 1：框架落地形态 → 先在 宿主项目 内做 monorepo，目录按"未来独立仓库"排列
 
 - **建议**：阶段 A 把 `cloudbase/` 改为自包含 monorepo（`packages/{runtime,cli,testing}` + `cloudfunctions/`），内部 `workspace:*`；阶段 B 整体 `git mv` 成独立仓库，消费方改 `link:`。
 - **理由**：抽独立仓库后最高频动作是"改框架一行 → commit → push → 重新 install"，一天几十次；`cloudbase/` 本就不在根 workspace（`README.md:6`），嵌套 monorepo 零成本。
-- **代价**：框架代码仍在 zhai-press 提交历史内。
+- **代价**：框架代码仍在 宿主项目 提交历史内。
 - **翻盘条件**：出现第二个消费方并行开发时立即执行阶段 B。
 - **否决**：不用 git submodule（Windows + pnpm 下 node_modules 链接易失效）。
 
@@ -580,7 +580,7 @@ CloudBase 云函数以 `$LATEST` + 不可变版本 + 别名管理流量，`tcb f
 | `middleware/http/server.ts` + 三份 `server.ts` + 三份 `scf_bootstrap` | `tcb-ff` POC 通过则删除；否则收进 `cli` 的 dev/deploy 生成器 |
 | `shared/config-probe.ts:57-69` 的 `CLOUDBASE_MASTER_KEY*` 判断 | 拆为通用 `probe({ required, optional })` + 业务声明 |
 | `shared/action-manifest.ts`（写死 57） | 移入业务包，由业务构建期生成 |
-| `middleware/device/*`（`constants.ts:9-13` 表名、`:17` 默认动作、`messages.ts` 文案） | 迁入业务包 `@zhai/wechat-auth`（zhai-press 侧，不随框架发布），表名/文案/动作全部改为注入 |
+| `middleware/device/*`（`constants.ts:9-13` 表名、`:17` 默认动作、`messages.ts` 文案） | 迁入业务包 `@host/wechat-auth`（宿主项目 侧，不随框架发布），表名/文案/动作全部改为注入 |
 | `cloudfunctions/cloudbase/lib/config.ts:22-34` 硬编码微信动作前缀 | 同上迁出 |
 | `sdk/` 未接线模块（`auth` / `storage` / `pg` / `ai` / `model` / `cloudrun` / `functions`） | 见决策 5：保留 `core` + `modules/database`，其余删除 |
 | `health/lib/response.ts:28` 与 `cloudbase/lib/response.ts:29` 重复工具 | 统一到 `@cbf/runtime` 的包络构造器 |
@@ -603,7 +603,7 @@ CloudBase 云函数以 `$LATEST` + 不可变版本 + 别名管理流量，`tcb f
 - [ ] 版本发布与回退演练成功（publish → canary 10% → 100% → rollback）
 - [ ] 本地/云端容器同源，或 POC 降级决策已写入 ADR
 
-迁移（zhai-press）：
+迁移（宿主项目）：
 
 - [ ] 三个函数行为零差异（golden 快照全绿）
 - [ ] 共享层无微信业务符号
@@ -621,7 +621,7 @@ CloudBase 云函数以 `$LATEST` + 不可变版本 + 别名管理流量，`tcb f
 | `tcb-ff` 随包上传后的体积与冷启动影响 | 打包后实测 gzip 与 P95 | 阶段 2 |
 | 现有 `dist` 产物体积/冷启动基线 | 阶段 0 实测 | 阶段 0 |
 | `pgdoc` 分布式限流 CAS 的真实延迟与失败率 | 集成环境压测 | 阶段 4（仅 L5 需要） |
-| `.env` 单来源后 VSCode 扩展侧如何写入 envId | 与插件侧设置项对齐（当前 `zhai.cloudbase.envId`） | 阶段 3 |
+| `.env` 单来源后 VSCode 扩展侧如何写入 envId | 与插件侧设置项对齐（当前 `cloudbase.envId`） | 阶段 3 |
 | 云开发环境（非 SCF 直连）是否同样支持 `fn publish` / `config-route` | 在 test 环境手工执行一次 | 阶段 3 |
 | `sdk/` 未接线模块是否随框架发布 | 见决策 5 | 阶段 1 |
 

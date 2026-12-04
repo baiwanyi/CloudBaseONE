@@ -51,7 +51,7 @@ export interface PgConfig {
     statementTimeoutMs?: number
     /** 客户端查询超时毫秒数，默认 20000 */
     queryTimeoutMs?: number
-    /** 应用名，出现在 pg_stat_activity，默认 zhai-pg-sdk */
+    /** 应用名，出现在 pg_stat_activity，默认 cloudbase-pg-sdk */
     applicationName?: string
     /** 连接建立后的 search_path，仅允许字母数字下划线与逗号 */
     searchPath?: string

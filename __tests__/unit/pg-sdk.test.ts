@@ -50,7 +50,7 @@ afterEach(async () => {
 
 describe('配置默认值与校验', () => {
     it('未提供的字段取 PG_DEFAULT_CONFIG 基线值', () => {
-        const config = resolvePgConfig({ host: 'db.example.com', user: 'app', database: 'zhai' })
+        const config = resolvePgConfig({ host: 'db.example.com', user: 'app', database: 'appdb' })
 
         expect(config.port).toBe(5432)
         expect(config.max).toBe(PG_DEFAULT_CONFIG.max)
@@ -73,28 +73,28 @@ describe('配置默认值与校验', () => {
     })
 
     it('仅提供连接串即可通过校验，快照标记来源为 connectionString', () => {
-        const config = resolvePgConfig({ connectionString: 'postgres://app:secret@db:5432/zhai' })
+        const config = resolvePgConfig({ connectionString: 'postgres://app:secret@db:5432/appdb' })
 
-        expect(config.connectionString).toBe('postgres://app:secret@db:5432/zhai')
+        expect(config.connectionString).toBe('postgres://app:secret@db:5432/appdb')
         expect(config.max).toBe(PG_DEFAULT_CONFIG.max)
     })
 
     it('min 大于 max 时抛 PG_CONFIG_INVALID', () => {
-        const error = capturePgError(() => resolvePgConfig({ host: 'db', user: 'app', database: 'zhai', min: 5, max: 2 }))
+        const error = capturePgError(() => resolvePgConfig({ host: 'db', user: 'app', database: 'appdb', min: 5, max: 2 }))
 
         expect(error.code).toBe('PG_CONFIG_INVALID')
     })
 
     it('端口越界与重试次数越界均被拒绝', () => {
-        const portError = capturePgError(() => resolvePgConfig({ host: 'db', user: 'app', database: 'zhai', port: 70000 }))
-        const retryError = capturePgError(() => resolvePgConfig({ host: 'db', user: 'app', database: 'zhai', transactionRetries: 9 }))
+        const portError = capturePgError(() => resolvePgConfig({ host: 'db', user: 'app', database: 'appdb', port: 70000 }))
+        const retryError = capturePgError(() => resolvePgConfig({ host: 'db', user: 'app', database: 'appdb', transactionRetries: 9 }))
 
         expect(portError.code).toBe('PG_CONFIG_INVALID')
         expect(retryError.code).toBe('PG_CONFIG_INVALID')
     })
 
     it('searchPath 含引号或分号时被拒绝', () => {
-        const error = capturePgError(() => resolvePgConfig({ host: 'db', user: 'app', database: 'zhai', searchPath: 'public; DROP TABLE users' }))
+        const error = capturePgError(() => resolvePgConfig({ host: 'db', user: 'app', database: 'appdb', searchPath: 'public; DROP TABLE users' }))
 
         expect(error.code).toBe('PG_CONFIG_INVALID')
     })
@@ -103,7 +103,7 @@ describe('配置默认值与校验', () => {
         const poolConfig = toPoolConfig(resolvePgConfig({
             host: 'db.example.com',
             user: 'app',
-            database: 'zhai',
+            database: 'appdb',
             max: 6,
             statementTimeoutMs: 4000,
             queryTimeoutMs: 5000,
@@ -240,7 +240,7 @@ describe('实例生命周期', () => {
         const sdk = PgSdk.create({
             host: '127.0.0.1',
             user: 'app',
-            database: 'zhai',
+            database: 'appdb',
             password: 'super-secret',
             ssl: { rejectUnauthorized: true },
         })
@@ -252,7 +252,7 @@ describe('实例生命周期', () => {
     })
 
     it('close 之后实例不可复用，查询抛 PG_CLIENT_CLOSED', async () => {
-        const sdk = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'zhai' })
+        const sdk = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'appdb' })
         await sdk.close()
 
         const error = await capturePgErrorAsync(() => sdk.query('SELECT 1'))
@@ -261,15 +261,15 @@ describe('实例生命周期', () => {
     })
 
     it('close 幂等，重复调用不抛错', async () => {
-        const sdk = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'zhai' })
+        const sdk = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'appdb' })
 
         await sdk.close()
         await expect(sdk.close()).resolves.toBeUndefined()
     })
 
     it('同配置实例共享连接池租约，close 后池状态归零', async () => {
-        const first = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'zhai' })
-        const second = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'zhai' })
+        const first = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'appdb' })
+        const second = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'appdb' })
 
         expect(first.poolStats.refCount).toBe(2)
 
@@ -283,7 +283,7 @@ describe('实例生命周期', () => {
 
 describe('事务选项与池指纹', () => {
     it('隔离级别非法时在取得连接前拒绝', async () => {
-        const sdk = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'zhai' })
+        const sdk = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'appdb' })
         const error = await capturePgErrorAsync(() => sdk.transaction(
             async () => 1,
             { isolationLevel: 'serializable; DROP TABLE users; --' as never },
@@ -294,7 +294,7 @@ describe('事务选项与池指纹', () => {
     })
 
     it('重试次数为 NaN 时拒绝而非无限重试', async () => {
-        const sdk = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'zhai' })
+        const sdk = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'appdb' })
         const error = await capturePgErrorAsync(() => sdk.transaction(async () => 1, { retries: Number.NaN }))
 
         expect(error.code).toBe('PG_CONFIG_INVALID')
@@ -303,14 +303,14 @@ describe('事务选项与池指纹', () => {
 
     it('池指纹区分证书校验开关与连接参数', () => {
         const base = resolvePgConfig({
-            host: 'db.example.com', user: 'app', database: 'zhai', ssl: true,
+            host: 'db.example.com', user: 'app', database: 'appdb', ssl: true,
         })
         const noVerify = resolvePgConfig({
-            host: 'db.example.com', user: 'app', database: 'zhai',
+            host: 'db.example.com', user: 'app', database: 'appdb',
             ssl: { rejectUnauthorized: false }, isProduction: false,
         })
         const tuned = resolvePgConfig({
-            host: 'db.example.com', user: 'app', database: 'zhai', ssl: true, keepAlive: false,
+            host: 'db.example.com', user: 'app', database: 'appdb', ssl: true, keepAlive: false,
         })
 
         expect(buildPoolKey(base)).not.toBe(buildPoolKey(noVerify))
@@ -319,7 +319,7 @@ describe('事务选项与池指纹', () => {
 
     it('生产环境拒绝关闭证书校验', () => {
         const error = capturePgError(() => resolvePgConfig({
-            host: 'db.example.com', user: 'app', database: 'zhai',
+            host: 'db.example.com', user: 'app', database: 'appdb',
             ssl: { rejectUnauthorized: false }, isProduction: true,
         }))
 
@@ -327,7 +327,7 @@ describe('事务选项与池指纹', () => {
     })
 
     it('生产模式错误对象不携带原始 cause', async () => {
-        const sdk = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'zhai', isProduction: true, ssl: true })
+        const sdk = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'appdb', isProduction: true, ssl: true })
         const error = PgSdkError.from({ code: '42601', message: 'syntax error near secret SQL' }, { isProduction: true })
 
         expect(error.cause).toBeUndefined()
@@ -336,7 +336,7 @@ describe('事务选项与池指纹', () => {
     })
 
     it('生产环境拒绝未启用 TLS 与 ssl:false', () => {
-        const base = { host: 'db.example.com', user: 'app', database: 'zhai', isProduction: true }
+        const base = { host: 'db.example.com', user: 'app', database: 'appdb', isProduction: true }
 
         expect(capturePgError(() => resolvePgConfig(base)).code).toBe('PG_CONFIG_INVALID')
         expect(capturePgError(() => resolvePgConfig({ ...base, ssl: false })).code).toBe('PG_CONFIG_INVALID')
@@ -344,14 +344,14 @@ describe('事务选项与池指纹', () => {
 
     it('searchPath 中的换行被拒绝', () => {
         const error = capturePgError(() => resolvePgConfig({
-            host: 'db.example.com', user: 'app', database: 'zhai', searchPath: 'a\n,b',
+            host: 'db.example.com', user: 'app', database: 'appdb', searchPath: 'a\n,b',
         }))
 
         expect(error.code).toBe('PG_CONFIG_INVALID')
     })
 
     it('deferrable 与超限重试次数在取连接前拒绝', async () => {
-        const sdk = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'zhai' })
+        const sdk = PgSdk.create({ host: '127.0.0.1', user: 'app', database: 'appdb' })
 
         const deferrableError = await capturePgErrorAsync(() => sdk.transaction(
             async () => 1, { deferrable: true },
