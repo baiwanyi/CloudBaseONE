@@ -3,7 +3,8 @@
  * 复用约定：路由匹配与 404/405 由 packages/runtime 的 defineFunction 统一编排，本文件只声明路由、
  * 作用域、错误归一与完成日志；响应包络与健康数据组装留在 lib/response。
  * 关键约束：配置缺失时仍返回 200 并给出 isConfigReady=false；只回显 serverTime/windowSeconds/
- * apiVersion/配置就绪标志，绝不读取或回显密钥、环境 ID、数据库信息与业务参数。
+ * apiVersion/配置就绪标志，绝不读取或回显密钥、环境 ID、数据库信息与业务参数；
+ * 2026-12-04 实测网关不注入 HSTS，故在本入口的 securityHeaders 中静态补齐。
  */
 import { getPlatformConfig } from './lib/config'
 import {
@@ -16,7 +17,7 @@ import {
     type HealthScope,
 } from './lib/response'
 import { defineFunction, type PipelineContext, type RouteMiss } from '../../packages/runtime/src/core'
-import { createBaseScope, createRequestId, type DispatchResult } from '../../packages/runtime/src/middleware'
+import { createBaseScope, createRequestId, DEFAULT_SECURITY_HEADERS, type DispatchResult } from '../../packages/runtime/src/middleware'
 import { API_VERSION } from '../../packages/runtime/src/shared/contract'
 import { internalEnvelope } from '../../packages/runtime/src/shared/envelope'
 import { createEnvelopeNormalizer, type NormalizedFailure } from '../../packages/runtime/src/shared/error-normalizer'
@@ -50,6 +51,11 @@ export const main = defineFunction<HealthScope, HealthPayload>({
     createScope: createBaseScope,
     createRequestId,
     normalizeError,
+    // 实测网关不注入 HSTS：在默认 6 项安全头之上静态补齐
+    securityHeaders: {
+        ...DEFAULT_SECURITY_HEADERS,
+        'Strict-Transport-Security': 'max-age=31536000',
+    },
     routes: [
         {
             method: 'GET',

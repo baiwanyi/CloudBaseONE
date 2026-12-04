@@ -79,4 +79,5 @@ curl -X POST https://<envId>.service.tcloudbase.com/cloudbase \
 - 云开发信息的上游（TCB 管理 API）由熔断器保护，状态落 `cb_circuits`：网络类错误连续 3 次失败熔断 30 秒，限频类熔断 60 秒，权限类与业务类不熔断；熔断打开期间直接返回 `isLive=false` 降级快照，不再打上游，熔断状态写回失败只降级不影响响应。
 - 治理文档（`cb_nonces` / `cb_quotas` / `cb_rate_limits` / `cb_lockouts`）都带 `expireAt`，`platform.init` 时按条件删除回收，不依赖平台是否提供 TTL 索引。
 - 配对码由服务端 API Key 保护（常量时间比较、经 HTTPS 传输），一次性使用且只以 sha256 摘要落库。
-- 所有响应经统一包络与 6 项安全响应头输出，不回显密钥、环境 ID、请求头、堆栈或客户端 IP 明文。
+- 所有响应经统一包络与 7 项安全响应头（6 项默认 + HSTS）输出，不回显密钥、环境 ID、请求头、堆栈或客户端 IP 明文。
+- `Strict-Transport-Security: max-age=31536000` 由函数入口在 `securityHeaders` 中注入：2026-12-04 实测网关不透传该头，因此未在网关层配置。

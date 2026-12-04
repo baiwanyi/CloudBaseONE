@@ -4,7 +4,8 @@
  * 网关路径补全由 lib/routePath 承担，响应包络与错误归一复用 lib/response。
  * 关键约束：网关可能剥掉 /cloudbase 前缀，必须在进入路由前补回；配对码签发与平台初始化
  * 只由服务端 API Key 凭据保护，HTTP 形态只接受 POST，Event 形态没有方法语义不参与方法判定；
- * 未知路径统一 404 且不写请求日志；所有分支的 requestId 必须取自请求作用域，不得另起新标识。
+ * 未知路径统一 404 且不写请求日志；所有分支的 requestId 必须取自请求作用域，不得另起新标识；
+ * 2026-12-04 实测网关不注入 HSTS，故在本入口的 securityHeaders 中静态补齐。
  */
 import { getConfig } from './lib/config'
 import { ENDPOINT_MESSAGES } from './lib/messages'
@@ -15,7 +16,7 @@ import { handleInfo } from './routes/info'
 import { initializePlatform } from './routes/init'
 import { issuePairingCodeEvent } from './routes/pairing'
 import { defineFunction, type RouteContext, type RouteDefinition } from '../../packages/runtime/src/core'
-import { assertMethodAllowed, type DispatchResult, type HttpResponse, createRequestId, isRecord } from '../../packages/runtime/src/middleware'
+import { assertMethodAllowed, type DispatchResult, DEFAULT_SECURITY_HEADERS, type HttpResponse, createRequestId, isRecord } from '../../packages/runtime/src/middleware'
 import { failEnvelope } from '../../packages/runtime/src/shared/envelope'
 import { createEnvelopeNormalizer, type NormalizedFailure } from '../../packages/runtime/src/shared/error-normalizer'
 import { createConsoleRequestLogger } from '../../packages/runtime/src/shared/request-log'
@@ -91,6 +92,11 @@ const routerMain = defineFunction<RouteScope, RoutePayload<unknown>>({
     pathPrefix: API_PREFIX,
     createScope: (seed): RouteScope => createRouteScope(seed, 'cloudbase/router'),
     createRequestId,
+    // 实测网关不注入 HSTS：在默认 6 项安全头之上静态补齐，避免全部响应缺失该头
+    securityHeaders: {
+        ...DEFAULT_SECURITY_HEADERS,
+        'Strict-Transport-Security': 'max-age=31536000',
+    },
     routes,
     onMiss: (ctx): DispatchResult<RoutePayload<unknown>> => ({
         status: 404,

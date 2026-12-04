@@ -135,3 +135,23 @@ describe('未命中路由', () => {
         expect(envelope.requestId).toMatch(/^[0-9a-f]{8}$/u)
     })
 })
+
+describe('安全响应头', () => {
+    it('默认 6 项安全头与 HSTS 在 404 分支仍然输出', async () => {
+        const response = await main({ httpMethod: 'GET', path: '/cloudbase/unknown', headers: {} })
+
+        expect(response.headers['Strict-Transport-Security']).toBe('max-age=31536000')
+        expect(response.headers['Content-Security-Policy']).toBe("default-src 'none'")
+        expect(response.headers['X-Content-Type-Options']).toBe('nosniff')
+        expect(response.headers['X-Frame-Options']).toBe('DENY')
+        expect(response.headers['Referrer-Policy']).toBe('no-referrer')
+        expect(response.headers['Cache-Control']).toBe('no-store')
+    })
+
+    it('HSTS 在预检 204 分支同样输出', async () => {
+        const response = await main({ httpMethod: 'OPTIONS', path: '/cloudbase/info', headers: { origin: 'https://example.com' } })
+
+        expect(response.statusCode).toBe(204)
+        expect(response.headers['Strict-Transport-Security']).toBe('max-age=31536000')
+    })
+})

@@ -41,7 +41,7 @@
 | 6.10 失败降级 | `runSideEffectSafely` 吞 Error、重抛非 Error；`runSideEffectDetached` 供完成钩子使用，全量降级不影响响应；日志只含标签与脱敏摘要 | `security/fail-safe.ts` | — |
 | S-17 路由级守卫 | `RouteDefinition.guards`：命中路由后、管道之后、handler 之前串行执行，按端点声明鉴权方式；路由未命中时既不执行管道也不执行路由级守卫，避免为无主请求产生鉴权开销 | `core/define-function.ts`、`middleware-chain.ts` 的 `runGuards` | S-17 |
 
-**说明**：清单 6.6 的 HSTS 由网关层开启（`Strict-Transport-Security: max-age=31536000`），T-38 负责实测云函数响应头能否原样到达客户端。中间件不预设 HSTS，避免与网关重复设置；实测通过后在网关侧配置。
+**说明**：清单 6.6 的 HSTS 于 2026-12-04 部署实测确认网关不注入（`GET /health` 响应中无 `strict-transport-security`），因此改由两个云函数入口在 `securityHeaders` 上静态补齐 `Strict-Transport-Security: max-age=31536000`。中间件仍不预设 HSTS，避免本地 HTTP 直连误带该头。
 
 ## 3. 未完成 / 待补强的中间件安全能力
 
@@ -65,11 +65,11 @@
 - **关键约束**：中间件不解析业务错误码表；不吞掉业务正常返回的中文可执行提示；仅对「归一失败」分支生效。
 - **验收**：业务 `normalizeError` 抛错时响应仍是合法 JSON 且无英文原文/令牌/环境变量值。
 
-### P2-1 响应头扩展钩子（清单 6.6 HSTS 待实测）
+### P2-1 HSTS 注入位置（清单 6.6）— 已完成
 
-- **现状**：`resolveResponseHeaders` 已支持按分发结果附加头（当前只用于 `Retry-After`），但签名是 `(result, scope)`，不接收 request。
-- **目标设计**：若 T-38 确认网关透传云函数头，可扩展为接收 request/scope，让业务按请求维度注入 HSTS 等头；若网关丢弃，则一律在网关配置，中间件不改。
-- **关键约束**：优先级取决于网关实测结论，未实测前不得在代码中预设 HSTS。
+- **实测**：2026-12-04 部署后 `GET /health` 与三条 `/cloudbase` 响应头均无 `strict-transport-security`，确认网关不透传该头。
+- **实现**：两个云函数入口的 `defineFunction` 传入 `securityHeaders`：展开 `DEFAULT_SECURITY_HEADERS` 后追加 `Strict-Transport-Security: max-age=31536000`。HSTS 是静态头，用现有的整套头覆盖选项即可，无需扩展 `resolveResponseHeaders` 签名。
+- **关键约束**：中间件不预设 HSTS；本地进程内冒烟与 HTTP 直连不带该头，只有线上入口注入。
 
 ## 4. 明确不下沉的安全能力
 
