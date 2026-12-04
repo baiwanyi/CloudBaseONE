@@ -99,7 +99,7 @@ export const functionCommand = {
             )
         }
 
-        throw new CliError('用法：cbf function <list|add|remove> ...', EXIT.USAGE, 'E_USAGE')
+        throw new CliError('用法：cbf function list（add / remove 已停用）', EXIT.USAGE, 'E_USAGE')
     },
 }
 

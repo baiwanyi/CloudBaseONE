@@ -25,7 +25,7 @@ const HELP = `cbf <命令> [选项]
   dev [--only <fn>] [--port <n>] [-w] 本地多函数网关（按 function.config.ts 的 http 触发转发，-w 热重载）
   invoke <fn> --event <json>   本地调用单个函数（Event 形态调试，event 可写 @文件）
   smoke [--only <fn>]          本地冒烟：进程内调用每个函数，校验状态码、包络与安全响应头
-  smoke --device [--base <url>] 线上冒烟：跑完整设备链路（签发→配对→会话→续期→吊销）
+  smoke --device [--base <url>] [--group <g>] 线上冒烟：跑完整设备链路（签发→配对→会话→续期→吊销）
   sync [--list]                列出框架自带云函数（随包分发，无需复制到消费端）
   types                        生成端点契约（types/endpoints.json + endpoints.d.ts）
   build                        准备 .env 并构建全部云函数产物
@@ -33,11 +33,9 @@ const HELP = `cbf <命令> [选项]
   check                        规范门禁（目录 / 配置收口 / 包络 / 边界 / 模板）
   deploy                       构建后逐函数部署（需先 tcb login）
   env list                     环境变量清单（只显示是否已填写）
-  function list                函数清单
-  function add <name>          按模板生成函数（--template <id> 指定模板）
-  function remove <name> --yes 删除函数
+  function list                函数清单（add / remove 已停用：源码由框架仓库维护）
   template <子命令>            转发模板注册表（list / show / scaffold / validate）
-  cleanup functions --yes     一次性删除云端全部云函数（危险操作，不带 --yes 只预览）
+  cleanup functions --yes     一次性删除云端全部云函数及其关联路由（危险操作，不带 --yes 只预览）
   cleanup collections --yes   一次性删除云端全部 NoSQL 集合（危险操作，不带 --yes 只预览）
 
 全局选项
@@ -72,7 +70,7 @@ const COMMANDS = {
     check: { ...check, usage: 'check' },
     deploy: { ...deploy, usage: 'deploy [--only <fn>] [--dry-run]' },
     env: { ...env, usage: 'env list' },
-    function: { ...functionCommand, usage: 'function <list|add|remove> [参数]' },
+    function: { ...functionCommand, usage: 'function list（add / remove 已停用：源码由框架仓库维护）' },
     template: { ...template, usage: 'template <list|show|scaffold|validate>' },
     cleanup: { ...cleanup, usage: 'cleanup <functions|collections> [--yes]' },
 }
