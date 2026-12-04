@@ -1,12 +1,9 @@
 /**
- * 云函数入口工厂：把「事件归一 → 作用域创建 → 前置守卫 → 业务分发 → 异常归一 → 日志钩子 →
- * 统一响应」固化为一次编排，各云函数只需声明自己的作用域、守卫与分发入口。
- * 复用约定：工厂不感知业务错误码、业务包络与业务日志字段——错误映射由 normalizeError 注入，
- * 日志由 onCompleted 注入，响应体由 dispatch 返回的 payload 决定，因此可被任意 HTTP 云函数复用。
- * 关键约束：requestId 与 startedAt 在解析之前生成，任何失败分支都能带上请求标识；守卫必须
- * 先于分发串行执行；onCompleted 的异常一律吞掉（仅降级到 console），不得影响已生成的响应；
- * OPTIONS 预检在守卫之前短路返回 204，避免鉴权守卫把合法预检挡掉；
- * awaitCompletion 为真时等待完成钩子结束再返回，规避 serverless 冻结前丢日志。
+ * 云函数入口工厂：把事件归一、作用域创建、前置守卫、业务分发、异常归一、日志钩子与统一响应
+ * 固化为一次编排，各云函数只需声明作用域、守卫与分发入口。
+ * 复用约定：工厂不感知业务错误码与包络——错误映射由 normalizeError 注入，日志由 onCompleted 注入。
+ * 关键约束：requestId 与 startedAt 在解析前生成；守卫先于分发串行执行；onCompleted 异常一律吞掉；
+ * OPTIONS 预检在守卫前短路返回 204；awaitCompletion 为真时等待钩子结束，规避实例冻结丢日志。
  */
 import { assertCorsOrigins, resolvePreflightHeaders } from './http/cors'
 import { resolveClientIp as resolveDefaultClientIp } from './http/ip'
@@ -119,6 +116,45 @@ function resolveValidatedOrigins(corsOrigins: CorsOriginsOption): readonly strin
     return origins
 }
 
+/** 归一二次抛错时的兜底响应：保留 requestId 与 CORS、附加头收集 */
+function renderFallbackResponse<TPayload, TScope extends RequestScopeBase>(
+    scope: TScope,
+    requestOrigin: string | undefined,
+    corsOrigins: CorsOriginsOption,
+    resolveResponseHeaders: HttpFunctionOptions<TScope, TPayload>['resolveResponseHeaders'],
+    securityHeaders: Readonly<Record<string, string>>,
+): HttpResponse {
+    const result: DispatchResult<TPayload> = {
+        status: 500,
+        payload: failEnvelope(scope.requestId, null, {
+            code: 'INTERNAL_ERROR',
+            errcode: null,
+            message: '请求处理失败',
+            retryable: false,
+        }, { attempts: 0, durationMs: Date.now() - scope.startedAt }) as TPayload,
+    }
+    const headers = collectResponseHeaders<TPayload, TScope>(
+        requestOrigin, resolveValidatedOrigins(corsOrigins), resolveResponseHeaders, result, scope,
+    )
+    return renderResponse(500, result.payload, headers, securityHeaders)
+}
+
+/** 执行完成钩子：异常一律降级，不影响已构造的响应 */
+async function runCompletionHook<TPayload, TScope extends RequestScopeBase>(
+    onCompleted: HttpFunctionOptions<TScope, TPayload>['onCompleted'],
+    shouldAwaitCompletion: boolean,
+    input: CompletionInput<TScope, TPayload>,
+): Promise<void> {
+    if (onCompleted === undefined) return
+    const runHook = (): void | Promise<void> => onCompleted(input)
+    if (shouldAwaitCompletion) {
+        // 完成钩子绝不能影响已生成响应：非 Error 抛出也必须吞掉
+        await runSideEffectSafely('onCompleted', runHook, true)
+    } else {
+        runSideEffectDetached('onCompleted', runHook)
+    }
+}
+
 /**
  * 创建云函数入口。
  * 返回的函数符合平台「事件进、响应出」的调用约定，可直接作为 handler 导出。
@@ -195,33 +231,19 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
         } catch (error) {
             const normalized = normalizeFailure<TPayload, TScope>(error, scope, normalizeError)
             if (normalized === null) {
-                // 归一二次抛错时仍返回带 requestId 的六字段包络，并保留 CORS 与附加头收集
-                const fallbackResult: DispatchResult<TPayload> = {
-                    status: 500,
-                    payload: failEnvelope(scope.requestId, null, {
-                        code: 'INTERNAL_ERROR',
-                        errcode: null,
-                        message: '请求处理失败',
-                        retryable: false,
-                    }, { attempts: 0, durationMs: Date.now() - scope.startedAt }) as TPayload,
-                }
-                const fallbackHeaders = collectResponseHeaders<TPayload, TScope>(
-                    requestOrigin, resolveValidatedOrigins(corsOrigins), resolveResponseHeaders, fallbackResult, scope,
+                return renderFallbackResponse<TPayload, TScope>(
+                    scope, requestOrigin, corsOrigins, resolveResponseHeaders, securityHeaders,
                 )
-                return renderResponse(500, fallbackResult.payload, fallbackHeaders, securityHeaders)
             }
             result = normalized
         }
 
-        if (onCompleted !== undefined) {
-            const runHook = (): void | Promise<void> => onCompleted({ scope, result, method: requestMethod, path: requestPath })
-            if (shouldAwaitCompletion) {
-                // 完成钩子绝不能影响已构造的响应：非 Error 抛出也必须吞掉
-                await runSideEffectSafely('onCompleted', runHook, true)
-            } else {
-                runSideEffectDetached('onCompleted', runHook)
-            }
-        }
+        await runCompletionHook<TPayload, TScope>(onCompleted, shouldAwaitCompletion, {
+            scope,
+            result,
+            method: requestMethod,
+            path: requestPath,
+        })
 
         const extraHeaders = collectResponseHeaders<TPayload, TScope>(
             requestOrigin, resolveValidatedOrigins(corsOrigins), resolveResponseHeaders, result, scope,

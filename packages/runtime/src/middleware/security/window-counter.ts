@@ -7,7 +7,7 @@
  * 命中已有键时刷新 LRU 顺序，防止攻击者用新键挤掉自己的计数桶。
  */
 
-import { DEFAULT_MAX_ENTRIES, evictOldestEntry } from '../bounded-table'
+import { DEFAULT_MAX_ENTRIES, evictOldestEntry, upsertLruEntry } from '../bounded-table'
 
 /** 单个键的窗口状态：只存计数与窗口起点 */
 interface WindowEntry {
@@ -52,8 +52,7 @@ export function createWindowCounter(options: WindowCounterOptions = {}): WindowC
                     existing.count += 1
                 }
                 // 命中即上移到 Map 末尾，使淘汰顺序反映真实活跃度
-                table.delete(key)
-                table.set(key, existing)
+                upsertLruEntry(table, key, existing)
                 return existing.count
             }
 

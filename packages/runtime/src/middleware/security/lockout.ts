@@ -7,7 +7,7 @@
  * 不写日志、不回显明文；本模块不读取任何请求头。
  */
 
-import { DEFAULT_MAX_ENTRIES, evictOldestEntry } from '../bounded-table'
+import { DEFAULT_MAX_ENTRIES, evictOldestEntry, upsertLruEntry } from '../bounded-table'
 
 /** 锁定表选项 */
 export interface LockoutTableOptions {
@@ -51,9 +51,8 @@ export function createLockoutTable(options: LockoutTableOptions = {}): LockoutTa
                     evictOldestEntry(table)
                 }
             }
-            // 先删后插：已存在的键也要刷新到 Map 末尾，避免过期锁长期停在淘汰前沿
-            table.delete(key)
-            table.set(key, lockedUntil)
+            // 已存在的键也要刷新到 Map 末尾，避免过期锁长期停在淘汰前沿
+            upsertLruEntry(table, key, lockedUntil)
         },
         clear(): void {
             table.clear()

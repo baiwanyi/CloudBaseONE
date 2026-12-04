@@ -1,12 +1,8 @@
 /**
- * Node HTTP 适配层：把 SCF Web 函数的 IncomingMessage 归一为平台事件形状，
- * 复用既有 createHttpFunction 入口，使同一份业务代码同时支持事件调用与 HTTP 直连。
- * 复用约定：只依赖 node:http 与同目录类型，不感知业务包络、不注入配置；
- * 请求体、头、路径归一规则与平台事件保持一致，业务侧无需感知两种入口的差异。
- * 关键约束：请求体有硬上限，超限直接断开；path 与 query 必须拆开填充，否则中间件取不到
- * 查询参数；来源 IP 只从 socket 取，绝不采信客户端可伪造的转发头；
- * 适配层自身异常也必须经 renderResponse 输出，否则会缺失整套安全响应头；异常响应复用共享
- * internalEnvelope 构造六字段包络，只回固定文案，不回显原始错误文本。
+ * Node HTTP 适配层：把 SCF Web 函数的 IncomingMessage 归一为平台事件，复用既有入口支持直连。
+ * 复用约定：只依赖 node:http 与同目录类型，不感知业务包络、不注入配置，归一规则与平台事件一致。
+ * 关键约束：请求体有硬上限，超限回 413；path 与 query 拆开填充；来源 IP 只取 socket，
+ * 不采信客户端转发头；适配层异常经 renderResponse 与 internalEnvelope 输出固定文案六字段包络。
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { isValidHeaderName, isValidHeaderValue, renderResponse } from './response'
