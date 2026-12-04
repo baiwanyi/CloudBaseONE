@@ -129,7 +129,10 @@ export const deploy = {
     summary: '构建后逐函数部署（需先 tcb login）',
     async run(ctx, { flags }) {
         const only = readValue(flags, 'only')
-        await runBuild(ctx)
+        // dry-run 只预演部署命令：不执行构建，避免改写 .env 与 dist/ 产物
+        if (!ctx.dryRun) {
+            await runBuild(ctx)
+        }
         // --dry-run 透传给部署脚本：只打印命令、不做云端查询与上传，因此无需登录
         const result = runScript(ctx, 'scripts/deploy/deploy-functions.mjs', [
             ...(ctx.dryRun ? ['--dry-run'] : []),

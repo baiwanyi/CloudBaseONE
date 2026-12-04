@@ -59,6 +59,7 @@ async function sendRequest(base, method, path, options = {}) {
     const response = await fetch(`${base}${path}`, {
         method,
         headers: { 'content-type': 'application/json', ...(options.headers ?? {}) },
+        signal: AbortSignal.timeout(15_000),
         ...(options.body === undefined ? {} : { body: options.body }),
     })
     const text = await response.text()

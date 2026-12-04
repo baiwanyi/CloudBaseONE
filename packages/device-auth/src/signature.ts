@@ -1,12 +1,12 @@
 /**
  * 签名材料准备与校验：头部形状、时间窗、双槽凭据解密、规范化串与 HMAC 匹配。
  * 复用约定：规范化串与客户端 proxySigner 逐字符一致，摘要比较走 middleware 的常量时间实现；
- * 双槽解密的容错规则（当前槽错误上抛、下一槽失败忽略）在此收口。
- * 关键约束：形状与时间窗失败用粗粒度文案，不区分密钥错与签名错；无可用凭据一律按内部故障处理。
+ * 双槽解密逐槽尝试：当前槽解密失败仍继续尝试下一槽，使主密钥轮换窗口期仍可完成认证。
+ * 关键约束：形状与时间窗失败用粗粒度文案，不区分密钥错与签名错；两槽都不可用才按内部故障处理。
  */
 import { CLIENT_ID_PATTERN, NONCE_LENGTH, SIGNATURE_LENGTH, TIMESTAMP_PATTERN } from './constants'
-import { CryptoFormatError, SecretDecryptError, decryptSecret } from './crypto'
-import { DeviceAuthError, authInvalid, badRequest, internalError } from './errors'
+import { decryptSecret } from './crypto'
+import { DeviceAuthError, authInvalid, badRequest } from './errors'
 import { AUTH_MESSAGES, SIGNATURE_MESSAGES } from './messages'
 import type { ClientRecord, SignatureRequestInput } from './types'
 import { hmacSha256Hex, isEqualDigest } from '../../runtime/src/middleware'
@@ -30,22 +30,20 @@ export function assertSignatureShape(input: SignatureRequestInput, windowSeconds
     }
 }
 
-/** 读取双槽凭据：当前槽解密失败且属域错误时上抛，下一槽失败忽略 */
+/** 读取双槽凭据：逐槽尝试，任一槽可用即可认证，两槽都不可用才报错 */
 export function readClientSecrets(client: ClientRecord, masterKeys: readonly Buffer[]): readonly string[] {
     const secrets: string[] = []
+    // 当前槽失败不阻断下一槽：主密钥轮换过程中，旧密钥可能已被移除但新槽已就绪
     try {
         secrets.push(decryptSecret(client.secretCipher, masterKeys))
-    } catch (error) {
-        // 当前槽解密失败属配置错误，转为域错误上抛；CryptoFormatError/SecretDecryptError 并非 DeviceAuthError 子类
-        if (error instanceof CryptoFormatError || error instanceof SecretDecryptError) {
-            throw internalError(AUTH_MESSAGES.credentialUndecryptable)
-        }
+    } catch {
+        // 当前槽不可用，继续尝试下一槽
     }
     if (client.secretCipherNext !== null) {
         try {
             secrets.push(decryptSecret(client.secretCipherNext, masterKeys))
         } catch {
-            // 下一槽解密失败不影响当前槽
+            // 下一槽不可用，不影响已解出的凭据
         }
     }
     if (secrets.length === 0) {

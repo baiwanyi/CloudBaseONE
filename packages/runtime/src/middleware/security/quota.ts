@@ -100,7 +100,15 @@ export function createQuotaManager<TTier extends string = QuotaTier>(
         }
 
         if (!scarceTiers.has(tier)) {
-            return { release: (): Promise<void> => rollback(id, expiry) }
+            // 闭包级幂等：同一句柄在成功与 finally 各释放一次时只回滚一次
+            let isReleased = false
+            return {
+                release: async (): Promise<void> => {
+                    if (isReleased) return
+                    isReleased = true
+                    await rollback(id, expiry)
+                },
+            }
         }
         if (idempotencyKey === null) {
             // 稀缺档需要幂等键才能回滚：缺键时退回刚扣的额度再报错，避免额度被白吃
@@ -129,8 +137,11 @@ export function createQuotaManager<TTier extends string = QuotaTier>(
         }
         return {
             release: async (): Promise<void> => {
-                await store.remove(reserveId)
-                await rollback(id, expiry)
+                // remove 返回 1 表示预留记录仍在，只有首次释放才回滚主计数
+                const isRemoved = await store.remove(reserveId)
+                if (isRemoved === 1) {
+                    await rollback(id, expiry)
+                }
             },
         }
     }

@@ -3,6 +3,7 @@
  * 复用约定：窗口重置复用条件更新（只重置已过期窗口），达阈值判定复用条件自增；
  * 阈值、窗口与锁定长度由调用方注入，本模块不绑定任何业务动作或错误文案。
  * 关键约束：达阈值必须是「条件自增返回 0」而不是先自增后回读，否则并发下会漏锁；
+ * 窗口重置必须同步刷新 expireAt，否则存储 TTL 会在新窗口中途清掉文档、让计数归零；
  * 读失败按未锁定处理（fail-open）——HMAC 与配对码熵仍是主防线，不能因治理存储故障拒绝全部请求；
  * 成功路径只在确有历史失败时才清除记录，避免每次成功都产生一次删除写。
  */
@@ -79,10 +80,17 @@ export function createFailureLockout(options: FailureLockoutOptions): FailureLoc
             const now = Date.now()
             await ensureRecord(id, now)
             // 只重置已过期窗口：未过期窗口的计数必须保留，否则连续失败会被拆成多个窗口
-            await store.updateWhereLt(id, 'windowStart', now - options.windowMs, { failCount: 0, windowStart: now })
+            // 同步刷新 expireAt，避免新窗口的计数被旧 TTL 提前清理
+            await store.updateWhereLt(id, 'windowStart', now - options.windowMs, {
+                failCount: 0,
+                windowStart: now,
+                expireAt: now + options.windowMs,
+            })
             // 自增上限取 failureLimit - 1：第 failureLimit 次失败时条件不再成立，返回 0 即达阈值
             const isCounted = await store.incWhereLessThan(id, 'failCount', 1, options.failureLimit - 1)
             if (isCounted === 1) {
+                // 确保 TTL 覆盖当前窗口终点，避免锁定期前文档被清理
+                await store.update(id, { expireAt: now + options.windowMs })
                 return
             }
             await store.update(id, { lockedUntil: now + options.lockMs, expireAt: now + options.lockMs })

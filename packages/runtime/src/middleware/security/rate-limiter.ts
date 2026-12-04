@@ -52,6 +52,8 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
             }
             const elapsedMs = now - current.lastRefillAt
             const refilled = Math.min(burst, current.tokens + (elapsedMs * qps) / 1000)
+            // 先删后插刷新 LRU 顺序，避免活跃桶被新键挤掉
+            buckets.delete(key)
             if (refilled < 1) {
                 buckets.set(key, { tokens: refilled, lastRefillAt: now })
                 throw options.limited(1)

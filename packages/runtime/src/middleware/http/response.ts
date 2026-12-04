@@ -3,8 +3,8 @@
  * 复用约定：所有分支（成功、业务失败、顶层异常、404/405）都必须经 renderResponse 返回，
  * 保证状态码、头集合与 body 形态一致；业务只需提供 payload，不关心序列化细节。
  * 关键约束：安全头默认收紧（CSP default-src 'none'、禁止嵌套、禁止缓存、nosniff），
- * 业务可按需覆盖但不得在头里回显环境变量、令牌或请求体原文；序列化失败也必须返回
- * 六字段中文包络，不得输出英文原文或缺字段的裸 body（S-3 / S-17）；
+ * 附加头不得覆盖安全基线且头名/头值含控制字符时整条丢弃，防响应头注入；
+ * 序列化失败必须返回六字段中文包络，不得输出英文原文或缺字段的裸 body（S-3 / S-17）；
  * 204 不带 body（CORS 预检），其余状态码一律走 JSON 序列化。
  */
 import type { HttpResponse } from './types'
@@ -56,9 +56,32 @@ function buildFallbackBody(payload: unknown): string {
     }
 }
 
+/** 判断头名或头值是否含控制字符：逐码点判定，避免无界正则与注入 */
+function hasControlChar(value: string): boolean {
+    for (const char of value) {
+        const code = char.codePointAt(0) ?? 0
+        if (code <= 0x1f || code === 0x7f) return true
+    }
+    return false
+}
+
+/** 合并附加头：过滤非法头名/头值，且不允许覆盖安全基线中的任何头 */
+function mergeHeaders(
+    baseHeaders: Readonly<Record<string, string>>,
+    extraHeaders: Readonly<Record<string, string>>,
+): Record<string, string> {
+    const result: Record<string, string> = { ...baseHeaders }
+    for (const [name, value] of Object.entries(extraHeaders)) {
+        if (hasControlChar(name) || hasControlChar(value)) continue
+        if (Object.prototype.hasOwnProperty.call(result, name)) continue
+        result[name] = value
+    }
+    return result
+}
+
 /**
  * 统一响应出口：唯一序列化点。
- * extraHeaders 在基础头之后合并，用于 Retry-After 等按分支附加的响应头；
+ * extraHeaders 合并到基础头之后，但不得覆盖安全基线；含控制字符的头整条丢弃。
  * baseHeaders 允许业务替换整套安全头，缺省使用 DEFAULT_SECURITY_HEADERS。
  */
 export function renderResponse(
@@ -71,7 +94,7 @@ export function renderResponse(
     if (status === 204) {
         return {
             statusCode: 204,
-            headers: { ...baseHeaders, ...extraHeaders },
+            headers: mergeHeaders(baseHeaders, extraHeaders),
             body: '',
             isBase64Encoded: false,
         }
@@ -86,7 +109,7 @@ export function renderResponse(
     }
     return {
         statusCode: status,
-        headers: { ...baseHeaders, ...extraHeaders },
+        headers: mergeHeaders(baseHeaders, extraHeaders),
         body,
         isBase64Encoded: false,
     }

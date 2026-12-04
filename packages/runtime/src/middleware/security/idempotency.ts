@@ -51,14 +51,19 @@ export interface IdempotencyManager {
     readonly fail: (recordId: string, requestId: string, errorCode: string) => Promise<void>
 }
 
-/** 收窄幂等记录 */
-function readStatus(raw: Record<string, unknown>): { status: IdempotencyStatus; createdAt: number } | null {
+/** 收窄幂等记录：expireAt 供回放前判定记录是否已失效 */
+function readStatus(raw: Record<string, unknown>): { status: IdempotencyStatus; createdAt: number; expireAt: number | null } | null {
     const status = raw['status']
     const createdAt = raw['createdAt']
+    const expireAt = raw['expireAt']
     if (status !== 'pending' && status !== 'done' && status !== 'failed') {
         return null
     }
-    return { status, createdAt: typeof createdAt === 'number' ? createdAt : 0 }
+    return {
+        status,
+        createdAt: typeof createdAt === 'number' ? createdAt : 0,
+        expireAt: typeof expireAt === 'number' ? expireAt : null,
+    }
 }
 
 /** 按白名单裁剪回放字段 */
@@ -103,6 +108,23 @@ export function createIdempotencyManager(options: IdempotencyOptions): Idempoten
         const record = raw === null ? null : readStatus(raw)
         if (record === null) {
             throw options.conflict(1)
+        }
+        // 记录已过期：storage TTL 失效时不能永久重放旧结果，重新占位执行
+        if (record.expireAt !== null && record.expireAt <= now) {
+            const isReset = await store.replaceWhere(
+                id,
+                { status: record.status, expireAt: record.expireAt },
+                {
+                    status: 'pending',
+                    requestId,
+                    createdAt: now,
+                    updatedAt: now,
+                    expireAt: options.expiry(now),
+                },
+            )
+            return isReset
+                ? { kind: 'claim', recordId: id, requestId }
+                : { kind: 'conflict', retryAfterSeconds: 1 }
         }
         if (record.status === 'done') {
             return { kind: 'replay', data: pickReplayData(raw ?? {}, options.replayFields(action)) }

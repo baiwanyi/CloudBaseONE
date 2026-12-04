@@ -195,7 +195,7 @@ describe('幂等管理器', () => {
 
     it('pending 未超时时返回冲突并给出重试秒数', async () => {
         const store = createMemoryStore()
-        store.seed('c1:demo.write:k1', { status: 'pending', createdAt: Date.now(), updatedAt: Date.now(), expireAt: 0 })
+        store.seed('c1:demo.write:k1', { status: 'pending', createdAt: Date.now(), updatedAt: Date.now(), expireAt: Date.now() + 60_000 })
         const manager = createIdempotencyManager(buildOptions(store))
 
         await expect(manager.claim('c1', 'demo.write', 'k1', 'req-2')).resolves.toEqual({
@@ -206,7 +206,7 @@ describe('幂等管理器', () => {
 
     it('pending 超时后由后续请求 CAS 接管', async () => {
         const store = createMemoryStore()
-        store.seed('c1:demo.write:k1', { status: 'pending', createdAt: Date.now() - 5_000, updatedAt: 0, expireAt: 0 })
+        store.seed('c1:demo.write:k1', { status: 'pending', createdAt: Date.now() - 5_000, updatedAt: 0, expireAt: Date.now() + 60_000 })
         const manager = createIdempotencyManager(buildOptions(store))
 
         await expect(manager.claim('c1', 'demo.write', 'k1', 'req-2')).resolves.toEqual({
@@ -218,7 +218,7 @@ describe('幂等管理器', () => {
 
     it('接管时 CAS 未命中则继续返回冲突', async () => {
         const store = createMemoryStore()
-        store.seed('c1:demo.write:k1', { status: 'pending', createdAt: Date.now() - 5_000, updatedAt: 0, expireAt: 0 })
+        store.seed('c1:demo.write:k1', { status: 'pending', createdAt: Date.now() - 5_000, updatedAt: 0, expireAt: Date.now() + 60_000 })
         const manager = createIdempotencyManager({
             ...buildOptions(store),
             store: { ...store, replaceWhere: async (): Promise<boolean> => false },

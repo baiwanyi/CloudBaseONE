@@ -10,6 +10,13 @@ import {
     createWindowCounter,
     runSideEffectSafely,
 } from '../../packages/runtime/src/middleware'
+import { createRouteTable } from '../../packages/runtime/src/core/router'
+import { renderResponse } from '../../packages/runtime/src/middleware/http/response'
+import { createFailureLockout } from '../../packages/device-auth/src/lockout'
+import { encryptSecret } from '../../packages/device-auth/src/crypto'
+import { readClientSecrets } from '../../packages/device-auth/src/signature'
+import type { ClientRecord } from '../../packages/device-auth/src'
+import type { LockoutStore } from '../../packages/device-auth/src'
 describe('窗口计数器', () => {
     it('单键高频打点保持 O(1)，窗口到期后重置', () => {
         const counter = createWindowCounter()
@@ -53,5 +60,108 @@ describe('完成钩子异常隔离', () => {
         await expect(runSideEffectSafely('x', () => {
             throw 'boom'
         })).rejects.toBe('boom')
+    })
+})
+
+describe('响应头安全', () => {
+    it('附加头不得覆盖安全基线', () => {
+        const response = renderResponse(200, { ok: true }, { 'Content-Type': 'text/html' })
+        expect(response.headers['Content-Type']).toBe('application/json; charset=utf-8')
+    })
+
+    it('含控制字符的头整条丢弃', () => {
+        const response = renderResponse(200, { ok: true }, { 'X-Evil': 'a\r\nInjected: 1' })
+        expect(response.headers['X-Evil']).toBeUndefined()
+    })
+})
+
+describe('动态路由参数', () => {
+    it('解码后的路径分隔符与父级跳转被拒绝', () => {
+        const table = createRouteTable<string>()
+        table.register('GET', '/files/:name', 'handler')
+        expect(() => table.lookup('GET', '/files/..%2F..%2Fetc')).toThrow('路径参数不合法')
+        expect(table.lookup('GET', '/files/a%20b')).toMatchObject({ hit: { params: { name: 'a b' } } })
+    })
+})
+
+describe('双槽凭据解密', () => {
+    const masterKey = Buffer.alloc(32, 7)
+    const client: ClientRecord = {
+        _id: 'dev-1',
+        deviceId: 'device-1',
+        group: 'test',
+        role: 'owner',
+        deviceName: '测试设备',
+        status: 'active',
+        secretCipher: encryptSecret('wrong-key-cipher', Buffer.alloc(32, 9)),
+        secretCipherNext: encryptSecret('current-secret', masterKey),
+        actions: ['test.*'],
+        accounts: [],
+        qps: 5,
+        burst: 10,
+        dailyQuota: { read: 100, write: 10, upload: 5, publish: 1 },
+        createdAt: 0,
+        lastSeenAt: null,
+    }
+
+    it('当前槽解密失败时仍可用下一槽认证', () => {
+        expect(readClientSecrets(client, [masterKey])).toContain('current-secret')
+    })
+
+    it('两槽都不可用时抛错', () => {
+        expect(() => readClientSecrets({ ...client, secretCipherNext: null }, [masterKey])).toThrow()
+    })
+})
+
+describe('失败锁定窗口', () => {
+    it('跨窗口重置时同步刷新 expireAt', async () => {
+        const docs = new Map<string, Record<string, unknown>>()
+        const store: LockoutStore = {
+            get: async (id) => docs.get(id) ?? null,
+            insert: async (id, value) => {
+                if (docs.has(id)) return false
+                docs.set(id, value)
+                return true
+            },
+            incWhereLessThan: async (id, field, delta) => {
+                const current = docs.get(id)
+                if (current === undefined) return 0
+                docs.set(id, { ...current, [field]: Number(current[field] ?? 0) + delta })
+                return 1
+            },
+            updateWhereLt: async (id, _field, _value, patch) => {
+                const current = docs.get(id)
+                if (current === undefined) return 0
+                docs.set(id, { ...current, ...patch })
+                return 1
+            },
+            update: async (id, patch) => {
+                const current = docs.get(id)
+                if (current === undefined) return 0
+                docs.set(id, { ...current, ...patch })
+                return 1
+            },
+            remove: async (id) => (docs.delete(id) ? 1 : 0),
+        }
+        const lockout = createFailureLockout({
+            store,
+            namespace: 'test',
+            failureLimit: 5,
+            windowMs: 1000,
+            lockMs: 5000,
+        })
+        // 预置一个已过期的窗口与过期时间，触发重置路径
+        docs.set('lock:test:k', {
+            failCount: 3,
+            windowStart: Date.now() - 5_000,
+            expireAt: Date.now() + 10,
+            lockedUntil: 0,
+        })
+        await lockout.noteFailure('k')
+        const record = docs.get('lock:test:k')
+        expect(record?.['failCount']).toBe(1)
+        // expireAt 必须被刷新到新窗口终点，而不是保留即将到期的旧值
+        expect(typeof record?.['expireAt']).toBe('number')
+        expect((record?.['expireAt'] as number) - Date.now()).toBeGreaterThan(900)
     })
 })

@@ -5,8 +5,9 @@
  * 关键约束：云函数源码随包分发、消费端不再持有副本，因此 function list 只读包内函数，
  * add/remove 这类改动源码的操作显式拒绝；`.env` 只解析一次，字段名规范之外的键不被采纳。
  */
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { emit, log, packageRoot } from '../lib/context.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { runScript } from '../lib/exec.mjs'
@@ -16,22 +17,17 @@ import { runScript } from '../lib/exec.mjs'
  * @param {string} root 项目根
  * @returns {Array<{ name: string, hasValue: boolean }>}
  */
-function readEnvEntries(root) {
+/** 读取环境变量清单：与构建期共用 loadEnvFile，避免两处解析规则漂移 */
+async function readEnvEntries(root) {
     const envPath = path.join(root, '.env')
     if (!existsSync(envPath)) {
         throw new CliError('.env 不存在：请从 .env.example 复制或先执行 cbf build', EXIT.CONFIG, 'E_CONFIG')
     }
-    const entries = []
-    for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/u)) {
-        const matched = /^\s*([A-Za-z0-9_]+)\s*=\s*(.*)$/u.exec(line)
-        if (matched === null) {
-            continue
-        }
-        const name = matched[1] ?? ''
-        const rawValue = matched[2] ?? ''
-        entries.push({ name, hasValue: rawValue.trim() !== '' })
-    }
-    return entries
+    const { loadEnvFile } = await import(
+        pathToFileURL(path.join(packageRoot, 'scripts', 'build', 'lib', 'env-config.mjs')).href
+    )
+    const values = loadEnvFile(envPath)
+    return Object.entries(values).map(([name, value]) => ({ name, hasValue: String(value).trim().length > 0 }))
 }
 
 /** 扫描函数目录，只收集结构性信息 */
@@ -58,12 +54,12 @@ function listFunctions(root) {
 /** 环境变量清单 */
 export const env = {
     summary: '查看环境变量清单（只显示是否已填写）',
-    run(ctx, { positionals }) {
+    async run(ctx, { positionals }) {
         const action = positionals[0] ?? 'list'
         if (action !== 'list') {
             throw new CliError(`不支持的 env 子命令：${action}（当前仅支持 list）`, EXIT.USAGE, 'E_USAGE')
         }
-        const entries = readEnvEntries(ctx.root)
+        const entries = await readEnvEntries(ctx.root)
         emit(ctx, { command: 'env list', ok: true, exitCode: EXIT.OK, data: entries })
         log(ctx, '变量名                          已填写')
         for (const entry of entries) {

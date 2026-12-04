@@ -158,29 +158,27 @@ export function createCircuitBreaker(options: CircuitBreakerOptions): CircuitBre
         }
         for (const scope of scopes) {
             const id = options.recordId(scope)
-            const record = await read(id)
-            const failures = kind === 'network' ? (record?.failures ?? 0) + 1 : 0
-            if (kind === 'network' && failures < options.networkFailureThreshold) {
-                // 未达阈值只累计失败：写成 open + until=now 会被 assertClosed 当作「到期半开」，
-                // 等效于第一次失败就进入探测，与「连续 N 次失败才打开」的语义相反
-                await options.store.set(id, {
-                    state: 'closed',
-                    until: 0,
-                    failures,
-                    openedAt: record?.openedAt ?? 0,
-                    updatedAt: now,
-                })
-                cache.invalidate(id)
-                continue
+            // CAS 重试：以读到的 failures 为条件写回，并发失败时重读再试，避免丢计数
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+                const record = await read(id)
+                const currentFailures = record?.failures ?? 0
+                const failures = kind === 'network' ? currentFailures + 1 : 0
+                const isOpening = !(kind === 'network' && failures < options.networkFailureThreshold)
+                const value = isOpening
+                    ? { state: 'open', until: now + duration, failures, openedAt: now, updatedAt: now }
+                    : { state: 'closed', until: 0, failures, openedAt: record?.openedAt ?? 0, updatedAt: now }
+                // 记录不存在时用 set 建初值；存在时以 failures 作 CAS 条件
+                if (record === null) {
+                    await options.store.set(id, value)
+                    cache.invalidate(id)
+                    break
+                }
+                const isWritten = await options.store.updateWhere(id, { failures: currentFailures }, value)
+                if (isWritten === 1) {
+                    cache.invalidate(id)
+                    break
+                }
             }
-            await options.store.set(id, {
-                state: 'open',
-                until: now + duration,
-                failures,
-                openedAt: now,
-                updatedAt: now,
-            })
-            cache.invalidate(id)
         }
     }
 

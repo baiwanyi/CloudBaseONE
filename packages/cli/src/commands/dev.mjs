@@ -5,7 +5,7 @@
  * 关键约束：`dev` 只暴露声明了 http 触发的函数，event 形态须用 `invoke`；
  * 端口被占用自动顺延（最多 20 次）并打印实际端口；两者都必须先注入 `.env`。
  */
-import { existsSync, readFileSync, watch } from 'node:fs'
+import { readFileSync, watch } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -218,10 +218,12 @@ export const invoke = {
         if (rawEvent === null) {
             throw new CliError('必须提供 --event <json 或 @文件>', EXIT.USAGE, 'E_USAGE')
         }
-        const functionDir = path.join(functionsRoot, name)
-        if (!existsSync(path.join(functionDir, 'index.ts'))) {
+        // 函数名走白名单：禁止 ../ 越界加载 cloudfunctions/ 之外的入口
+        const allowedNames = listFunctionNames(ctx.root)
+        if (!allowedNames.includes(name)) {
             throw new CliError(`函数不存在：${name}`, EXIT.CONFIG, 'E_CONFIG')
         }
+        const functionDir = path.join(functionsRoot, name)
         const eventText = rawEvent.startsWith('@')
             ? readFileSync(path.resolve(ctx.root, rawEvent.slice(1)), 'utf8')
             : rawEvent

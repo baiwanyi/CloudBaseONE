@@ -86,9 +86,16 @@ export function normalizeQuery(queryString: Record<string, string | undefined> |
  * 读取原始请求体。
  * 平台可能以 base64 传输（isBase64Encoded=true），统一解码为 UTF-8 文本；
  * bodyBytes 按解码后的 UTF-8 字节数计量，供体积上限判定与日志使用。
+ * 传入 maxBodyBytes 时先按编码长度粗判，避免超大 base64 先解码再拒绝造成内存放大。
  */
-export function readRawBody(event: HttpEvent): { rawBody: string; bodyBytes: number } {
+export function readRawBody(
+    event: HttpEvent,
+    maxBodyBytes?: number,
+): { rawBody: string; bodyBytes: number } {
     const body = typeof event.body === 'string' ? event.body : ''
+    if (maxBodyBytes !== undefined && event.isBase64Encoded === true && body.length > Math.ceil(maxBodyBytes * 4 / 3)) {
+        throw new HttpInputError(`请求体超过 ${maxBodyBytes} 字节上限`, 413)
+    }
     const rawBody = event.isBase64Encoded === true ? Buffer.from(body, 'base64').toString('utf8') : body
     return { rawBody, bodyBytes: Buffer.byteLength(rawBody, 'utf8') }
 }
@@ -109,7 +116,7 @@ export function buildCloudFunctionRequest(event: unknown, options: RequestBuildO
     const httpEvent: HttpEvent = isRecord(event) ? event : {}
     const method = (typeof httpEvent.httpMethod === 'string' ? httpEvent.httpMethod : 'GET').toUpperCase()
     const rawPath = typeof httpEvent.path === 'string' ? httpEvent.path : '/'
-    const { rawBody, bodyBytes } = readRawBody(httpEvent)
+    const { rawBody, bodyBytes } = readRawBody(httpEvent, options.maxBodyBytes)
     if (options.maxBodyBytes !== undefined && bodyBytes > options.maxBodyBytes) {
         throw new HttpInputError(`请求体超过 ${options.maxBodyBytes} 字节上限`, 413)
     }

@@ -158,9 +158,13 @@ export function createRouteTable<TValue>(): RouteTable<TValue> {
             const params: Record<string, string> = {}
             route.keys.forEach((key, index) => {
                 const raw = matched[index + 1]
-                if (raw !== undefined) {
-                    params[key] = decodeParam(raw)
+                if (raw === undefined) return
+                const decoded = decodeParam(raw)
+                // 通配段允许跨段路径；单段参数解码后不得引入分隔符或父级跳转
+                if (key !== 'rest' && /[/\\\0]|(^|\/)\.\.(\/|$)/u.test(decoded)) {
+                    throw new HttpInputError('路径参数不合法')
                 }
+                params[key] = decoded
             })
             return { hit: { value, params } }
         }

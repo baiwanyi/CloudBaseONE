@@ -6,7 +6,7 @@
  * 一律按泄露处理，吊销该设备全部会话。
  */
 import { DEFAULT_DAILY_QUOTA, DEFAULT_DEVICE_ACTIONS, DEVICE_NAME_MAX_LENGTH, PAIRING_TTL_MS } from './constants'
-import { createToken, encryptSecret, randomHex, sha256Hex } from './crypto'
+import { createToken, decryptSecret, encryptSecret, randomHex, sha256Hex } from './crypto'
 import { authInvalid, badRequest, internalError } from './errors'
 import { LIFECYCLE_MESSAGES } from './messages'
 import { createSessionManager } from './session-manager'
@@ -24,6 +24,8 @@ export interface DeviceAuthLifecycle {
     readonly disableClient: (clientId: string) => Promise<void>
     /** 读取单个设备档案：供归属校验使用，走调用方注入的档案缓存 */
     readonly readClient: (clientId: string) => Promise<ClientRecord | null>
+    /** 把已就绪的下一槽凭据提升为当前槽，供主密钥轮换完成后收口 */
+    readonly promoteNextSecret: (clientId: string) => Promise<boolean>
     readonly touchSession: (sessionId: string, lastSeenAt: number) => Promise<void>
     readonly listDevices: (group: string, limit: number, cursor: number | null) => Promise<readonly DeviceDescriptor[]>
     readonly ensureActions: (clientId: string, actions: readonly string[]) => Promise<boolean>
@@ -166,6 +168,26 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
                 })
             }
             return descriptors
+        },
+
+        async promoteNextSecret(clientId): Promise<boolean> {
+            const fresh = await store.getDoc(config.collections.clients, clientId)
+            const nextCipher = fresh?.['secretCipherNext']
+            if (typeof nextCipher !== 'string' || nextCipher.length === 0) return false
+            // 只有当前主密钥能解出下一槽，提升后才不会把设备锁死
+            try {
+                decryptSecret(nextCipher, config.masterKeys)
+            } catch {
+                return false
+            }
+            const updated = await store.updateWhere(
+                config.collections.clients,
+                { _id: clientId, secretCipherNext: nextCipher },
+                { secretCipher: nextCipher, secretCipherNext: null },
+            )
+            if (updated !== 1) return false
+            store.invalidateClientCache(clientId)
+            return true
         },
 
         async ensureActions(clientId, actions): Promise<boolean> {
