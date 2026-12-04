@@ -29,6 +29,8 @@ const setDoc = vi.fn()
 const insertDoc = vi.fn()
 const updateDoc = vi.fn()
 const updateWhere = vi.fn()
+const appendWhereArray = vi.fn()
+const updateWhereGt = vi.fn()
 const invalidateClientCache = vi.fn()
 
 const store: DeviceAuthStore = {
@@ -39,6 +41,8 @@ const store: DeviceAuthStore = {
     insertDoc,
     updateDoc,
     updateWhere,
+    appendWhereArray,
+    updateWhereGt,
     getClient,
     invalidateClientCache,
 }
@@ -102,6 +106,8 @@ function buildInput(timestamp: string, nonce: string, signature?: string, client
         signature: signature ?? sign(CLIENT_ID, timestamp, nonce, RAW_BODY, SECRET),
         rawBody: RAW_BODY,
         clientIp,
+        action: 'demo.action',
+        account: 'acct-demo',
     }
 }
 
@@ -154,16 +160,16 @@ describe('nonce 先占位后执行', () => {
         )
     })
 
-    it('占位记录的 expireAt 覆盖两个时间窗加 60 秒', async () => {
-        const before = Date.now()
+    it('占位记录的 expireAt 取服务器时间与请求时间的较小上界', async () => {
         const timestamp = currentTimestamp()
         await expect(verifySignatureRequest(buildInput(timestamp, randomHex(16)))).resolves.toMatchObject({ kind: 'signature' })
 
         const payload = insertDoc.mock.calls[0]?.[2]
         const expireAt = payload?.['expireAt']
-        const expected = 2 * WINDOW_SECONDS * 1000 + 60_000
-        expect(expireAt).toBeGreaterThanOrEqual(before + expected)
-        expect(expireAt).toBeLessThanOrEqual(Date.now() + expected)
+        const serverBound = Date.now() + 2 * WINDOW_SECONDS * 1000 + 60_000
+        const requestBound = Number.parseInt(timestamp, 10) * 1000 + WINDOW_SECONDS * 1000 + 60_000
+        expect(expireAt).toBeLessThanOrEqual(serverBound)
+        expect(expireAt).toBeLessThanOrEqual(requestBound)
     })
 
     it('同一 nonce 第二次请求按重放拒绝', async () => {
@@ -242,9 +248,11 @@ describe('会话活跃时间', () => {
 })
 
 describe('动作授权命名', () => {
-    it('cloudbase.* 授权点分动作 cloudbase.info，但不授权斜杠路径 cloudbase/info', () => {
-        expect(isActionAllowed(['cloudbase.*'], 'cloudbase.info')).toBe(true)
-        expect(isActionAllowed(['cloudbase.*'], 'cloudbase/info')).toBe(false)
+    it('cloudbase/* 授权斜杠路径与点分动作，device.auth/* 自管理端点始终放行', () => {
+        expect(isActionAllowed(['cloudbase/*'], 'cloudbase/info')).toBe(true)
+        expect(isActionAllowed(['cloudbase/*'], 'cloudbase.info')).toBe(true)
+        expect(isActionAllowed([], 'device.auth/session')).toBe(true)
+        expect(isActionAllowed(['cloudbase/*'], 'other/info')).toBe(false)
     })
 })
 

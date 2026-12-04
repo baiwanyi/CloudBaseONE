@@ -7,5 +7,5 @@
 const path = require('node:path')
 const { createRequire } = require('node:module')
 
-const nodeRequire = createRequire(path.resolve(__dirname, '../../cloudbase/package.json'))
+const nodeRequire = createRequire(path.resolve(__dirname, '../package.json'))
 module.exports = nodeRequire('@cloudbase/js-sdk')

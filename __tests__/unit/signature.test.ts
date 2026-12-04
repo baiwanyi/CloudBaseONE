@@ -75,6 +75,8 @@ describe('签名大小写', () => {
             signature,
             rawBody: RAW_BODY,
             clientIp: null,
+            action: null,
+            account: null,
         }
     }
 

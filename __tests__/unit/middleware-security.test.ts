@@ -158,9 +158,9 @@ describe('来源 IP 解析', () => {
         expect(resolveClientIp({ requestContext: { sourceIp: 'unknown', clientIp: '10.0.0.1' } })).toBe('10.0.0.1')
     })
 
-    it('候选全不命中时按值兜底识别，并折叠 IPv4-mapped 地址', () => {
-        const event = { requestContext: { appId: 'env-xxx', upstreamSourceIp: '::ffff:192.168.1.1' } }
-        expect(resolveClientIp(event)).toBe('192.168.1.1')
+    it('不按字段名后缀兜底，避免客户端可写字段伪造来源 IP', () => {
+        const event = { requestContext: { appId: 'env-xxx', xRealIp: '1.2.3.4', upstreamSourceIp: '::ffff:192.168.1.1' } }
+        expect(resolveClientIp(event)).toBeNull()
     })
 
     it('指定字段时只认该字段，不做兜底', () => {

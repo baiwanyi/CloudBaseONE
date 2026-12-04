@@ -16,6 +16,8 @@ const setDoc = vi.fn()
 const insertDoc = vi.fn()
 const updateDoc = vi.fn()
 const updateWhere = vi.fn()
+const appendWhereArray = vi.fn()
+const updateWhereGt = vi.fn()
 const invalidateClientCache = vi.fn()
 
 const store: DeviceAuthStore = {
@@ -26,6 +28,8 @@ const store: DeviceAuthStore = {
     insertDoc,
     updateDoc,
     updateWhere,
+    appendWhereArray,
+    updateWhereGt,
     getClient,
     invalidateClientCache,
 }
@@ -51,6 +55,7 @@ beforeEach(() => {
     // 默认返回空页：会话上限复核等额外查询不会干扰单次 mockResolvedValueOnce 的用例
     queryDocs.mockResolvedValue([])
     updateWhere.mockResolvedValue(1)
+    updateDoc.mockResolvedValue(1)
     getDoc.mockResolvedValue(null)
 })
 
@@ -141,7 +146,7 @@ describe('refreshSession', () => {
 
     it('先写新会话再撤销旧会话，避免中途失败把用户强制登出', async () => {
         queryDocs.mockResolvedValueOnce([activeSession()])
-        getClient.mockResolvedValueOnce({ record: { _id: 'dev-1', status: 'active' }, isDegraded: false })
+        getDoc.mockResolvedValueOnce({ _id: 'dev-1', status: 'active' })
         updateWhere.mockResolvedValueOnce(1)
 
         const grant = await lifecycle.refreshSession('refresh-token', 'ua')
@@ -170,7 +175,10 @@ describe('refreshSession', () => {
         }
         queryDocs.mockImplementation(async (_collection, condition) =>
             'refreshHash' in condition ? [revokedSession] : [])
-        getClient.mockResolvedValue({ record: { _id: 'dev-1', status: 'active' }, isDegraded: false })
+        getDoc.mockImplementation(async (collection) =>
+            collection === TEST_COLLECTIONS.clients
+                ? { _id: 'dev-1', status: 'active' }
+                : { graceConsumedAt: Date.now() })
         // 首次宽限期占位成功，第二次重放占位失败；上限复核使用默认返回值 1
         let isGraceClaimed = false
         updateWhere.mockImplementation(async (_collection, condition) => {
@@ -191,15 +199,16 @@ describe('refreshSession', () => {
             expect.objectContaining({ graceConsumedAt: expect.any(Number) }),
         )
 
-        await expect(lifecycle.refreshSession('refresh-token', 'ua')).rejects.toThrow('疑似泄露')
-        expect(updateWhere).toHaveBeenCalledWith(
+        await expect(lifecycle.refreshSession('refresh-token', 'ua')).rejects.toThrow('请稍后重试')
+        expect(updateWhere).not.toHaveBeenCalledWith(
             TEST_COLLECTIONS.sessions,
             { clientId: 'dev-1', status: 'active' },
-            { status: 'revoked', expireAt: expect.any(Number) },
+            expect.anything(),
         )
     })
 
     it('超出宽限期的旧令牌重用吊销该设备全部会话', async () => {
+        getDoc.mockResolvedValueOnce({ _id: 'dev-1', status: 'active' })
         queryDocs.mockResolvedValueOnce([{
             ...activeSession(),
             status: 'revoked',
@@ -216,7 +225,8 @@ describe('refreshSession', () => {
 
     it('设备被停用时拒绝续期且不写新会话', async () => {
         queryDocs.mockResolvedValueOnce([activeSession()])
-        getClient.mockResolvedValueOnce({ record: { _id: 'dev-1', status: 'disabled' }, isDegraded: false })
+        getDoc.mockImplementation(async (collection) =>
+            collection === TEST_COLLECTIONS.clients ? { _id: 'dev-1', status: 'disabled' } : null)
 
         await expect(lifecycle.refreshSession('refresh-token', 'ua')).rejects.toThrow('已被停用')
         expect(setDoc).not.toHaveBeenCalled()
@@ -224,10 +234,10 @@ describe('refreshSession', () => {
 
     it('并发轮换失败且旧会话已进入宽限期时只要求重试，不吊销全部会话', async () => {
         queryDocs.mockResolvedValueOnce([activeSession()])
-        getClient.mockResolvedValueOnce({ record: { _id: 'dev-1', status: 'active' }, isDegraded: false })
         // CAS 撤销旧会话失败
         updateWhere.mockResolvedValueOnce(0)
-        // 回读旧会话：已被对方推进到宽限期
+        // 第一次读档案，第二次回读旧会话：已被对方推进到宽限期
+        getDoc.mockResolvedValueOnce({ _id: 'dev-1', status: 'active' })
         getDoc.mockResolvedValueOnce({
             _id: 'session-1',
             status: 'revoked',
@@ -235,7 +245,10 @@ describe('refreshSession', () => {
         })
 
         await expect(lifecycle.refreshSession('refresh-token', 'ua')).rejects.toThrow('请稍后重试')
-        expect(updateDoc).toHaveBeenCalledWith(TEST_COLLECTIONS.sessions, expect.any(String), { status: 'revoked' })
+        expect(updateDoc).toHaveBeenCalledWith(TEST_COLLECTIONS.sessions, expect.any(String), {
+            status: 'revoked',
+            expireAt: expect.any(Number),
+        })
         // 没有触发 revokeAllSessions（其条件为 clientId + status active）
         expect(updateWhere).not.toHaveBeenCalledWith(
             TEST_COLLECTIONS.sessions,
@@ -246,8 +259,8 @@ describe('refreshSession', () => {
 
     it('并发轮换失败且旧会话超宽限期时按泄露吊销全部会话', async () => {
         queryDocs.mockResolvedValueOnce([activeSession()])
-        getClient.mockResolvedValueOnce({ record: { _id: 'dev-1', status: 'active' }, isDegraded: false })
         updateWhere.mockResolvedValueOnce(0)
+        getDoc.mockResolvedValueOnce({ _id: 'dev-1', status: 'active' })
         getDoc.mockResolvedValueOnce({
             _id: 'session-1',
             status: 'revoked',
@@ -262,7 +275,7 @@ describe('refreshSession', () => {
 describe('pairDevice', () => {
     it('设备名剔除控制字符后落库', async () => {
         getDoc.mockResolvedValueOnce({ group: 'home', expiresAt: Date.now() + 60_000 })
-        updateWhere.mockResolvedValueOnce(1)
+        updateWhereGt.mockResolvedValueOnce(1)
         insertDoc.mockResolvedValueOnce(true)
 
         await lifecycle.pairDevice('ABCD2345', '  客厅\r\nX  ')
