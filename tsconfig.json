@@ -31,6 +31,7 @@
         "sdk/**/*.ts",
         "packages/runtime/src/**/*.ts",
         "packages/device-auth/src/**/*.ts",
+        "packages/wechat-mp/src/**/*.ts",
         "packages/cli/src/**/*.ts",
         "cloudfunctions/**/*.ts",
         "cloudbaseone-skill/templates/**/*.ts",
