@@ -259,7 +259,8 @@ function getBreaker(): CircuitBreaker {
         breaker = createCircuitBreaker({
             store: createCircuitStore(),
             cacheTtlMs: CIRCUIT_CACHE_TTL_MS,
-            recordId: (scope: string): string => `circuit:${scope}`,
+            // 数据库文档 ID 不接受冒号等字符，作用域名须先规范化为字母数字与连字符
+            recordId: (scope: string): string => `circuit-${scope.replace(/[^A-Za-z0-9_-]/gu, '-')}`,
             openDurationMs,
             networkFailureThreshold: NETWORK_FAILURE_THRESHOLD,
             networkFailureMs: NETWORK_FAILURE_MS,
