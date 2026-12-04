@@ -1,18 +1,15 @@
 /**
- * 健康检查响应组装：把健康数据与路由/兜底失败统一包装成六字段包络。
- * 复用约定：包络构造一律委托 shared/envelope，本模块只提供健康检查专属的数据形状与组装规则；
- * 作用域直接复用 middleware 的 RequestScopeBase，避免与入口工厂的字段口径漂移。
- * 关键约束：成功与失败分支的 meta 恒含 attempts/durationMs；`buildFailure` 只回显固定文案，
- * 公开端点不得暴露原始异常 message；唯一例外是中间件生成的 HttpInputError——它的消息本就面向
- * 客户端，状态码必须保留（413 体积超限、400 输入非法），否则会被统一吞成 500；
- * 二次兜底在 index.ts 内联构造，不与此模块共用。
+ * 健康检查响应组装：把健康数据与路由/异常失败统一包装成六字段包络。
+ * 复用约定：包络构造全部委托 shared/envelope；作用域复用 lib/scope 的定义，
+ * 耗时由单调时钟起点计算，覆盖建域到包络构造的完整区间。
+ * 关键约束：成功与失败分支的 meta 恒含 attempts/durationMs；公开端点只回固定文案，
+ * 不暴露原始异常 message；HttpInputError 的面向客户端文案与状态码必须保留。
  */
+import type { DispatchResult } from '../../../packages/runtime/src/middleware'
 import type { NormalizedFailure } from '../../../packages/runtime/src/shared/error-normalizer'
-import { type DispatchResult, HttpInputError, type RequestScopeBase } from '../../../packages/runtime/src/middleware'
+import type { HealthScope } from './scope'
+import { HttpInputError } from '../../../packages/runtime/src/middleware'
 import { failEnvelope, internalEnvelope, okEnvelope, type Envelope, type EnvelopeMeta } from '../../../packages/runtime/src/shared/envelope'
-
-/** 健康检查作用域：复用中间件公共字段 */
-export type HealthScope = RequestScopeBase
 
 /** 健康检查对外数据形状：固定四项，新增字段须同步 api 契约说明 */
 export interface HealthData {
@@ -25,9 +22,9 @@ export interface HealthData {
 /** 健康检查响应：数据为固定形状，成功分支恒非空 */
 export type HealthPayload = Envelope<HealthData | null>
 
-/** 组装 meta：健康检查不重试、不刷新令牌，只报耗时 */
+/** 组装 meta：耗时取单调时钟，与日志口径一致且不受系统时钟回拨影响 */
 export function buildMeta(scope: HealthScope): EnvelopeMeta {
-    return { attempts: 0, durationMs: Date.now() - scope.startedAt }
+    return { attempts: 0, durationMs: performance.now() - scope.startMono }
 }
 
 /** 组装成功响应：action 为 null，六字段包络恒定 */
