@@ -7,7 +7,7 @@
 /** 布尔标志白名单：这些标志永不消耗下一个 token，避免把子命令名当成取值吞掉 */
 const BOOLEAN_FLAGS = new Set([
     'json', 'dry-run', 'verbose', 'version', 'v', 'help', 'h', 'list', 'device',
-    'fail-on-budget', 'update-baseline', 'report', 'allow-empty-env-id', 'watch', 'w',
+    'fail-on-budget', 'update-baseline', 'report', 'allow-empty-env-id', 'watch', 'w', 'yes',
 ])
 
 /** 判断是否为布尔标志（`--no-x` 同为布尔） */

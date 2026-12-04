@@ -36,6 +36,19 @@ describe('cbf 命令入口', () => {
         expect(payload).toMatchObject({ command: 'function list', ok: true, exitCode: 0 })
     })
 
+    it('cleanup 未知子命令以 E_USAGE 拒绝', () => {
+        const result = runCli(['cleanup', 'everything'])
+        expect(result.status).toBe(2)
+        expect(result.stderr).toContain('E_USAGE')
+    })
+
+    it('--help 列出 cleanup 命令', () => {
+        const result = runCli(['--help'])
+        expect(result.status).toBe(0)
+        expect(result.stdout).toContain('cleanup functions --yes')
+        expect(result.stdout).toContain('cleanup collections --yes')
+    })
+
     it('未知命令以 2 退出并输出 E_USAGE', () => {
         const result = runCli(['nope'])
         expect(result.status).toBe(2)
