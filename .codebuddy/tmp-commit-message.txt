@@ -1,6 +1,0 @@
-refactor: 完成 device-auth 审计修复、优化与重构
-
-- 审计修复：收紧 action/account 授权、失败计数条件清除、宽限期重试与会话字段校验、主密钥严格解析
-- 优化：改用 runSideEffectDetached、提取分页常量与 SessionDoc、listDevices 与会话时间字段增加有限性校验
-- 重构：拆分 refreshSession 状态机、共享自管理动作枚举、提取 claimClientId 与 claimNonce
-- 验证：typecheck 与 ESLint 均 0 错误，单测 6 文件 78 项全部通过
