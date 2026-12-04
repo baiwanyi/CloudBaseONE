@@ -2,11 +2,11 @@
  * 云函数部署脚本：自检通过后逐个进入 .cloudbase/<fn>/ 执行 fn deploy --dir . --force。
  * 复用约定：prepare-env 与 build 之后调用；包自检复用 verify-bundle.mjs 的同一套判据；
  * CLI 用 require.resolve('@cloudbase/cli') 定位，规避 Windows npx shim。
- * 关键约束：部署前删除已存在的同名路由与函数，确保每次均为全新创建，避免残留状态导致形态或路由漂移；
+ * 关键约束：同名函数用 --force 覆盖部署，不删除旧函数与路由——上传或路由校正失败时旧服务继续可用；
  * 显式传 --install-dependency false，查询与路由命令显式带 -e envId（fn 命令不支持该参数，
  * 环境由 cwd 下 cloudbaserc.json 提供），所有 CLI 调用设超时避免挂起；
- * 自检不通过时不上传任何函数；Web 函数始终传 --httpFn 与 --path；
- * 部署后校验路由为 WEB_SCF + $LATEST + 透传，不符则删除后重建；任一环节失败即以非零码退出；
+ * 自检不通过时不上传任何函数；Web 函数始终传 --httpFn，--path 仅在路由不存在时传（避免路径占用报错）；
+ * 部署后校验路由为 WEB_SCF + $LATEST + 透传，不符则 edit 校正；任一环节失败即以非零码退出；
  * --only <a,b> 只部署指定函数，用于分批上线；未匹配到任何产物时直接报错，不做静默降级。
  */
 import { spawnSync } from 'node:child_process'
@@ -74,36 +74,7 @@ function readEnvId() {
     return envId
 }
 
-/** 判断函数是否已存在：detail 成功且返回运行时会包含 Runtime 字段 */
-function functionExists(name, cliEntry, envId, cwd) {
-    const result = runCli(cliEntry, ['fn', 'detail', name, '-e', envId, '--json'], cwd)
-    return result.status === 0 && (result.stdout ?? '').includes('"Runtime"')
-}
-
-/** 删除已存在的同名函数：返回 'absent' | 'deleted' | 'failed' */
-function removeFunctionIfExists(name, cliEntry, envId, cwd) {
-    if (!functionExists(name, cliEntry, envId, cwd)) {
-        return 'absent'
-    }
-    const result = runCli(cliEntry, ['fn', 'delete', name, '--json'], cwd)
-    return result.status === 0 ? 'deleted' : 'failed'
-}
-
-/** 删除已存在的同名路由：返回是否删除成功；路由不存在时视为成功 */
-function removeRouteIfExists(routePath, cliEntry, envId, routeExists = true) {
-    if (!routeExists) {
-        return true
-    }
-    const result = runCli(
-        cliEntry,
-        ['routes', 'delete', gatewayDomain, '-e', envId, '-p', routePath, '--json'],
-        projectRoot,
-        'Y\n',
-    )
-    return result.status === 0
-}
-
-/** 查询网关路由表：按路径索引完整路由对象，用于占用判定与类型校正 */
+/** 查询网关路由表：按路径索引完整路由对象，用于类型校正 */
 function listGatewayRoutes(cliEntry, envId) {
     const result = runCli(cliEntry, ['routes', 'list', '-e', envId, '--json'], projectRoot)
     if (result.status !== 0) {
@@ -147,8 +118,8 @@ function syncWebRoute(name, cliEntry, envId) {
 
 /**
  * 逐个部署并汇总：串行避免同名函数并发覆盖，单点失败不中断其余函数。
- * 每个函数部署前先删除已存在的同名路由与函数，确保按首次创建处理；
- * 带 scf_bootstrap 的产物始终传 --httpFn 与 --path，部署后校验路由为 WEB_SCF + $LATEST + 透传。
+ * 同名函数直接 --force 覆盖，不删除旧函数与路由，上传失败时线上服务保持可用；
+ * 带 scf_bootstrap 的产物始终传 --httpFn，--path 仅在路由不存在时传；部署后校正路由为 WEB_SCF + $LATEST + 透传。
  */
 function deployAll(functionNames, cliEntry, envId, isDryRun = false) {
     // 预演：只打印将要执行的命令，不做任何云端查询与上传（因此无需登录）
@@ -161,9 +132,10 @@ function deployAll(functionNames, cliEntry, envId, isDryRun = false) {
             if (isWebBundle) {
                 args.push('--httpFn', '--path', `/${name}`)
             }
-            console.log(`  [${name}] tcb routes delete ${gatewayDomain} -e <envId> -p /${name} --json  # 若已存在`)
-            console.log(`  [${name}] tcb fn delete ${name} --json  # 若已存在`)
             console.log(`  [${name}] tcb ${args.join(' ')}`)
+            if (isWebBundle) {
+                console.log('           路由已存在时省略 --path，避免路径占用报错')
+            }
             console.log(`           cwd = .cloudbase/${name}（${isWebBundle ? 'Web 函数' : 'Event 函数'}）`)
         }
         console.log('[dry-run] 产物自检已通过；实际部署请去掉 --dry-run')
@@ -175,49 +147,37 @@ function deployAll(functionNames, cliEntry, envId, isDryRun = false) {
         const cwd = path.join(distRoot, name)
         const isWebBundle = existsSync(path.join(cwd, 'scf_bootstrap'))
         const routePath = `/${name}`
-        const route = gatewayRoutes.get(routePath)
+        const routeExists = gatewayRoutes.has(routePath)
 
-        // 先删后建：删除已存在的函数与路由，避免形态锁定与路由类型漂移
-        const removedRoute = removeRouteIfExists(routePath, cliEntry, envId, route !== undefined)
-        const removedFunction = removeFunctionIfExists(name, cliEntry, envId, cwd)
-        if (!removedRoute || removedFunction === 'failed') {
-            results.push({ name, status: 1, removedFunction, removedRoute, routeStatus: null, cleanupFailed: true })
-            continue
-        }
-
-        // fn deploy 无 -e 参数，环境由 cwd 下 .cloudbase/<fn>/cloudbaserc.json 提供
+        // fn deploy 无 -e 参数，环境由 cwd 下 .cloudbase/<fn>/cloudbaserc.json 提供；
+        // 路由已存在时不能传 --path，否则 CLI 创建路由会报路径占用
         const args = ['fn', 'deploy', name, '--dir', '.', '--force', '--install-dependency', 'false', '--yes']
         if (isWebBundle) {
-            args.push('--httpFn', '--path', routePath)
+            args.push('--httpFn')
+            if (!routeExists) {
+                args.push('--path', routePath)
+            }
         }
         const result = runCli(cliEntry, args, cwd)
-        const deployed = result.status === 0
 
         let routeStatus = null
-        if (deployed && isWebBundle) {
+        if (result.status === 0 && isWebBundle) {
             routeStatus = syncWebRoute(name, cliEntry, envId)
         }
         results.push({
             name,
-            status: deployed && (routeStatus === null || routeStatus.ok) ? 0 : 1,
-            removedFunction,
-            removedRoute,
+            status: result.status === 0 && (routeStatus === null || routeStatus.ok) ? 0 : 1,
             routeStatus,
         })
     }
 
     console.log('\n===== 部署结果汇总 =====')
     for (const result of results) {
-        const label = result.status !== 0
-            ? `失败（exit ${result.status}）`
-            : result.cleanupFailed === true ? '清理失败' : '成功'
-        const cleanup = result.cleanupFailed === true
-            ? `（函数删除=${result.removedFunction}，路由删除=${result.removedRoute}）`
-            : ''
+        const label = result.status !== 0 ? `失败（exit ${result.status}）` : '成功'
         const routeLabel = result.routeStatus === null
             ? ''
             : `，路由${result.routeStatus.action}${result.routeStatus.ok ? '✔' : '✖'}`
-        console.log(`${result.status === 0 ? '✔' : '✖'} ${result.name}: ${label}${cleanup}${routeLabel}`)
+        console.log(`${result.status === 0 ? '✔' : '✖'} ${result.name}: ${label}${routeLabel}`)
     }
     if (results.some((result) => result.status !== 0)) {
         process.exitCode = 1
