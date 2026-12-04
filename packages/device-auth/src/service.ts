@@ -38,6 +38,33 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
         return config.listAccountHints(group)
     }
 
+    /** 以 clientId CAS 插入设备：冲突时换 ID 并同步配对记录，三次失败则回滚占位 */
+    async function claimClientId(
+        clientDoc: Record<string, unknown>,
+        pairingId: string,
+        initialClientId: string,
+    ): Promise<string> {
+        let clientId = initialClientId
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            const isCreated = await store.insertDoc(config.collections.clients, clientId, clientDoc)
+            if (isCreated) return clientId
+            const nextClientId = `dev-${randomHex(3)}`
+            const isRebound = await store.updateWhere(
+                config.collections.pairings,
+                { _id: pairingId, usedByClientId: clientId },
+                { usedByClientId: nextClientId },
+            )
+            if (isRebound !== 1) throw internalError(LIFECYCLE_MESSAGES.clientIdConflict)
+            clientId = nextClientId
+        }
+        await store.updateWhere(
+            config.collections.pairings,
+            { _id: pairingId, usedByClientId: clientId },
+            { used: false, usedByClientId: null },
+        )
+        throw internalError(LIFECYCLE_MESSAGES.clientIdConflict)
+    }
+
     const sessions = createSessionManager(config.collections, store)
 
     return {
@@ -75,10 +102,13 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
 
             const [masterKey] = config.masterKeys
             if (masterKey === undefined) throw internalError(LIFECYCLE_MESSAGES.missingMasterKey)
-            let clientId = `dev-${randomHex(3)}`
+            const clientId = `dev-${randomHex(3)}`
             const clientSecret = createToken()
             const rawGroup = pairing['group']
-            const group = typeof rawGroup === 'string' && /^[A-Za-z0-9_-]{1,64}$/u.test(rawGroup) ? rawGroup : 'home'
+            if (typeof rawGroup !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/u.test(rawGroup)) {
+                throw badRequest(LIFECYCLE_MESSAGES.pairingInvalid)
+            }
+            const group = rawGroup
             // 过期判断与未使用状态一并进入原子占位条件，避免临界时刻领取过期码或重复领取
             const isClaimed = await store.updateWhereGt(
                 config.collections.pairings,
@@ -108,28 +138,8 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
                 lastSeenAt: null,
             }
             // clientId 只有 24 位熵：原子占位，碰撞时换 ID 并同步配对记录，避免覆盖既有设备
-            let isCreated = false
-            for (let attempt = 0; attempt < 3; attempt += 1) {
-                isCreated = await store.insertDoc(config.collections.clients, clientId, clientDoc)
-                if (isCreated) break
-                const nextClientId = `dev-${randomHex(3)}`
-                const isRebound = await store.updateWhere(
-                    config.collections.pairings,
-                    { _id: pairingId, usedByClientId: clientId },
-                    { usedByClientId: nextClientId },
-                )
-                if (isRebound !== 1) throw internalError(LIFECYCLE_MESSAGES.clientIdConflict)
-                clientId = nextClientId
-            }
-            if (!isCreated) {
-                await store.updateWhere(
-                    config.collections.pairings,
-                    { _id: pairingId, usedByClientId: clientId },
-                    { used: false, usedByClientId: null },
-                )
-                throw internalError(LIFECYCLE_MESSAGES.clientIdConflict)
-            }
-            return { clientId, clientSecret, accountHints: await listAccountHints(group) }
+            const createdClientId = await claimClientId(clientDoc, pairingId, clientId)
+            return { clientId: createdClientId, clientSecret, accountHints: await listAccountHints(group) }
         },
 
         createSession: sessions.createSession,
@@ -153,8 +163,8 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
 
         /** 按偏移分页：cursor 为下一页起始偏移（0 起），排序稳定字段为 lastSeenAt */
         async listDevices(group, limit, cursor): Promise<readonly DeviceDescriptor[]> {
-            const safeLimit = Math.min(100, Math.max(1, limit))
-            const safeCursor = cursor === null ? 0 : Math.max(0, cursor)
+            const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, limit)) : 1
+            const safeCursor = cursor !== null && Number.isFinite(cursor) ? Math.max(0, cursor) : 0
             const rows = await store.queryDocs(
                 config.collections.clients,
                 { group },

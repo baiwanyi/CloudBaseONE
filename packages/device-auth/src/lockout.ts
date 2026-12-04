@@ -1,11 +1,9 @@
 /**
  * 失败锁定：跨实例共享的失败计数窗口与锁定期，状态经注入的存储适配器读写。
- * 复用约定：窗口重置复用条件更新（只重置已过期窗口），达阈值判定复用条件自增；
- * 阈值、窗口与锁定长度由调用方注入，本模块不绑定任何业务动作或错误文案。
- * 关键约束：达阈值必须是「条件自增返回 0」而不是先自增后回读，否则并发下会漏锁；
- * 窗口重置必须同步刷新 expireAt，否则存储 TTL 会在新窗口中途清掉文档、让计数归零；
- * 读失败按未锁定处理（fail-open）——HMAC 与配对码熵仍是主防线，不能因治理存储故障拒绝全部请求；
- * 成功路径只在确有历史失败时才清除记录，避免每次成功都产生一次删除写。
+ * 复用约定：窗口重置用条件更新、达阈值用条件自增，阈值与时长由调用方注入。
+ * 关键约束：达阈值须由「条件自增返回 0」判定；窗口重置同步刷新 expireAt 防止 TTL 提前清文档；
+ * 读失败按未锁定放行（fail-open），HMAC 与配对码熵是主防线；
+ * 成功路径仅清除不高于快照值的失败计数，避免抹掉并发新增的失败。
  */
 import type { LockoutState, LockoutStore } from './types'
 
@@ -32,6 +30,8 @@ export interface FailureLockout {
     readonly lock: (key: string, lockedUntil: number) => Promise<void>
     /** 清除该键的失败计数与锁定 */
     readonly clear: (key: string) => Promise<void>
+    /** 仅当失败计数不高于快照值时重置，避免抹掉并发新增的失败 */
+    readonly clearIfFailCountAtMost: (key: string, maxFailCount: number) => Promise<void>
 }
 
 /** 锁定文档主键：命名空间与业务键拼接，避免不同用途共用计数 */
@@ -114,6 +114,20 @@ export function createFailureLockout(options: FailureLockoutOptions): FailureLoc
 
         async clear(key: string): Promise<void> {
             await store.remove(recordId(namespace, key))
+        },
+
+        async clearIfFailCountAtMost(key: string, maxFailCount: number): Promise<void> {
+            const id = recordId(namespace, key)
+            const now = Date.now()
+            try {
+                await store.updateWhereLt(id, 'failCount', maxFailCount + 1, {
+                    failCount: 0,
+                    windowStart: now,
+                    expireAt: now + options.windowMs,
+                })
+            } catch {
+                // 与 read/noteFailure 同口径：治理存储故障不应让已验签成功的请求反向失败
+            }
         },
     }
 }

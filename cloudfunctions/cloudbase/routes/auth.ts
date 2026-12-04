@@ -10,6 +10,7 @@ import { handleDevices, handleLogout, handleRevokeDevice } from './handlers/devi
 import { handlePair } from './handlers/pair'
 import { handleRefresh, handleSession } from './handlers/session'
 import type { RoutePayload, RouteScope } from '../lib/response'
+import { SELF_SERVICE_ACTIONS } from '../../../packages/device-auth/src/constants'
 import { type RouteContext, type RouteDefinition } from '../../../packages/runtime/src/core'
 import { type DispatchResult, type HttpGuard } from '../../../packages/runtime/src/middleware'
 import { ENDPOINTS } from '../lib/endpoints'
@@ -58,8 +59,8 @@ const revokeDeviceRoute: RouteDefinition<RouteScope, DeviceAuthPayload> = {
     guards: [
         createClientIpGuard(),
         createAccessControlGuard(),
-        createMethodGuard('device.auth/device/revoke', ['DELETE'], methodMessageOf),
-        createSessionGuard('device.auth/device/revoke', true),
+        createMethodGuard(SELF_SERVICE_ACTIONS.revokeDevice, ['DELETE'], methodMessageOf),
+        createSessionGuard(SELF_SERVICE_ACTIONS.revokeDevice, true),
     ],
     // 通配段参数已由路由器统一解码，处理器内部直接取 params.rest，不再从原始路径切分后二次解码
     handler: handleRevokeDevice,
@@ -71,29 +72,29 @@ export const deviceRoutes: readonly RouteDefinition<RouteScope, DeviceAuthPayloa
     createDeviceRoute(
         ENDPOINTS.session,
         ['POST'],
-        'device.auth/session',
-        [createSignatureGuard('device.auth/session', true)],
+        SELF_SERVICE_ACTIONS.session,
+        [createSignatureGuard(SELF_SERVICE_ACTIONS.session, true)],
         handleSession,
     ),
     createDeviceRoute(
         ENDPOINTS.refresh,
         ['POST'],
-        'device.auth/refresh',
-        [createSignatureGuard('device.auth/refresh', true)],
+        SELF_SERVICE_ACTIONS.refresh,
+        [createSignatureGuard(SELF_SERVICE_ACTIONS.refresh, true)],
         handleRefresh,
     ),
     createDeviceRoute(
         ENDPOINTS.logout,
         ['POST'],
-        'device.auth/logout',
-        [createSessionGuard('device.auth/logout', true)],
+        SELF_SERVICE_ACTIONS.logout,
+        [createSessionGuard(SELF_SERVICE_ACTIONS.logout, true)],
         handleLogout,
     ),
     createDeviceRoute(
         ENDPOINTS.devices,
         ['GET'],
-        'device.auth/devices',
-        [createSessionGuard('device.auth/devices', false)],
+        SELF_SERVICE_ACTIONS.devices,
+        [createSessionGuard(SELF_SERVICE_ACTIONS.devices, false)],
         handleDevices,
     ),
     revokeDeviceRoute,

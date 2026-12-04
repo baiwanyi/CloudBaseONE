@@ -3,16 +3,18 @@
  * 复用约定：纯函数无状态，验签层与其它授权调用点可直接引用；裸 `*` 视为非法配置，不参与匹配。
  * 关键约束：前缀通配支持点分与斜杠两种命名，只匹配 `action === prefix` 或
  * `action.startsWith(prefix + '.')` / `action.startsWith(prefix + '/')`，避免子串越权；
- * 账号白名单非空时不接受缺省账号，空前缀通配与空动作一律拒绝。
+ * 账号白名单非空时不接受缺省账号，空前缀通配与空动作一律拒绝；自管理动作仅放行显式枚举项。
  */
 
-/** 设备自管理端点：设备凭自身凭据即可调用，不占用业务动作白名单 */
-const SELF_SERVICE_PREFIX = 'device.auth/'
+import { SELF_SERVICE_ACTIONS } from './constants'
+
+/** 自管理动作集合：由共享枚举构造，避免与路由声明漂移 */
+const selfServiceActionSet: ReadonlySet<string> = new Set(Object.values(SELF_SERVICE_ACTIONS))
 
 /** 判断动作是否在允许列表中 */
 export function isActionAllowed(patterns: readonly string[], action: string): boolean {
     if (action.length === 0) return false
-    if (action.startsWith(SELF_SERVICE_PREFIX)) return true
+    if (selfServiceActionSet.has(action)) return true
     for (const pattern of patterns) {
         if (pattern === '*' || pattern.length === 0) continue
         if (pattern.endsWith('.*') || pattern.endsWith('/*')) {

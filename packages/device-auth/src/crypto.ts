@@ -69,9 +69,16 @@ export function decryptSecret(cipherText: string, keys: readonly Buffer[]): stri
     if (parts.length !== 4 || version !== CIPHER_VERSION || ivPart === undefined || tagPart === undefined || dataPart === undefined) {
         throw new SecretDecryptError(AUTH_MESSAGES.cipherFormat)
     }
-    const iv = decodeStrictBase64(ivPart, AUTH_MESSAGES.cipherFormat)
-    const tag = decodeStrictBase64(tagPart, AUTH_MESSAGES.cipherFormat)
-    const data = decodeStrictBase64(dataPart, AUTH_MESSAGES.cipherFormat)
+    let iv: Buffer
+    let tag: Buffer
+    let data: Buffer
+    try {
+        iv = decodeStrictBase64(ivPart, AUTH_MESSAGES.cipherFormat)
+        tag = decodeStrictBase64(tagPart, AUTH_MESSAGES.cipherFormat)
+        data = decodeStrictBase64(dataPart, AUTH_MESSAGES.cipherFormat)
+    } catch {
+        throw new SecretDecryptError(AUTH_MESSAGES.cipherFormat)
+    }
     if (iv.length !== IV_BYTE_LENGTH || tag.length !== 16 || data.length === 0) {
         throw new SecretDecryptError(AUTH_MESSAGES.cipherFormat)
     }

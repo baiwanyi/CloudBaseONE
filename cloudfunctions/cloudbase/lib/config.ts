@@ -4,6 +4,7 @@
  * 管理 API 临时凭据由宿主经请求头传入并覆盖配置，不写入版本库。
  * 关键约束：不打印、不回显任何密钥；环境 ID 与主密钥必须有效，失败一律由入口归一为通用错误。
  */
+import { parseMasterKey } from '../../../packages/device-auth/src/crypto'
 
 /** 统一运行时配置 */
 export interface CloudbaseFunctionConfig {
@@ -32,9 +33,8 @@ function readString(name: string): string | null {
 function readMasterKeys(): readonly Buffer[] {
     const keys = [readString('CLOUDBASE_MASTER_KEY'), readString('CLOUDBASE_MASTER_KEY_NEXT')]
         .filter((value): value is string => value !== null)
-        .map((value) => Buffer.from(value, 'base64'))
+        .map((value) => parseMasterKey(value))
     if (keys.length === 0) throw new Error('缺少 CLOUDBASE_MASTER_KEY')
-    if (keys.some((key) => key.length !== 32)) throw new Error('主密钥须为 32 字节 base64')
     return keys
 }
 

@@ -14,7 +14,7 @@ import { AUTH_MESSAGES, SESSION_MESSAGES, SIGNATURE_MESSAGES } from './messages'
 import { assertSignatureShape, isSignatureValid, readClientSecrets } from './signature'
 import type { DeviceAuthLifecycle } from './service'
 import type { ClientRecord, DeviceAuthConfig, DeviceAuthStore, SignatureRequestInput, SessionRequestInput, AuthContext, SessionAuthContext, SessionRecord } from './types'
-import { runSideEffectSafely, sha256Hex } from '../../runtime/src/middleware'
+import { runSideEffectDetached, sha256Hex } from '../../runtime/src/middleware'
 
 /** 设备鉴权校验接口 */
 export interface DeviceAuthVerification {
@@ -26,14 +26,14 @@ export interface DeviceAuthVerification {
 }
 
 /** 收口设备可用性与动作/账号授权判定，签名与会话两个校验通道共用同一口径 */
-function assertClientUsable(client: ClientRecord, action: string | null, account: string | null): void {
+function assertClientUsable(client: ClientRecord, action: string, account: string | null): void {
     if (client.status !== 'active') throw authForbidden(SIGNATURE_MESSAGES.deviceDisabled)
     // 裸 `*` 属人工改坏的配置：默认拒绝会让设备静默失去全部权限，直接拒绝更早暴露问题
     if (hasIllegalWildcard(client.actions)) throw authForbidden(SIGNATURE_MESSAGES.illegalActions)
-    if (action !== null && !isActionAllowed(client.actions, action)) {
+    if (action.length === 0 || !isActionAllowed(client.actions, action)) {
         throw authForbidden(SESSION_MESSAGES.actionForbidden(action))
     }
-    if (account !== null && !isAccountAllowed(client.accounts, account)) {
+    if (!isAccountAllowed(client.accounts, account)) {
         throw authForbidden(SESSION_MESSAGES.accountForbidden(account))
     }
 }
@@ -68,17 +68,20 @@ function toSessionRecord(
     const lastSeenAt = raw['lastSeenAt']
     const ua = raw['ua']
     const createdAt = raw['createdAt']
+    if (typeof deviceId !== 'string' || typeof refreshHash !== 'string') {
+        throw authInvalid(SESSION_MESSAGES.incomplete)
+    }
     return {
         _id: sessionId,
         clientId,
-        deviceId: typeof deviceId === 'string' ? deviceId : '',
+        deviceId,
         status: 'active',
-        refreshHash: typeof refreshHash === 'string' ? refreshHash : '',
+        refreshHash,
         expiresAt,
-        refreshExpiresAt: typeof refreshExpiresAt === 'number' ? refreshExpiresAt : expiresAt,
-        lastSeenAt: typeof lastSeenAt === 'number' ? lastSeenAt : 0,
+        refreshExpiresAt: typeof refreshExpiresAt === 'number' && Number.isFinite(refreshExpiresAt) ? refreshExpiresAt : expiresAt,
+        lastSeenAt: typeof lastSeenAt === 'number' && Number.isFinite(lastSeenAt) ? lastSeenAt : 0,
         ua: typeof ua === 'string' ? ua : '',
-        createdAt: typeof createdAt === 'number' ? createdAt : 0,
+        createdAt: typeof createdAt === 'number' && Number.isFinite(createdAt) ? createdAt : 0,
     }
 }
 
@@ -104,6 +107,23 @@ export function createDeviceAuthVerification(
         windowMs: FAILURE_WINDOW_MS,
         lockMs: LOCK_DURATION_MS,
     })
+
+    /** 计算 nonce 过期上界并原子占位，返回是否为首次提交 */
+    async function claimNonce(clientId: string, nonce: string, timestamp: string, windowSeconds: number): Promise<boolean> {
+        const nowMs = Date.now()
+        const timestampMs = Number.parseInt(timestamp, 10) * 1000
+        // 取服务器时间与请求时间的较小上界，避免远端窗口放大
+        const expireAt = Math.min(
+            nowMs + 2 * windowSeconds * 1000 + 60_000,
+            timestampMs + windowSeconds * 1000 + 60_000,
+        )
+        return store.insertDoc(config.collections.nonces, `${clientId}:${nonce}`, {
+            clientId,
+            nonce,
+            createdAt: nowMs,
+            expireAt,
+        })
+    }
 
     return {
         async verifySignatureRequest(input): Promise<AuthContext> {
@@ -131,26 +151,14 @@ export function createDeviceAuthVerification(
             if (latestLockState.lockedUntil !== null) {
                 throw rateLimited(secondsUntil(latestLockState.lockedUntil), SIGNATURE_MESSAGES.signatureLocked)
             }
-            // 重放窗口取「服务器当前时间」与「请求时间戳」两者的较小上界，避免远端窗口放大
-            const nowMs = Date.now()
-            const timestampMs = Number.parseInt(input.timestamp, 10) * 1000
-            const expireAt = Math.min(
-                nowMs + 2 * config.signatureWindowSeconds * 1000 + 60_000,
-                timestampMs + config.signatureWindowSeconds * 1000 + 60_000,
-            )
-            const isNonceFresh = await store.insertDoc(config.collections.nonces, `${clientId}:${nonce}`, {
-                clientId,
-                nonce,
-                createdAt: Date.now(),
-                expireAt,
-            })
+            const isNonceFresh = await claimNonce(clientId, nonce, input.timestamp, config.signatureWindowSeconds)
             if (!isNonceFresh) {
                 // 重放不累计失败：否则截获一次合法请求反复重放即可把正常设备锁死
                 throw authInvalid(SIGNATURE_MESSAGES.nonceReplay)
             }
-            // 仅在确有历史失败时清除：治理存储故障时不能让已消费 nonce 的请求反向失败
+            // 仅清除不高于快照值的失败计数：验签期间并发新增的失败必须保留
             if (lockState.failCount > 0) {
-                await runSideEffectSafely('清除签名失败计数', () => lockout.clear(key))
+                await lockout.clearIfFailCountAtMost(key, lockState.failCount)
             }
 
             return {
@@ -183,7 +191,7 @@ export function createDeviceAuthVerification(
             assertClientUsable(client, action, account)
 
             const session = toSessionRecord(rawSession, sessionId, sessionClientId, sessionExpiresAt)
-            void runSideEffectSafely('更新会话活跃时间', () => lifecycle.touchSession(sessionId, session.lastSeenAt))
+            runSideEffectDetached('更新会话活跃时间', () => lifecycle.touchSession(sessionId, session.lastSeenAt))
             return {
                 kind: 'session',
                 client,

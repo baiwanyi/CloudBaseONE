@@ -75,7 +75,7 @@ describe.skipIf(!hasTestEnv)('会话生命周期', () => {
         expect(retried.refreshToken).not.toBe(refreshed.refreshToken)
 
         await expect(
-            verifySessionRequest({ sessionToken: refreshed.sessionToken, action: null, account: null }),
+            verifySessionRequest({ sessionToken: refreshed.sessionToken, action: 'cloudbase.info', account: null }),
         ).resolves.toMatchObject({ kind: 'session' })
     })
 
@@ -97,7 +97,7 @@ describe.skipIf(!hasTestEnv)('会话生命周期', () => {
         })
         // 新会话也应被一并吊销（泄露处置：吊销该设备全部会话）
         await expect(
-            verifySessionRequest({ sessionToken: refreshed.sessionToken, action: null, account: null }),
+            verifySessionRequest({ sessionToken: refreshed.sessionToken, action: 'cloudbase.info', account: null }),
         ).rejects.toMatchObject({ code: 'AUTH_INVALID' })
     })
 
@@ -130,7 +130,7 @@ describe.skipIf(!hasTestEnv)('会话生命周期', () => {
 
         await disableClient(client._id)
         await expect(
-            verifySessionRequest({ sessionToken: grant.sessionToken, action: null, account: null }),
+            verifySessionRequest({ sessionToken: grant.sessionToken, action: 'cloudbase.info', account: null }),
         ).rejects.toMatchObject({ code: 'AUTH_INVALID' })
     })
 })

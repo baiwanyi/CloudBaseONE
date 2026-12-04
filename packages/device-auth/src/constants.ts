@@ -9,13 +9,22 @@ import type { DailyQuota } from './types'
 /** 新配对设备默认动作：对外动作统一为斜杠形式，device.auth/* 自管理端点由准入闸门豁免 */
 export const DEFAULT_DEVICE_ACTIONS = ['cloudbase/*'] as const
 
-/** 会话与配对有效期 */
+/** 设备自管理动作：验签豁免与路由声明共用同一份枚举 */
+export const SELF_SERVICE_ACTIONS = {
+    session: 'device.auth/session',
+    refresh: 'device.auth/refresh',
+    logout: 'device.auth/logout',
+    devices: 'device.auth/devices',
+    revokeDevice: 'device.auth/device/revoke',
+} as const
+
 /**
  * 日配额默认值：新配对设备按此额度落库，历史档案缺失字段时也按此补齐。
  * 语义上「未配置」等于「标准额度」而不是「禁止」，显式写 0 才表示该档位禁止调用。
  */
 export const DEFAULT_DAILY_QUOTA: DailyQuota = { read: 5000, write: 300, upload: 100, publish: 5 }
 
+/** 会话与配对有效期 */
 export const SESSION_TTL_SECONDS = 7200
 export const REFRESH_TTL_SECONDS = 2_592_000
 export const PAIRING_TTL_MS = 10 * 60 * 1000

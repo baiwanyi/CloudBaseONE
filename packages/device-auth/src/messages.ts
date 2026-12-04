@@ -11,7 +11,7 @@ const DEVICE_DISABLED = '该设备已被停用，请重新配对'
 /** 通用失败文案 */
 export const AUTH_MESSAGES = {
     internal: '设备鉴权服务异常，请稍后重试',
-    credentialUndecryptable: '设备凭据无法解密，请检查主密钥配置或重新配对',
+    credentialUndecryptable: '设备凭据无效，请重新配对',
     degradedWriteBlocked: '设备档案读取降级，暂不可执行写操作，请稍后重试',
     cipherFormat: '凭据密文格式不合法',
     cipherUndecryptable: '凭据密文无法解密',
@@ -39,7 +39,7 @@ export const SESSION_MESSAGES = {
     expired: '会话已过期，请重新建立会话',
     deviceMissing: '设备记录不存在，请重新配对',
     actionForbidden: (action: string): string => `当前设备未被授权调用 ${action}`,
-    accountForbidden: (account: string): string => `当前设备未被授权操作账号 ${account}`,
+    accountForbidden: (account: string | null): string => `当前设备未被授权操作账号 ${account ?? '（未指定）'}`,
 } as const
 
 /** 配对与生命周期文案 */

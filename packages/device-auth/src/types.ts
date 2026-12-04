@@ -121,8 +121,8 @@ export interface SignatureRequestInput {
     readonly signature: string
     readonly rawBody: string
     readonly clientIp: string | null
-    /** 本次请求对应的动作，命中路由后由调用方传入，用于设备动作白名单校验 */
-    readonly action: string | null
+    /** 本次请求对应的动作，命中路由后由调用方传入，必填以杜绝绕过动作白名单 */
+    readonly action: string
     /** 本次请求对应的账号，用于设备账号白名单校验 */
     readonly account: string | null
 }
@@ -130,7 +130,8 @@ export interface SignatureRequestInput {
 /** B 类会话请求入参 */
 export interface SessionRequestInput {
     readonly sessionToken: string
-    readonly action: string | null
+    /** 本次请求对应的动作，必须由调用方显式传入 */
+    readonly action: string
     readonly account: string | null
 }
 

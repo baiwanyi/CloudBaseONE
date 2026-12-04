@@ -224,7 +224,7 @@ describe('会话活跃时间', () => {
     it('校验成功后异步更新 lastSeenAt', async () => {
         const sessionToken = 'a'.repeat(64)
         getDoc.mockResolvedValue(makeSessionRecord(Date.now() - 120_000))
-        await expect(verifySessionRequest({ sessionToken, action: null, account: null })).resolves.toMatchObject({
+        await expect(verifySessionRequest({ sessionToken, action: 'demo.action', account: 'acct-demo' })).resolves.toMatchObject({
             kind: 'session',
         })
         await vi.waitFor(() => {
@@ -239,7 +239,7 @@ describe('会话活跃时间', () => {
     it('一分钟内已更新过则不再写库', async () => {
         const sessionToken = 'b'.repeat(64)
         getDoc.mockResolvedValue(makeSessionRecord(Date.now()))
-        await expect(verifySessionRequest({ sessionToken, action: null, account: null })).resolves.toMatchObject({
+        await expect(verifySessionRequest({ sessionToken, action: 'demo.action', account: 'acct-demo' })).resolves.toMatchObject({
             kind: 'session',
         })
         await Promise.resolve()
@@ -248,10 +248,11 @@ describe('会话活跃时间', () => {
 })
 
 describe('动作授权命名', () => {
-    it('cloudbase/* 授权斜杠路径与点分动作，device.auth/* 自管理端点始终放行', () => {
+    it('cloudbase/* 授权斜杠路径与点分动作，自管理端点仅放行显式枚举项', () => {
         expect(isActionAllowed(['cloudbase/*'], 'cloudbase/info')).toBe(true)
         expect(isActionAllowed(['cloudbase/*'], 'cloudbase.info')).toBe(true)
         expect(isActionAllowed([], 'device.auth/session')).toBe(true)
+        expect(isActionAllowed([], 'device.auth/arbitrary')).toBe(false)
         expect(isActionAllowed(['cloudbase/*'], 'other/info')).toBe(false)
     })
 })
@@ -269,7 +270,7 @@ describe('降级与非法配置', () => {
         getClient.mockResolvedValue({ record: makeClient(), isDegraded: true })
         getDoc.mockResolvedValue(makeSessionRecord(Date.now()))
 
-        const auth = await verifySessionRequest({ sessionToken: 'c'.repeat(64), action: null, account: null })
+        const auth = await verifySessionRequest({ sessionToken: 'c'.repeat(64), action: 'demo.action', account: 'acct-demo' })
 
         expect(auth.isDegraded).toBe(true)
         expect(() => assertNotDegraded(auth)).toThrow('读取降级')
@@ -278,7 +279,7 @@ describe('降级与非法配置', () => {
     it('档案正常时 assertNotDegraded 放行', async () => {
         getDoc.mockResolvedValue(makeSessionRecord(Date.now()))
 
-        const auth = await verifySessionRequest({ sessionToken: 'd'.repeat(64), action: null, account: null })
+        const auth = await verifySessionRequest({ sessionToken: 'd'.repeat(64), action: 'demo.action', account: 'acct-demo' })
 
         expect(auth.isDegraded).toBe(false)
         expect(() => assertNotDegraded(auth)).not.toThrow()
