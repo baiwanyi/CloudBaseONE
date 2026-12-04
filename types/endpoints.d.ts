@@ -4,10 +4,10 @@
  */
 
 /** 已部署的函数名 */
-export type FunctionName = 'cloudbase' | 'health'
+export type FunctionName = "cloudbase" | "health" | "wechat"
 
 /** 对外 HTTP 挂载路径（event 形态不占用路径） */
-export type HttpRoute = '/cloudbase' | '/health'
+export type HttpRoute = "/cloudbase" | "/health" | "/wechat"
 
 /** 单个函数的对外契约 */
 export interface FunctionDescriptor {
@@ -25,4 +25,4 @@ export interface FunctionDescriptor {
 export declare const FUNCTIONS: readonly FunctionDescriptor[]
 
 /** 六字段响应包络：直接复用运行时定义，避免两份契约漂移 */
-export type { Envelope, EnvelopeError } from '../../packages/runtime/src/shared/envelope'
+export type { Envelope, EnvelopeError } from '../packages/runtime/src/shared/envelope'

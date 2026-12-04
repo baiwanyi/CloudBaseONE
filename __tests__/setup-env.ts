@@ -7,3 +7,5 @@
 
 process.env['CLOUDBASE_ENV_ID'] ??= 'test-env'
 process.env['CLOUDBASE_MASTER_KEY'] ??= Buffer.alloc(32, 7).toString('base64')
+process.env['WECHAT_MASTER_KEY'] ??= Buffer.alloc(32, 9).toString('base64')
+process.env['WECHAT_ADMIN_KEY'] ??= 'test-admin-key-0123456789abcdef0123456789abcdef'
