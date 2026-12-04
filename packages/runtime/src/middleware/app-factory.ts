@@ -14,7 +14,7 @@ import { type HttpGuard, runGuards } from './middleware-chain'
 import { createRequestId as defaultRequestId } from './security/crypto'
 import { runSideEffectDetached, runSideEffectSafely } from './security/fail-safe'
 import type { CloudFunctionRequest, DispatchResult, HttpResponse, RequestScopeBase } from './http/types'
-import { failEnvelope } from '../shared/envelope'
+import { failEnvelope, internalEnvelope } from '../shared/envelope'
 
 /** 作用域种子：解析之前即可确定的请求级元信息 */
 export interface ScopeSeed {
@@ -30,6 +30,14 @@ export interface CompletionInput<TScope extends RequestScopeBase, TPayload> {
     readonly method: string
     /** 剥掉挂载前缀后的路径，解析失败时为空串 */
     readonly path: string
+}
+
+/** 响应渲染入参：允许业务按分发结果在 JSON 与原始内容出口之间选择 */
+export interface RenderInput<TScope extends RequestScopeBase, TPayload> {
+    readonly result: DispatchResult<TPayload>
+    readonly scope: TScope
+    readonly extraHeaders: Readonly<Record<string, string>>
+    readonly securityHeaders: Readonly<Record<string, string>>
 }
 
 /** createHttpFunction 工厂选项 */
@@ -58,6 +66,8 @@ export interface HttpFunctionOptions<TScope extends RequestScopeBase, TPayload> 
     readonly resolveClientIp?: (event: unknown) => string | null
     /** 按分发结果附加响应头（如 Retry-After） */
     readonly resolveResponseHeaders?: (result: DispatchResult<TPayload>, scope: TScope) => Readonly<Record<string, string>> | undefined
+    /** 响应渲染出口：缺省 JSON 包络；需要返回 XML/纯文本/二进制时注入原始响应出口 */
+    readonly render?: (input: RenderInput<TScope, TPayload>) => HttpResponse
     /** 完成钩子：响应渲染前调用，用于请求日志；其异常被吞掉，不影响响应 */
     readonly onCompleted?: (input: CompletionInput<TScope, TPayload>) => void | Promise<void>
     /** 是否等待完成钩子结束再返回；审计类函数开启，缺省不等待（云函数返回后实例可能被冻结） */
@@ -156,6 +166,25 @@ async function runCompletionHook<TPayload, TScope extends RequestScopeBase>(
 }
 
 /**
+ * 渲染响应：自定义出口抛错时回落到六字段兜底包络，保证出口永不抛到平台。
+ * 兜底不能用业务载荷直接序列化——原始出口的载荷（XML/纯文本）不是包络形状。
+ */
+function renderSafely<TPayload, TScope extends RequestScopeBase>(
+    render: (input: RenderInput<TScope, TPayload>) => HttpResponse,
+    input: RenderInput<TScope, TPayload>,
+): HttpResponse {
+    try {
+        return render(input)
+    } catch {
+        const envelope = internalEnvelope(input.scope.requestId, '响应渲染失败', {
+            attempts: 0,
+            durationMs: Date.now() - input.scope.startedAt,
+        })
+        return renderResponse(500, envelope, input.extraHeaders, input.securityHeaders)
+    }
+}
+
+/**
  * 创建云函数入口。
  * 返回的函数符合平台「事件进、响应出」的调用约定，可直接作为 handler 导出。
  */
@@ -174,6 +203,8 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
         normalizeError,
         onCompleted,
         pathPrefix = '',
+        render = (input): HttpResponse =>
+            renderResponse(input.result.status, input.result.payload, input.extraHeaders, input.securityHeaders),
         resolveClientIp = resolveDefaultClientIp,
         resolveResponseHeaders,
         securityHeaders = DEFAULT_SECURITY_HEADERS,
@@ -248,6 +279,6 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
         const extraHeaders = collectResponseHeaders<TPayload, TScope>(
             requestOrigin, resolveValidatedOrigins(corsOrigins), resolveResponseHeaders, result, scope,
         )
-        return renderResponse(result.status, result.payload, extraHeaders, securityHeaders)
+        return renderSafely(render, { result, scope, extraHeaders, securityHeaders })
     }
 }

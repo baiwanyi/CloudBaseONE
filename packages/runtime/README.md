@@ -38,6 +38,7 @@ import { okEnvelope } from '../../packages/runtime/src/shared/envelope'
 | `maxBodyBytes` | `number` | 否 | 请求体字节上限，超限抛 413；默认 5.5 MiB |
 | `resolveClientIp` | `(event: unknown) => string \| null` | 否 | 来源 IP 解析；默认探测 `requestContext` 网关字段 |
 | `resolveResponseHeaders` | `(result, scope) => Readonly<Record<string, string>> \| undefined` | 否 | 按分发结果附加响应头（如 `Retry-After`） |
+| `render` | `(input: RenderInput<TScope, TPayload>) => HttpResponse` | 否 | 响应渲染出口；缺省 JSON 包络，需要返回 XML/纯文本/二进制时注入 |
 | `onCompleted` | `(input: CompletionInput) => void \| Promise<void>` | 否 | 完成钩子，入参含 `scope` / `result` / `method` / `path`；异常被吞掉 |
 | `shouldAwaitCompletion` | `boolean` | 否 | 是否等待完成钩子结束；审计类函数应开启，默认不等待 |
 
@@ -216,7 +217,20 @@ import { okEnvelope } from '../../packages/runtime/src/shared/envelope'
 | `extraHeaders` | `Readonly<Record<string, string>>` | 附加头，按头名大小写不敏感去重，不得覆盖安全基线 |
 | `baseHeaders` | `Readonly<Record<string, string>>` | 整套安全头覆盖；默认 `DEFAULT_SECURITY_HEADERS` |
 
-**返回值**：`HttpResponse`（`statusCode` / `headers` / `body` / `isBase64Encoded`）。**用途**：唯一序列化出口；序列化失败返回六字段中文兜底包络。
+**返回值**：`HttpResponse`（`statusCode` / `headers` / `body` / `isBase64Encoded`）。**用途**：唯一 JSON 序列化出口；序列化失败返回六字段中文兜底包络。
+
+### `renderRawResponse(status, body, contentType, extraHeaders?, baseHeaders?, isBase64Encoded?)`
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `status` | `number` | HTTP 状态码 |
+| `body` | `string` | 已构造好的响应体；二进制内容以 base64 给出 |
+| `contentType` | `string` | 显式声明的 Content-Type；非法或空值回落为 `application/octet-stream` |
+| `extraHeaders` | `Readonly<Record<string, string>>` | 附加头，按头名大小写不敏感去重，不得覆盖安全基线 |
+| `baseHeaders` | `Readonly<Record<string, string>>` | 整套安全头覆盖；默认 `DEFAULT_SECURITY_HEADERS` |
+| `isBase64Encoded` | `boolean` | 响应体是否为 base64，默认 `false` |
+
+**返回值**：`HttpResponse`。**用途**：不经 JSON 序列化的原始内容出口，仅允许覆盖 Content-Type，其余安全头沿用基线。
 
 ### `DEFAULT_SECURITY_HEADERS`
 
@@ -484,6 +498,6 @@ import { okEnvelope } from '../../packages/runtime/src/shared/envelope'
 
 ## 十、类型索引
 
-`middleware` 汇总出口导出的类型：`CompletionInput`、`HttpFunctionOptions`、`ScopeSeed`、`CacheRead`、`TtlCache`、`TtlCacheOptions`、`JsonShapeLimits`、`RequestBuildOptions`、`CloudFunctionRequest`、`DispatchResult`、`HttpEvent`、`HttpResponse`、`RequestScopeBase`、`HttpGuard`、`RateLimiter`、`RateLimiterOptions`、`LockoutTable`、`LockoutTableOptions`、`WindowCounter`、`WindowCounterOptions`、`IdempotencyManager`、`IdempotencyOptions`、`IdempotencyStore`、`ClaimOutcome`、`IdempotencyStatus`、`CircuitBreaker`、`CircuitBreakerOptions`、`CircuitStore`、`CircuitRecord`、`CircuitFailureKind`、`QuotaManager`、`QuotaOptions`、`QuotaStore`、`QuotaClaim`、`QuotaTier`。
+`middleware` 汇总出口导出的类型：`CompletionInput`、`HttpFunctionOptions`、`RenderInput`、`ScopeSeed`、`CacheRead`、`TtlCache`、`TtlCacheOptions`、`JsonShapeLimits`、`RequestBuildOptions`、`CloudFunctionRequest`、`DispatchResult`、`HttpEvent`、`HttpResponse`、`RequestScopeBase`、`HttpGuard`、`RateLimiter`、`RateLimiterOptions`、`LockoutTable`、`LockoutTableOptions`、`WindowCounter`、`WindowCounterOptions`、`IdempotencyManager`、`IdempotencyOptions`、`IdempotencyStore`、`ClaimOutcome`、`IdempotencyStatus`、`CircuitBreaker`、`CircuitBreakerOptions`、`CircuitStore`、`CircuitRecord`、`CircuitFailureKind`、`QuotaManager`、`QuotaOptions`、`QuotaStore`、`QuotaClaim`、`QuotaTier`。
 
 `core` 出口导出的类型：`DefineFunctionOptions`、`RouteContext`、`RouteDefinition`、`RouteHandler`、`PipelineContext`、`PipelineMiddleware`、`RouteLookup`、`RouteMatch`、`RouteMiss`、`RouteTable`。

@@ -6,7 +6,7 @@
  * 关键约束：本模块零第三方运行时依赖（仅 node:crypto / Buffer），不引用任何云函数目录；
  * 设备鉴权的实例级状态（失败计数、锁表）随函数实例隔离，不跨函数共享。
  */
-export { type CompletionInput, createBaseScope, createHttpFunction, type HttpFunctionOptions, type ScopeSeed } from './app-factory'
+export { type CompletionInput, createBaseScope, createHttpFunction, type HttpFunctionOptions, type RenderInput, type ScopeSeed } from './app-factory'
 export { type CacheRead, createTtlCache, type TtlCache, type TtlCacheOptions } from './cache/ttl-cache'
 export { HttpInputError } from './errors'
 export { isRecord } from './guards'
@@ -32,7 +32,7 @@ export {
     type RequestBuildOptions,
     stripPathPrefix,
 } from './http/request'
-export { DEFAULT_SECURITY_HEADERS, renderResponse } from './http/response'
+export { DEFAULT_SECURITY_HEADERS, renderRawResponse, renderResponse } from './http/response'
 export type { CloudFunctionRequest, DispatchResult, HttpEvent, HttpResponse, RequestScopeBase } from './http/types'
 export { type HttpGuard, runGuards } from './middleware-chain'
 export { runSideEffectDetached, runSideEffectSafely } from './security/fail-safe'

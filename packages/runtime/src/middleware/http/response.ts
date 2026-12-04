@@ -1,8 +1,9 @@
 /**
- * 响应构造层：统一安全响应头与 JSON 序列化出口。
- * 复用约定：所有分支都必须经 renderResponse 返回，保证状态码、头集合与 body 形态一致。
+ * 响应构造层：统一安全响应头，提供 JSON 与原始内容两个出口。
+ * 复用约定：JSON 走 renderResponse，XML/纯文本/二进制走 renderRawResponse；
+ * 两者共用同一套安全头基线与头名/头值校验。
  * 关键约束：安全头默认收紧，附加头按头名大小写不敏感去重且不得覆盖基线；头名/头值含控制字符
- * 整条丢弃；序列化失败返回六字段中文包络；204 不带 body，其余状态码一律 JSON 序列化。
+ * 整条丢弃；序列化失败返回六字段中文包络；204 不带 body；原始出口仅允许显式覆盖 Content-Type。
  */
 import type { HttpResponse } from './types'
 import { isRecord } from '../guards'
@@ -93,8 +94,47 @@ function mergeHeaders(
     return result
 }
 
+/** 原始响应的兜底 Content-Type：调用方传入非法值时不输出无类型响应 */
+const RAW_FALLBACK_CONTENT_TYPE = 'application/octet-stream'
+
+/** 去掉基线中的 Content-Type：原始响应的类型由调用方显式声明 */
+function withoutContentType(baseHeaders: Readonly<Record<string, string>>): Record<string, string> {
+    const result: Record<string, string> = {}
+    for (const [name, value] of Object.entries(baseHeaders)) {
+        if (name.toLowerCase() !== 'content-type') {
+            result[name] = value
+        }
+    }
+    return result
+}
+
 /**
- * 统一响应出口：唯一序列化点。
+ * 原始内容出口：body 已是最终文本或 base64，不经 JSON 序列化。
+ * contentType 合法时覆盖基线中的 Content-Type；非法时回落为 application/octet-stream。
+ * 其余安全头沿用基线，附加头仍不得覆盖基线。
+ */
+export function renderRawResponse(
+    status: number,
+    body: string,
+    contentType: string,
+    extraHeaders: Readonly<Record<string, string>> = {},
+    baseHeaders: Readonly<Record<string, string>> = DEFAULT_SECURITY_HEADERS,
+    isBase64Encoded = false,
+): HttpResponse {
+    const headers = mergeHeaders(withoutContentType(baseHeaders), extraHeaders)
+    headers['Content-Type'] = isValidHeaderValue(contentType) && contentType.length > 0
+        ? contentType
+        : RAW_FALLBACK_CONTENT_TYPE
+    return {
+        statusCode: status,
+        headers,
+        body,
+        isBase64Encoded,
+    }
+}
+
+/**
+ * 统一 JSON 出口：唯一序列化点。
  * extraHeaders 合并到基础头之后，但不得覆盖安全基线；含控制字符的头整条丢弃。
  * baseHeaders 允许业务替换整套安全头，缺省使用 DEFAULT_SECURITY_HEADERS。
  */
