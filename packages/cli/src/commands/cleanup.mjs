@@ -3,7 +3,8 @@
  * 复用约定：通过 tcb CLI 的数组传参调用（不经 shell），列清单与删除都走同一 tcb 入口；
  * 输出复用 CLI 的 emit/log，错误统一为 CliError 的稳定退出码。
  * 关键约束：必须显式传 `--yes` 才执行删除，否则只预览；`--dry-run` 永不删除；
- * 逐项删除、任一项失败即中止；--json 下 stdout 只输出一个结果对象，不回显凭据。
+ * 删除云函数前先删其关联的网关路由，避免流量打到已删函数；逐项删除、任一项失败即中止；
+ * --json 下 stdout 只输出一个结果对象，不回显凭据。
  */
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
@@ -69,6 +70,47 @@ function listFunctions(envId) {
         .filter((name) => typeof name === 'string' && name.length > 0)
 }
 
+/** 从 routes list 输出中筛出指向指定函数的路由：纯函数便于单测 */
+export function routesForFunction(payload, functionName) {
+    const domains = payload?.data?.Domains
+    if (!Array.isArray(domains)) {
+        throw new CliError('路由清单格式不符', EXIT.FAILURE, 'E_CLOUD')
+    }
+    const routes = []
+    for (const domain of domains) {
+        const domainName = domain?.Domain
+        if (typeof domainName !== 'string' || !Array.isArray(domain.Routes)) continue
+        for (const route of domain.Routes) {
+            if (route?.UpstreamResourceName !== functionName) continue
+            if (typeof route?.Path !== 'string') continue
+            routes.push({ domain: domainName, path: route.Path })
+        }
+    }
+    return routes
+}
+
+/** 列出指向指定函数的路由：域名 + 路径，供删除函数时同步清理 */
+function listRoutesForFunction(envId, functionName) {
+    const payload = readTcbJson(runTcb(envId, ['routes', 'list', '--json']), '列出路由')
+    return routesForFunction(payload, functionName)
+}
+
+/** 删除单条路由：先删路由再删函数，避免流量打到已删函数 */
+function deleteRoute(envId, route) {
+    const result = runTcb(envId, ['routes', 'delete', route.domain, '-p', route.path])
+    if (result.status !== 0) {
+        throw new CliError(`删除路由 ${route.domain}${route.path} 失败：${readCloudError(result)}`, EXIT.FAILURE, 'E_CLOUD')
+    }
+}
+
+/** 删除云函数及其关联路由 */
+function deleteFunctionWithRoutes(envId, name) {
+    const routes = listRoutesForFunction(envId, name)
+    for (const route of routes) deleteRoute(envId, route)
+    deleteFunction(envId, name)
+    return routes.map((route) => `路由 ${route.domain}${route.path}`)
+}
+
 /** 列出云端全部 NoSQL 集合名 */
 function listCollections(envId) {
     const command = JSON.stringify([{
@@ -86,8 +128,11 @@ function listCollections(envId) {
         .filter((name) => typeof name === 'string' && name.length > 0)
 }
 
-/** 清理执行器：先列清单，确认后逐项删除，任一项失败即中止 */
-function createCleanup(kind, list, remove) {
+/**
+ * 清理执行器：先列清单，确认后逐项删除，任一项失败即中止。
+ * previewDetail 在预览时展开每个目标的附加信息（如函数关联的路由），remove 返回删除时的附加明细。
+ */
+function createCleanup(kind, list, remove, previewDetail = () => []) {
     return {
         summary: `一次性删除云端全部${kind}（危险操作，需 --yes）`,
         async run(ctx, { flags }) {
@@ -97,7 +142,10 @@ function createCleanup(kind, list, remove) {
 
             if (!isConfirmed) {
                 log(ctx, `[cleanup ${kind}] 预览模式（传 --yes 才会真正删除）：`)
-                for (const name of names) log(ctx, `  ${name}`)
+                for (const name of names) {
+                    log(ctx, `  ${name}`)
+                    for (const detail of previewDetail(envId, name)) log(ctx, `    → ${detail}`)
+                }
                 emit(ctx, {
                     command: `cleanup ${kind}`, ok: true, exitCode: EXIT.OK,
                     data: { envId, mode: 'preview', targets: names },
@@ -107,9 +155,10 @@ function createCleanup(kind, list, remove) {
 
             const deleted = []
             for (const name of names) {
-                remove(envId, name)
-                deleted.push(name)
+                const details = remove(envId, name)
+                deleted.push({ name, ...(details.length > 0 ? { details } : {}) })
                 log(ctx, `[cleanup ${kind}] 已删除 ${name}`)
+                for (const detail of details) log(ctx, `  → 已删除 ${detail}`)
             }
             emit(ctx, {
                 command: `cleanup ${kind}`, ok: true, exitCode: EXIT.OK,
@@ -150,10 +199,16 @@ function deleteCollection(envId, name) {
     if (result.status !== 0) {
         throw new CliError(`删除集合 ${name} 失败：${readCloudError(result)}`, EXIT.FAILURE, 'E_CLOUD')
     }
+    return []
 }
 
-/** 删除全部云函数 */
-export const cleanupFunctions = createCleanup('云函数', listFunctions, deleteFunction)
+/** 删除全部云函数：同步删除每个函数关联的网关路由 */
+export const cleanupFunctions = createCleanup(
+    '云函数',
+    listFunctions,
+    deleteFunctionWithRoutes,
+    (envId, name) => listRoutesForFunction(envId, name).map((route) => `路由 ${route.domain}${route.path}`),
+)
 
 /** 删除全部 NoSQL 集合 */
 export const cleanupCollections = createCleanup('集合', listCollections, deleteCollection)

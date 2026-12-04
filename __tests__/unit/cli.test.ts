@@ -4,6 +4,7 @@
  * env list 的 JSON 只允许出现键名与是否填写，不得携带取值。
  */
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
@@ -47,6 +48,26 @@ describe('cbf 命令入口', () => {
         expect(result.status).toBe(0)
         expect(result.stdout).toContain('cleanup functions --yes')
         expect(result.stdout).toContain('cleanup collections --yes')
+    })
+
+    it('cleanup 按 UpstreamResourceName 精确匹配关联路由', async () => {
+        const require = createRequire(import.meta.url)
+        const { routesForFunction } = require('../../packages/cli/src/commands/cleanup.mjs') as {
+            routesForFunction: (payload: unknown, name: string) => Array<{ domain: string; path: string }>
+        }
+        const payload = {
+            data: {
+                Domains: [{
+                    Domain: '*',
+                    Routes: [
+                        { Path: '/cloudbase', UpstreamResourceName: 'cloudbase' },
+                        { Path: '/health', UpstreamResourceName: 'health' },
+                    ],
+                }],
+            },
+        }
+        expect(routesForFunction(payload, 'cloudbase')).toEqual([{ domain: '*', path: '/cloudbase' }])
+        expect(routesForFunction(payload, 'missing')).toEqual([])
     })
 
     it('未知命令以 2 退出并输出 E_USAGE', () => {

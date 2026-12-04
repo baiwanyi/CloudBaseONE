@@ -23,7 +23,7 @@
 | `cbf env list` | 环境变量清单（只显示是否填写） |
 | `cbf function list` | 函数清单与结构性标记（`add` / `remove` 已停用：源码由框架仓库维护，请在仓库端用 `cbf template scaffold`） |
 | `cbf template <子命令>` | 转发模板注册表 |
-| `cbf cleanup functions [--yes]` | 一次性删除云端全部云函数；不带 `--yes` 只列出将删除的函数 |
+| `cbf cleanup functions [--yes]` | 一次性删除云端全部云函数及其关联网关路由；不带 `--yes` 只列出将删除的函数与路由 |
 | `cbf cleanup collections [--yes]` | 一次性删除云端全部 NoSQL 集合；不带 `--yes` 只列出将删除的集合 |
 
 > `cleanup` 为不可逆的破坏性命令，必须显式传 `--yes` 才会执行；`--dry-run` 永远只预览。
