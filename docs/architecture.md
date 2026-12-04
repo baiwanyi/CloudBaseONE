@@ -15,6 +15,7 @@ cloudbaseone/
 │   │   ├── middleware/           # 共享层：事件归一、响应出口、守卫链、安全原语、缓存
 │   │   └── shared/               # 对外契约层：响应包络、错误归一、结构化请求日志
 │   ├── device-auth/src/          # 设备鉴权域共享包：配对、会话、验签、授权
+│   ├── wechat-mp/src/            # 公众号域共享包：能力白名单、客户端、XML、加解密、回复
 │   └── cli/                      # cbf 命令行
 ├── cloudbaseone-skill/           # 云函数模板技能：SKILL.md + templates/（registry.json 与模板本体）
 ├── .cloudbase/                   # 部署产物：<函数名>/{index.js,package.json,cloudbaserc.json,node_modules}，不入版本库
@@ -55,6 +56,7 @@ __tests__/                        # 云函数测试统一放在根测试目录�
 |------|------|------|------|
 | `health/` | HTTP（Web 函数） | 独立健康检查：`GET /health`，报存活、配置就绪与契约版本 | 无数据库，不引用其它函数 |
 | `cloudbase/` | HTTP（Web 函数，`/cloudbase` 单条 WEB_SCF 路由、路径透传；配对码签发由 CLI 经根路径 POST body 提交 `action=pairingCode.issue`） | 统一入口：`/cloudbase/device/auth.*` 设备鉴权、`GET /cloudbase/info` 用量查询、`action: pairingCode.issue` 签发配对码 | 数据库、TCB 管理 API、device-auth |
+| `wechat/` | HTTP（Web 函数，`/wechat` 单条 WEB_SCF 路由、路径透传） | 公众号中转：`/wechat/admin/*` 多账号与凭据管理、`/wechat/api/*` 服务端能力代理、`/wechat/callback/*` 消息与事件回调 | 数据库、wechat-mp |
 
 模板不在本目录：`cloudbaseone-skill/templates/<模板 id>/` 存放模板本体，`cloudbaseone-skill/templates/registry.json` 是注册表，
 统一由 `scripts/template/template.mjs` 生成与校验（见下文「模板管理」与 [`../cloudbaseone-skill/SKILL.md`](../cloudbaseone-skill/SKILL.md)）。

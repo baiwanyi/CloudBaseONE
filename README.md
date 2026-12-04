@@ -200,9 +200,10 @@ consuming-app/
 |---|---|---|
 | `health` | required | 健康检查，始终构建 |
 | `cloudbase` | optional | 设备鉴权 + 配对码 + 云开发信息，需列入 `CLOUDBASE_FUNCTIONS` |
+| `wechat` | optional | 微信公众号中转：多账号凭证、服务端 API 代理、消息与事件回调，需列入 `CLOUDBASE_FUNCTIONS` |
 
 ```env
-CLOUDBASE_FUNCTIONS=cloudbase
+CLOUDBASE_FUNCTIONS=cloudbase,wechat
 ```
 
 留空时只构建 `health`，不会隐式全选。`pnpm run cbf sync --list` 可查看框架自带函数。

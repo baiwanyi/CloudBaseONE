@@ -43,6 +43,20 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 | `cb_usage` | cloudbase 专属 | 主键 `_id = current`；仅管理端读写；保存 15 分钟用量快照 |
 | `cb_meta` | cloudbase 专属 | 主键 `_id = cloudbase-platform`；平台元数据 |
 
+### wechat 函数管理的集合
+
+| 集合 | 归属 | 索引与 TTL |
+|------|------|------------|
+| `wx_accounts` | wechat 专属 | 主键 `_id` = 账号别名；唯一索引 `appid`；`status` |
+| `wx_tokens` | wechat 专属 | 主键 `{appid}_{access_token\|jsapi_ticket}`；`expiresAt` |
+| `wx_replies` | wechat 专属 | 主键 `{alias}_reply_{随机}`；组合 `account + enabled + priority` |
+| `wx_events` | wechat 专属 | 主键 `msg_{MsgId}` 或派生摘要；TTL 30 天（`expireAt` 条件删除） |
+| `wx_audit_logs` | wechat 专属 | 主键 = requestId；TTL 30 天 |
+| `wx_users` | wechat 专属 | 主键 `{appid}_{openid}`；组合 `appid + lastMsgAt` |
+| `wx_meta` | wechat 专属 | 主键 `wechat-platform`；平台元数据 |
+
+集合在首次访问时自动创建，无需手工预建；审计与事件按 `expireAt` 条件删除治理，不依赖平台 TTL。
+
 > 集合名统一由 `packages/runtime/src/shared/collections.ts` 定义。
 
 > 旧设备需执行一次 `CLOUDBASE_OPS_MODE=1 pnpm --dir cloudbase exec tsx scripts/ops/backfill-device-actions.ts`，
@@ -65,6 +79,8 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 
 按函数裁剪：`health` 只注入它实际读取的主密钥与其轮换值；
 `cloudbase` 注入设备鉴权与云开发信息共用的地域、环境 ID、数据库 API Key 与主密钥；
+`wechat` 额外注入 `WECHAT_MASTER_KEY`（加密账号凭据）与 `WECHAT_ADMIN_KEY`（管理面 Bearer），
+两者都必填，缺失即中止构建；`WECHAT_MASTER_KEY_NEXT` / `WECHAT_ADMIN_KEY_NEXT` 为轮换槽，可选。
 管理 API 临时凭据由宿主经 CLI 登录态现取现传，不写入函数配置。
 签名窗口 `CLOUDBASE_SIGNATURE_WINDOW` 不注入，由 `cloudfunctions/health/lib/config.ts` 使用代码默认值。
 白名单在各函数 `function.config.ts` 的 `envKeys`，新增函数或读取项必须显式登记，否则构建失败。
@@ -126,6 +142,7 @@ tcb routes edit -e <envId> -d '{"domain":"*","routes":[{"path":"/cloudbase","ena
 |------|------|------|------|------|
 | `/health` | `health`（WEB_SCF） | `$LATEST` | Enable | 启用 |
 | `/cloudbase` | `cloudbase`（WEB_SCF） | `$LATEST` | Enable | 启用 |
+| `/wechat` | `wechat`（WEB_SCF） | `$LATEST` | Enable | 启用 |
 
 两个 Web 路由的形态、版本与透传由部署脚本在每次部署后校验并自动校正，不需要手工 `routes edit`。
 
