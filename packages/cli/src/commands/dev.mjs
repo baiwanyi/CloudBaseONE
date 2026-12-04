@@ -1,17 +1,19 @@
 /**
  * 本地调试命令：`dev` 起多函数网关，`invoke` 单次调用（Event 形态）。
  * 复用约定：event 归一与响应写回直接复用 runtime 的 server 适配层，本地与云端同源；
- * `.env` 注入与构建期同一份解析，避免「本地通过、云端失败」。
+ * `.env` 注入与构建期同一份解析，避免「本地通过、云端失败」；路由加载、请求处理与
+ * 热重载装配复用 dev-handlers，本文件只负责参数校验、启动与命令分派。
  * 关键约束：`dev` 只暴露声明了 http 触发的函数，event 形态须用 `invoke`；
  * 端口被占用自动顺延（最多 20 次）并打印实际端口；两者都必须先注入 `.env`。
  */
-import { readFileSync, watch } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { createRequestHandler, createRouteLoader, setupHotReload } from './dev-handlers.mjs'
 import { readFlag, readValue } from '../lib/args.mjs'
 import { loadFunctionMain, loadRuntimeServer } from '../lib/bundle.mjs'
-import { emit, functionsRoot, log, logError, packageRoot } from '../lib/context.mjs'
+import { emit, functionsRoot, log, packageRoot } from '../lib/context.mjs'
 import { injectProjectEnv } from '../lib/env-inject.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { listFunctionNames } from '../lib/functions.mjs'
@@ -83,72 +85,10 @@ export const dev = {
         /** 已注册的 HTTP 路由：前缀匹配，最长前缀优先 */
         const httpRoutes = []
         const eventOnly = []
-
-        /** 打包并加载全部函数，结果原位替换（首次加载与 watch 重载复用同一份逻辑） */
-        async function loadRoutes() {
-            const nextHttp = []
-            const nextEvent = []
-            for (const name of names) {
-                const functionDir = path.join(functionsRoot, name)
-                const config = loadFunctionConfig(functionDir, name)
-                if (!config.isWeb) {
-                    nextEvent.push(name)
-                    continue
-                }
-                const module = await loadFunctionMain(ctx, { functionDir, name, outDir })
-                if (typeof module.main !== 'function') {
-                    throw new CliError(`${name}/index.ts 未导出 main 函数`, EXIT.CONFIG, 'E_CONFIG')
-                }
-                nextHttp.push({ name, prefix: config.routePath, main: module.main })
-            }
-            httpRoutes.splice(0, httpRoutes.length, ...nextHttp)
-            eventOnly.splice(0, eventOnly.length, ...nextEvent)
-        }
+        const loadRoutes = createRouteLoader({ ctx, names, httpRoutes, eventOnly, outDir, loadFunctionConfig })
         await loadRoutes()
 
-        async function handleRequest(request, response) {
-            const startedAt = Date.now()
-            const method = request.method ?? 'GET'
-            const rawUrl = request.url === undefined || request.url === '' ? '/' : request.url
-            const pathname = rawUrl.split('?')[0] ?? '/'
-            const route = httpRoutes
-                .filter((item) => pathname === item.prefix || pathname.startsWith(`${item.prefix}/`))
-                .sort((left, right) => right.prefix.length - left.prefix.length)[0]
-            if (route === undefined) {
-                response.statusCode = 404
-                response.setHeader('Content-Type', 'application/json; charset=utf-8')
-                response.end(JSON.stringify({
-                    ok: false,
-                    error: { code: 'NOT_FOUND', message: `本地网关未匹配到函数路由：${pathname}` },
-                }))
-                log(ctx, `[dev] ${method} ${pathname} → 404 未匹配（${String(Date.now() - startedAt)}ms）`)
-                return
-            }
-            try {
-                const event = await runtime.toHttpEvent(request)
-                const result = await route.main(event)
-                runtime.writeResponse(response, result)
-                log(
-                    ctx,
-                    `[dev] ${event.httpMethod} ${pathname} → ${route.name} ${String(result.statusCode)}（${String(Date.now() - startedAt)}ms）`,
-                )
-            } catch (error) {
-                if (response.destroyed || response.writableEnded) {
-                    return
-                }
-                response.statusCode = 500
-                response.setHeader('Content-Type', 'application/json; charset=utf-8')
-                response.end(JSON.stringify({
-                    ok: false,
-                    error: {
-                        code: 'DEV_ADAPTER_ERROR',
-                        message: '本地适配层处理失败，请查看终端日志',
-                    },
-                }))
-                logError(`[dev] ${method} ${pathname} 适配层异常：${error instanceof Error ? error.stack ?? error.message : String(error)}`)
-            }
-        }
-
+        const handleRequest = createRequestHandler({ ctx, runtime, httpRoutes })
         const server = createServer((request, response) => {
             void handleRequest(request, response)
         })
@@ -170,44 +110,12 @@ export const dev = {
 
         // 热重载：变更后重新打包并原位替换路由表；失败保留旧路由，避免一次语法错误中断调试
         if (watchEnabled) {
-            let pending = null
-            let isReloading = false
-            let hasQueuedReload = false
-            const reload = async () => {
-                if (isReloading) {
-                    hasQueuedReload = true
-                    return
-                }
-                isReloading = true
-                try {
-                    do {
-                        hasQueuedReload = false
-                        await loadRoutes()
-                        log(ctx, `[dev] 已重载：${String(httpRoutes.length)} 个 http 函数 / ${String(eventOnly.length)} 个 event 函数`)
-                    } while (hasQueuedReload)
-                } catch (error) {
-                    logError(`[dev] 重载失败（保留旧路由）：${error instanceof Error ? error.message : String(error)}`)
-                } finally {
-                    isReloading = false
-                }
-            }
-            const onChanged = () => {
-                if (pending !== null) {
-                    clearTimeout(pending)
-                }
-                pending = setTimeout(() => {
-                    pending = null
-                    void reload()
-                }, 300)
-            }
-            // fs.watch 只接受单个路径：函数目录与框架源码各起一个监听
-            const watchers = [functionsRoot, path.join(packageRoot, 'packages')].map((target) =>
-                watch(target, { recursive: true }, onChanged),
-            )
-            process.on('SIGINT', () => {
-                for (const watcher of watchers) {
-                    watcher.close()
-                }
+            setupHotReload({
+                reload: async () => {
+                    await loadRoutes()
+                    log(ctx, `[dev] 已重载：${String(httpRoutes.length)} 个 http 函数 / ${String(eventOnly.length)} 个 event 函数`)
+                },
+                targets: [functionsRoot, path.join(packageRoot, 'packages')],
             })
         }
 

@@ -86,6 +86,31 @@ async function sendRequest(base, method, path, options = {}) {
     return { status: response.status, payload, hasEnvelope }
 }
 
+/**
+ * 发送带签名的 POST：body 先序列化，再以原始字符串参与签名规范化。
+ * @param {string} base 已归一的路由基址
+ * @param {string} path 相对路径
+ * @param {unknown} body 请求体对象
+ * @param {{ clientId: string, clientSecret: string }} credential 设备凭据
+ */
+async function postSigned(base, path, body, { clientId, clientSecret }) {
+    const rawBody = JSON.stringify(body)
+    return sendRequest(base, 'POST', path, {
+        body: rawBody,
+        headers: buildSignatureHeaders(clientSecret, clientId, rawBody),
+    })
+}
+
+/** 发送带 Bearer 会话的 GET。 */
+function getWithBearer(base, path, token) {
+    return sendRequest(base, 'GET', path, { headers: { authorization: `Bearer ${token}` } })
+}
+
+/** 发送带 Bearer 会话的 DELETE。 */
+function deleteWithBearer(base, path, token) {
+    return sendRequest(base, 'DELETE', path, { headers: { authorization: `Bearer ${token}` } })
+}
+
 /** 单步结果：名称、是否通过、可展示的细节（不含敏感值） */
 function summarize(status, payload, extra) {
     const error = payload !== null && typeof payload === 'object' ? payload.error : null
@@ -132,11 +157,7 @@ export async function runDeviceFlow({ base, apiKey, group, deviceName = 'cbf-smo
     }
 
     // 3. 换会话：签名头覆盖原始请求体
-    const sessionBody = '{}'
-    const session = await sendRequest(root, 'POST', '/device/auth.session', {
-        body: sessionBody,
-        headers: buildSignatureHeaders(clientSecret, clientId, sessionBody),
-    })
+    const session = await postSigned(root, '/device/auth.session', {}, { clientId, clientSecret })
     const sessionToken = session.payload?.data?.sessionToken
     const refreshToken = session.payload?.data?.refreshToken
     const hasSession = typeof sessionToken === 'string' && typeof refreshToken === 'string'
@@ -146,46 +167,37 @@ export async function runDeviceFlow({ base, apiKey, group, deviceName = 'cbf-smo
     }
 
     // 4. 设备列表：验证 Bearer 会话与按设备的会话计数
-    const listed = await sendRequest(root, 'GET', '/device/auth.devices', {
-        headers: { authorization: `Bearer ${sessionToken}` },
-    })
+    const listed = getWithBearer(root, '/device/auth.devices', sessionToken)
     const devices = Array.isArray(listed.payload?.data?.devices) ? listed.payload.data.devices : []
     const self = devices.find((item) => item.clientId === clientId)
     record('设备列表', listed.status === 200 && self !== undefined,
         summarize(listed.status, listed.payload, `数量=${String(devices.length)} 自身会话数=${String(self?.activeSessions ?? '-')}`))
 
     // 5. 续期轮换：旧 refreshToken 应被撤销并签出新会话
-    const refreshBody = JSON.stringify({ refreshToken })
-    const refreshed = await sendRequest(root, 'POST', '/device/auth.refresh', {
-        body: refreshBody,
-        headers: buildSignatureHeaders(clientSecret, clientId, refreshBody),
-    })
+    const refreshed = await postSigned(root, '/device/auth.refresh', { refreshToken }, { clientId, clientSecret })
     const rotatedSession = refreshed.payload?.data?.sessionToken
     record('续期轮换', refreshed.status === 200 && typeof rotatedSession === 'string', summarize(refreshed.status, refreshed.payload))
+    if (typeof rotatedSession !== 'string') {
+        // 续期失败即中止，但仍须吊销已配对设备
+        const fallbackRevoke = await deleteWithBearer(root, `/device/auth.devices/${encodeURIComponent(clientId)}`, sessionToken)
+        record('吊销自身设备', fallbackRevoke.status === 200, summarize(fallbackRevoke.status, fallbackRevoke.payload))
+        return { steps, isAllPassed: false }
+    }
 
     // 6. 宽限期内复用旧 refreshToken：按安全重试处理而不是吊销全部会话
-    const retried = await sendRequest(root, 'POST', '/device/auth.refresh', {
-        body: refreshBody,
-        headers: buildSignatureHeaders(clientSecret, clientId, refreshBody),
-    })
+    const retried = await postSigned(root, '/device/auth.refresh', { refreshToken }, { clientId, clientSecret })
     record('宽限期内旧令牌重试', retried.status === 200, summarize(retried.status, retried.payload))
 
     // 7. 轮换后的会话仍然可用
-    const afterRotate = await sendRequest(root, 'GET', '/device/auth.devices', {
-        headers: { authorization: `Bearer ${rotatedSession}` },
-    })
+    const afterRotate = getWithBearer(root, '/device/auth.devices', rotatedSession)
     record('轮换后会话可用', afterRotate.status === 200, summarize(afterRotate.status, afterRotate.payload))
 
     // 8. 吊销自身设备：验证归属校验与批量吊销
-    const revoked = await sendRequest(root, 'DELETE', `/device/auth.devices/${encodeURIComponent(clientId)}`, {
-        headers: { authorization: `Bearer ${rotatedSession}` },
-    })
+    const revoked = await deleteWithBearer(root, `/device/auth.devices/${encodeURIComponent(clientId)}`, rotatedSession)
     record('吊销自身设备', revoked.status === 200, summarize(revoked.status, revoked.payload))
 
     // 9. 吊销后会话立即失效
-    const afterRevoke = await sendRequest(root, 'GET', '/device/auth.devices', {
-        headers: { authorization: `Bearer ${rotatedSession}` },
-    })
+    const afterRevoke = getWithBearer(root, '/device/auth.devices', rotatedSession)
     record('吊销后会话失效', afterRevoke.status === 401, summarize(afterRevoke.status, afterRevoke.payload))
 
     return { steps, isAllPassed: steps.every((step) => step.isOk) }

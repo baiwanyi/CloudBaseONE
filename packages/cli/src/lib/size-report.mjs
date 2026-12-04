@@ -32,7 +32,7 @@ export function readBaseline(root) {
         return null
     }
     return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed.functions)
-        && typeof parsed.functions === 'object'
+        && parsed.functions !== null && typeof parsed.functions === 'object'
         ? parsed
         : null
 }

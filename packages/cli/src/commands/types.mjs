@@ -14,6 +14,7 @@ import { CliError, EXIT } from '../lib/errors.mjs'
 /**
  * 生成类型声明文本。
  * @param {readonly Record<string, unknown>[]} functions 函数契约
+ * @param {string} declarationPath 声明文件绝对路径，用于计算 envelope 的相对引用
  * @returns {string}
  */
 function renderDeclaration(functions, declarationPath) {

@@ -5,18 +5,14 @@
  * 关键约束：云函数源码随包分发、消费端不再持有副本，因此 function list 只读包内函数，
  * add/remove 这类改动源码的操作显式拒绝；`.env` 只解析一次，字段名规范之外的键不被采纳。
  */
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { emit, log, packageRoot } from '../lib/context.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { runScript } from '../lib/exec.mjs'
+import { listFunctionDirectories } from '../lib/functions.mjs'
 
-/**
- * 读取 .env 的键名与是否有值。
- * @param {string} root 项目根
- * @returns {Array<{ name: string, hasValue: boolean }>}
- */
 /** 读取环境变量清单：与构建期共用 loadEnvFile，避免两处解析规则漂移 */
 async function readEnvEntries(root) {
     const envPath = path.join(root, '.env')
@@ -32,23 +28,14 @@ async function readEnvEntries(root) {
 
 /** 扫描函数目录，只收集结构性信息 */
 function listFunctions(root) {
-    const functionsRoot = path.join(root, 'cloudfunctions')
-    if (!existsSync(functionsRoot)) {
-        throw new CliError('cloudfunctions/ 目录不存在', EXIT.CONFIG, 'E_CONFIG')
-    }
-    return readdirSync(functionsRoot, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && !entry.name.startsWith('_') && !entry.name.startsWith('.'))
-        .map((entry) => {
-            const directory = path.join(functionsRoot, entry.name)
-            return {
-                name: entry.name,
-                hasEntry: existsSync(path.join(directory, 'index.ts')),
-                hasWebEntry: existsSync(path.join(directory, 'server.ts')),
-                hasBootstrap: existsSync(path.join(directory, 'scf_bootstrap')),
-                hasReadme: existsSync(path.join(directory, 'README.md')),
-            }
-        })
-        .sort((left, right) => left.name.localeCompare(right.name))
+    return listFunctionDirectories(root)
+        .map(({ name, dir }) => ({
+            name,
+            hasEntry: existsSync(path.join(dir, 'index.ts')),
+            hasWebEntry: existsSync(path.join(dir, 'server.ts')),
+            hasBootstrap: existsSync(path.join(dir, 'scf_bootstrap')),
+            hasReadme: existsSync(path.join(dir, 'README.md')),
+        }))
 }
 
 /** 环境变量清单 */

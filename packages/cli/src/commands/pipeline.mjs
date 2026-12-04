@@ -6,8 +6,8 @@
  */
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { emit, log, packageRoot } from '../lib/context.mjs'
 import { readFlag, readValue } from '../lib/args.mjs'
+import { emit, log, packageRoot } from '../lib/context.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 import { runScript } from '../lib/exec.mjs'
 import { compareSizes, readBaseline, renderReport, writeBaseline } from '../lib/size-report.mjs'

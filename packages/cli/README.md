@@ -1,38 +1,66 @@
-# `@cbf/cli`
+# CloudBaseone CLI
 
 云函数开发命令行，单一入口 `cbf`（`bin` 指向 `src/index.mjs`，Node ≥ 20）。
 把构建、自检、门禁、部署、本地调试、冒烟、契约生成与云端清理收敛到一套命令。
 
-实现分三类：
+## 实现方式
 
 | 类型 | 命令 | 实现方式 |
 |---|---|---|
 | 内联 | `build` / `verify` / `check` | 直接调用 `scripts/` 导出的函数，少一层进程；`--json` 下进度转 stderr、明细进 `data` |
 | 转发 | `deploy` | 调用 `scripts/deploy/deploy-functions.mjs`，需 tcb 登录态 |
-| 自研 | `dev` / `invoke` / `smoke` / `sync` / `types` / `env` / `function` / `template` / `cleanup` | 位于 `src/commands/`，复用 `src/lib/` 的能力 |
+| 自研 | `dev` / `invoke` / `smoke` / `sync` / `types` / `env` / `function` / `template` / `cleanup` | 位于 `src/commands/`；`cleanup` 的 tcb 协议与清理流程分别收敛到 `src/lib/tcb-cli.mjs` 与 `src/lib/cleanup-runner.mjs` |
 
 ## 命令
 
-命令表与 `src/index.mjs` 的 `COMMANDS` 一一对应。`cbf <命令> --help` 打印该命令的
-`summary` 与 `usage`（来自命令文件，不读本表）。
+命令按用途分为六组，与 `src/index.mjs` 的 `COMMANDS` 一一对应。分组只是文档组织方式，
+不改变命令注册与全局帮助顺序。`cbf <命令> --help` 打印该命令的 `summary`（来自命令文件）
+与 `usage`（来自 `src/index.mjs` 的 `COMMANDS`），不读取本表。
+
+### 本地开发
 
 | 命令 | 参数 | 说明 |
 |---|---|---|
 | `dev` | `[--only <fn>] [--port <n>] [-w]` | 本地多函数网关：按 `function.config.ts` 的 http 触发转发；端口占用自动顺延（最多 20 次）；`-w` 递归监听源码并热重载（Linux 下 `fs.watch recursive` 受限） |
-| `invoke` | `<fn> --event <json\|@文件>` | 本地单次调用 Event 形态函数；函数名必须在 `cloudfunctions/` 目录枚举内；状态码 ≥ 400 时退出码 1 |
+| `invoke` | `<fn> --event <json\|@文件>` | 本地单次调用 Event 形态函数；函数名必须在 `cloudfunctions/` 目录枚举内；`@文件` 必须位于项目根内；状态码 ≥ 400 时退出码 1 |
+
+### 冒烟验证
+
+| 命令 | 参数 | 说明 |
+|---|---|---|
 | `smoke` | `[--only <fn>]` | 本地冒烟：进程内加载并调用探针事件，校验无 5xx、五项安全响应头与六字段包络；4xx 视为通过 |
-| `smoke --device` | `[--base <url>] [--group <name>]` | 线上设备链路：签发→配对→会话→列表→续期→宽限重试→轮换后会话→吊销→失效校验（9 步）。`--base` 可由 `.env` 的 `CLOUDBASE_GATEWAY_BASE` 提供；需 `CLOUDBASE_APIKEY`；自动吊销临时设备，不打印令牌明文 |
-| `sync` | `[--list] [--from <dir>]` | 列出框架自带函数及其 `sync` 策略；`--to` / `--functions` / `--force` 显式拒绝（`E_USAGE`） |
+| `smoke --device` | `[--base <url>] [--group <g>]` | 线上设备链路：签发→配对→会话→列表→续期→宽限重试→轮换后会话→吊销→失效校验（9 步）。`--base` 可由 `.env` 的 `CLOUDBASE_GATEWAY_BASE` 提供；需 `CLOUDBASE_APIKEY`；自动吊销临时设备，不打印令牌明文 |
+
+### 契约与同步
+
+| 命令 | 参数 | 说明 |
+|---|---|---|
+| `sync` | `[--from <dir>] [--list]` | 列出框架自带函数及其 `sync` 策略；裸调用与 `--list` 等价；`--to` / `--functions` / `--force` 显式拒绝（`E_USAGE`） |
 | `types` | — | 生成 `types/endpoints.json` 与 `types/endpoints.d.ts`；包络类型 re-export runtime 定义，输出幂等可入 CI |
+
+### 构建与交付
+
+| 命令 | 参数 | 说明 |
+|---|---|---|
 | `build` | `[--report] [--update-baseline] [--fail-on-budget]` | 先跑 `prepare-env.mjs` 再打包；`--report` 与 `baseline.json` 对比（>110% 告警、>130% 超预算）；`--fail-on-budget` 必须与 `--report` 同用，超预算以 `E_BUILD` 失败并附逐条明细 |
 | `verify` | `[--allow-empty-env-id]` | 产物结构、依赖声明与可加载性自检；明细随 `--json` 进入 `data` |
 | `check` | — | 规范门禁：目录 / 配置收口 / 包络 / 共享层边界 / 运行时纯净 / 模板 |
 | `deploy` | `[--only <fn>] [--dry-run]` | 先构建再逐函数上传；`--only` 逗号分隔支持分批；`--dry-run` 跳过构建、只预演部署命令，不查询云端、不上传 |
+
+### 资源管理
+
+| 命令 | 参数 | 说明 |
+|---|---|---|
 | `env` | `list` | 环境变量清单，只显示键名与是否填写，绝不回显取值；与构建期共用 `loadEnvFile` 解析规则 |
 | `function` | `list` | 列出包内函数与结构性标记。`add` / `remove` 已停用并返回 `E_USAGE`：源码由框架仓库维护，新增请在仓库端用 `cbf template scaffold` |
 | `template` | `list \| show \| scaffold \| validate` | 转发 `scripts/template/template.mjs` |
-| `cleanup` | `functions [--yes]` | 一次性删除云端**全部云函数及其关联网关路由**；按 `UpstreamResourceName` 精确匹配路由，先删路由再删函数；不带 `--yes` 只列出函数与路由 |
-| `cleanup` | `collections [--yes]` | 一次性删除云端**全部 NoSQL 集合**；不带 `--yes` 只列出集合。需登录账号具备 `RunCommands` 权限，否则以 `E_CLOUD` 报错 |
+
+### 云端清理（破坏性）
+
+| 命令 | 参数 | 说明 |
+|---|---|---|
+| `cleanup functions` | `[--yes]` | 一次性删除云端**全部云函数及其关联网关路由**；按 `UpstreamResourceName` 精确匹配路由，先删路由再删函数；不带 `--yes` 只列出函数与路由 |
+| `cleanup collections` | `[--yes]` | 一次性删除云端**全部 NoSQL 集合**；不带 `--yes` 只列出集合。需登录账号具备 `RunCommands` 权限，否则以 `E_CLOUD` 报错 |
 
 > `cleanup` 是不可逆的破坏性命令：必须显式传 `--yes` 才执行，`--dry-run` 永远只预览；
 > 逐项删除、任一项失败即中止。环境 ID 只取 `CLOUDBASE_ENV_ID` 或 `--env-id`，不自动读取 `.env`。
@@ -83,26 +111,29 @@
 
 ```
 packages/cli/
-├── package.json                 # bin: cbf；type: module；engines.node >= 20
+├── package.json                        # bin: cbf；type: module；engines.node >= 20
 └── src/
-    ├── index.mjs                # 命令表、帮助、版本、参数解析、统一错误与退出码
-    ├── config.ts                # function.config.ts 的类型与 defineFunctionConfig（仅类型 + 恒等函数）
+    ├── index.mjs                       # 命令表、帮助、版本、参数解析、统一错误与退出码
+    ├── config.ts                       # function.config.ts 的类型与 defineFunctionConfig（仅类型 + 恒等函数）
     ├── lib/
-    │   ├── args.mjs             # parseArgs / readFlag / readValue，布尔标志白名单
-    │   ├── bundle.mjs           # esbuild 打包并加载 TS 入口，产物路径约束在项目根内
-    │   ├── context.mjs          # 项目根、全局开关、log / logError / emit
-    │   ├── device-flow.mjs      # 线上设备链路 9 步探测（只依赖 node:crypto 与 fetch）
-    │   ├── env-inject.mjs       # .env 注入进程环境
-    │   ├── errors.mjs           # EXIT 表与 CliError
-    │   ├── exec.mjs             # spawnSync 封装，JSON 模式捕获 stdout/stderr
-    │   ├── functions.mjs        # cloudfunctions/ 目录枚举（白名单来源）
-    │   └── size-report.mjs      # 体积基线读写与对比报告
+    │   ├── args.mjs                    # parseArgs / readFlag / readValue，布尔标志白名单
+    │   ├── bundle.mjs                  # esbuild 打包并加载 TS 入口，产物路径约束在项目根内
+    │   ├── cleanup-runner.mjs          # 预览/确认/逐项删除/失败中止的通用清理流程
+    │   ├── context.mjs                 # 项目根、全局开关、log / logError / emit
+    │   ├── device-flow.mjs             # 线上设备链路 9 步探测（只依赖 node:crypto 与 fetch）
+    │   ├── env-inject.mjs              # .env 注入进程环境
+    │   ├── errors.mjs                  # EXIT 表与 CliError
+    │   ├── exec.mjs                    # spawnSync 封装，JSON 模式捕获 stdout/stderr
+    │   ├── functions.mjs               # cloudfunctions/ 目录与函数名枚举（白名单来源）
+    │   ├── size-report.mjs             # 体积基线读写与对比报告
+    │   └── tcb-cli.mjs                 # tcb 定位、数组传参、JSON 解析与错误提取
     └── commands/
-        ├── cleanup.mjs          # cleanup functions / collections
-        ├── dev.mjs              # dev / invoke
-        ├── pipeline.mjs         # build / verify / check / deploy
-        ├── resources.mjs        # env / function / template
-        ├── smoke.mjs            # 本地冒烟 / smoke --device
-        ├── sync.mjs             # 框架自带函数清单
-        └── types.mjs            # 端点契约生成
+        ├── cleanup.mjs                 # cleanup functions / collections
+        ├── dev.mjs                     # dev / invoke 的参数校验、启动与命令分派
+        ├── dev-handlers.mjs            # 路由加载、请求处理与热重载装配（依赖注入）
+        ├── pipeline.mjs                # build / verify / check / deploy
+        ├── resources.mjs               # env / function / template
+        ├── smoke.mjs                   # 本地冒烟 / smoke --device
+        ├── sync.mjs                    # 框架自带函数清单
+        └── types.mjs                   # 端点契约生成
 ```

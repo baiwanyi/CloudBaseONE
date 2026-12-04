@@ -77,10 +77,12 @@ const COMMANDS = {
 
 /**
  * 执行一次 CLI 调用。
- * @param {readonly string[]} argv 进程参数（已去掉 node 与脚本名）
+ * @param {{ positionals: string[], flags: Record<string, string | true> }} parsed 解析后的参数
+ * @param {{ json: boolean }} context CLI 上下文
+ * @param {string | null} activeCommand 命令名，用于结构化输出
  * @returns {Promise<number>} 退出码
  */
-async function main(parsed) {
+async function main(parsed, context, activeCommand) {
     const { positionals, flags } = parsed
     if (readFlag(flags, 'version') || readFlag(flags, 'v')) {
         const version = readVersion()
@@ -131,7 +133,7 @@ const context = createContext(parsed.flags)
 const activeCommand = parsed.positionals[0] ?? null
 
 try {
-    process.exitCode = await main(parsed)
+    process.exitCode = await main(parsed, context, activeCommand)
 } catch (error) {
     const cliError = error instanceof CliError
         ? error
