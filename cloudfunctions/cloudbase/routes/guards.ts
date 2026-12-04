@@ -92,6 +92,8 @@ export function createSignatureGuard(action: string, isWrite: boolean): HttpGuar
             ...readSignatureHeaders(request.headers),
             rawBody: request.rawBody,
             clientIp: scope.clientIp,
+            action,
+            account: null,
         })
         if (isWrite) {
             assertNotDegraded(auth)
@@ -107,7 +109,7 @@ export function createSessionGuard(action: string, isWrite: boolean): HttpGuard<
     return async (request, scope): Promise<void> => {
         const auth = await verifySessionRequest({
             sessionToken: readBearer(request.headers),
-            action: null,
+            action,
             account: null,
         })
         if (isWrite) {

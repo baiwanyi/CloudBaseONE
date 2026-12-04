@@ -18,8 +18,8 @@ export interface CloudbaseFunctionConfig {
     readonly secretToken: string | null
 }
 
-/** 新配对设备默认动作：云开发信息读取 */
-const DEFAULT_ACTIONS = ['cloudbase.*'] as const
+/** 新配对设备默认动作：云开发信息读取（对外动作统一为斜杠形式） */
+const DEFAULT_ACTIONS = ['cloudbase/*'] as const
 
 /** 读取非空环境变量 */
 function readString(name: string): string | null {

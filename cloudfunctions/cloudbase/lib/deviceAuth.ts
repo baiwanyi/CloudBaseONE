@@ -64,7 +64,7 @@ function getInfoVerification(): DeviceAuthVerification {
         signatureWindowSeconds: 300,
         collections: DEVICE_AUTH_COLLECTIONS,
         lockoutStore: createLockoutStore(),
-        defaultActions: ['cloudbase.*'] as readonly string[],
+        defaultActions: ['cloudbase/*'] as readonly string[],
     }
     const lifecycle = createDeviceAuthLifecycle(authConfig, store)
     verification = createDeviceAuthVerification(authConfig, store, lifecycle)
@@ -91,7 +91,7 @@ export function verifyCloudbaseInfoSession(
 ): Promise<Awaited<ReturnType<DeviceAuthVerification['verifySessionRequest']>>> {
     return getInfoVerification().verifySessionRequest({
         sessionToken,
-        action: 'cloudbase.info',
+        action: 'cloudbase/info',
         account: null,
     })
 }

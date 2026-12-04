@@ -157,6 +157,23 @@ export interface CloudbaseStore extends DeviceAuthStore {
     ) => Promise<number>
     /** 条件删除：删除 field < value 的文档，返回删除数 */
     readonly removeWhereLt: (collection: string, field: string, value: number) => Promise<number>
+    /** 数组原子追加：仅当 field 当前值等于 expected 时追加，返回受影响行数 */
+    readonly appendWhereArray: (
+        collection: string,
+        id: string,
+        field: string,
+        expected: readonly unknown[],
+        values: readonly unknown[],
+    ) => Promise<number>
+    /** 条件更新：仅当 field > value 时写入 patch，返回受影响行数 */
+    readonly updateWhereGt: (
+        collection: string,
+        id: string,
+        field: string,
+        value: number,
+        patch: Record<string, unknown>,
+        extra?: Record<string, unknown>,
+    ) => Promise<number>
 }
 
 /** 构造统一存储适配器 */
@@ -299,6 +316,33 @@ export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
         return result.deleted
     }
 
+    async function appendWhereArray(
+        collection: string,
+        id: string,
+        field: string,
+        expected: readonly unknown[],
+        values: readonly unknown[],
+    ): Promise<number> {
+        const result = await withCollection(collection, () => service().collection(collection)
+            .where({ _id: id, [field]: expected })
+            .update({ [field]: service().fieldUpdate('push', { each: [...values] }) }))
+        return result.updated
+    }
+
+    async function updateWhereGt(
+        collection: string,
+        id: string,
+        field: string,
+        value: number,
+        patch: Record<string, unknown>,
+        extra: Record<string, unknown> = {},
+    ): Promise<number> {
+        const result = await withCollection(collection, () => service().collection(collection)
+            .where({ _id: id, [field]: service().compare('gt', value), ...extra })
+            .update({ $set: patch }))
+        return result.updated
+    }
+
     async function getClient(clientId: string): Promise<CacheReadResult<ClientRecord>> {
         const cached = clientCache.read(clientId)
         if (cached.fresh !== null) return { record: cached.fresh, isDegraded: false }
@@ -330,6 +374,8 @@ export function createStore(config: CloudbaseFunctionConfig): CloudbaseStore {
         incWhereLessThan,
         updateDocWhereLt,
         removeWhereLt,
+        appendWhereArray,
+        updateWhereGt,
         getClient,
         invalidateClientCache: (clientId: string): void => clientCache.invalidate(clientId),
     }
