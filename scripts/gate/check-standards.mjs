@@ -19,7 +19,7 @@ const projectRoot = typeof process.env['CBF_ROOT'] === 'string' && process.env['
     : process.cwd()
 const functionsRoot = path.join(packageRoot, 'cloudfunctions')
 const sharedRoot = path.join(packageRoot, 'packages', 'runtime', 'src', 'shared')
-const templatesRoot = path.join(packageRoot, 'skills', 'templates')
+const templatesRoot = path.join(packageRoot, 'cloudbaseone-skill', 'templates')
 
 /**
  * 函数目录必需文件：配置写部署参数与环境变量，README 写清接口与限制，

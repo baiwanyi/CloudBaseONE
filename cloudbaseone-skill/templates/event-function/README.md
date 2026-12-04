@@ -1,6 +1,6 @@
 # 云函数模板（event-function）
 
-本目录是 `skills/templates/registry.json` 中 `id = event-function` 的模板本体，挂在 `skills/templates/` 下，
+本目录是 `cloudbaseone-skill/templates/registry.json` 中 `id = event-function` 的模板本体，挂在 `cloudbaseone-skill/templates/` 下，
 不参与构建与部署（构建脚本只扫描 `cloudfunctions/`）。
 
 推荐用脚手架生成，而不是手工复制：

@@ -6,7 +6,7 @@
             "id": "event-function",
             "title": "事件型云函数",
             "description": "最小可用入口：createHttpFunction + 404/405 分支 + 六字段包络 + 结构化请求日志；适合定时任务、SDK callFunction 调用，或暂不需要 URL 直连的函数",
-            "source": "skills/templates/event-function",
+            "source": "cloudbaseone-skill/templates/event-function",
             "entry": "index.ts",
             "files": [
                 "index.ts",

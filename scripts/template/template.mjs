@@ -1,7 +1,7 @@
 /**
  * 云函数模板管理：注册表读写、结构校验与脚手架生成。
  * 复用约定：只依赖 Node 内置模块，与 build/verify/standards 同置 scripts/；
- * 模板本体放在 skills/templates/<模板 id>/，元数据登记在 skills/templates/registry.json，
+ * 模板本体放在 cloudbaseone-skill/templates/<模板 id>/，元数据登记在 cloudbaseone-skill/templates/registry.json，
  * 本脚本是二者之间唯一的读写入口，避免「注册表说有、磁盘上没有」的漂移。
  * 关键约束：scaffold 只在 cloudfunctions/ 下新建目录，不覆盖已存在的函数；
  * validate 必须能在 CI 中独立运行，任何不一致都以非零码退出。
@@ -11,8 +11,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const registryPath = path.join(projectRoot, 'skills', 'templates', 'registry.json')
-const templatesRoot = path.join(projectRoot, 'skills', 'templates')
+const registryPath = path.join(projectRoot, 'cloudbaseone-skill', 'templates', 'registry.json')
+const templatesRoot = path.join(projectRoot, 'cloudbaseone-skill', 'templates')
 const functionsRoot = path.join(projectRoot, 'cloudfunctions')
 
 /** 模板 id 规范：kebab-case，与目录名一致 */
@@ -184,7 +184,7 @@ function scaffold(name, templateId) {
         writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 4)}\n`, 'utf8')
     }
 
-    // 模板与生成目标的目录深度不同（模板在 skills/templates/<id>，生成到 cloudfunctions/<name>），
+    // 模板与生成目标的目录深度不同（模板在 cloudbaseone-skill/templates/<id>，生成到 cloudfunctions/<name>），
     // 按实际层级差重写相对导入与 tsconfig 的 extends/rootDir——模板目录再挪动也不需改脚手架。
     // 必须先于所有重写计算：下方 function.config.ts / index.ts / tsconfig 都依赖这些前缀。
     const sourceDepth = path.relative(projectRoot, sourceDir).split(path.sep).length
@@ -235,7 +235,7 @@ function addTemplate(id, fromDirectory) {
     }
     const registry = loadRegistry()
     if (registry.templates.some((template) => template.id === id)) {
-        throw new Error(`模板 ${id} 已注册，更新请直接编辑 skills/templates/registry.json`)
+        throw new Error(`模板 ${id} 已注册，更新请直接编辑 cloudbaseone-skill/templates/registry.json`)
     }
     const sourceDirectory = fromDirectory === undefined ? path.join(templatesRoot, id) : path.resolve(projectRoot, fromDirectory)
     if (!existsSync(sourceDirectory)) {

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 /** CLI 包根目录（packages/cli） */
 const cliRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
-/** 框架包根目录：.env.example、cloudfunctions/、skills/ 等包内资产的定位基准 */
+/** 框架包根目录：.env.example、cloudfunctions/、cloudbaseone-skill/ 等包内资产的定位基准 */
 export const packageRoot = path.resolve(cliRoot, '../..')
 
 /** 云函数源码根：消费端像依赖一样引用，不再复制函数到项目内 */
