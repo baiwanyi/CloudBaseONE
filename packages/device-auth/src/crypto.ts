@@ -75,14 +75,9 @@ export function decryptSecret(cipherText: string, keys: readonly Buffer[]): stri
     throw new SecretDecryptError(AUTH_MESSAGES.cipherUndecryptable)
 }
 
-/** 通用安全原语由中间件统一提供，本域只转发不重复实现 */
+/** 通用安全原语由中间件统一提供，本域只转发实际使用的几个，不重复实现 */
 export {
-    canonicalJson,
-    createRequestId,
     createToken,
-    digestPrefix,
-    hmacSha256Hex,
-    isEqualDigest,
     randomHex,
     sha256Hex,
 } from '../../runtime/src/middleware'

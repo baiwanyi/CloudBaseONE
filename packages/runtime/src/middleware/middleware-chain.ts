@@ -10,7 +10,7 @@ import type { CloudFunctionRequest } from './http/types'
 /** 前置守卫：在分发之前执行，抛错即中止本次请求 */
 export type HttpGuard<TScope> = (request: CloudFunctionRequest, scope: TScope) => void | Promise<void>
 
-/** 串行执行守卫链：空数组直接返回，不产生额外微任务 */
+/** 串行执行守卫链：空数组时函数仍返回 Promise（async 语义），但不会调用任何守卫 */
 export async function runGuards<TScope>(guards: readonly HttpGuard<TScope>[], request: CloudFunctionRequest, scope: TScope): Promise<void> {
     for (const guard of guards) {
         await guard(request, scope)

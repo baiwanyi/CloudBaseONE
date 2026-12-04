@@ -24,7 +24,13 @@ export function readBaseline(root) {
     if (!existsSync(baselinePath)) {
         return null
     }
-    const parsed = JSON.parse(readFileSync(baselinePath, 'utf8'))
+    let parsed
+    try {
+        parsed = JSON.parse(readFileSync(baselinePath, 'utf8'))
+    } catch {
+        // 基线损坏不应让构建失败：视为无基线，所有指标标 new
+        return null
+    }
     return parsed !== null && typeof parsed === 'object' && typeof parsed.functions === 'object'
         ? parsed
         : null
@@ -40,7 +46,8 @@ export function writeBaseline(root, functions) {
     for (const item of functions) {
         entries[item.name] = {
             indexGzipBytes: item.indexGzipBytes,
-            serverGzipBytes: item.serverGzipBytes,
+            // 无产物指标不写 null：避免基线长期保留不可比值
+            ...(typeof item.serverGzipBytes === 'number' ? { serverGzipBytes: item.serverGzipBytes } : {}),
         }
     }
     const payload = { generatedBy: 'cbf build --update-baseline', functions: entries }

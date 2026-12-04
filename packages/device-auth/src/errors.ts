@@ -26,7 +26,7 @@ export class DeviceAuthError extends Error {
         this.kind = init.kind ?? defaultKind(init.code)
     }
 
-    /** 跨包判定：不用 instanceof 也能识别同版错误对象 */
+    /** 同包/同模块实例判定：跨 realm 或重复安装时 instanceof 会失效 */
     public static is(error: unknown): error is DeviceAuthError {
         return error instanceof DeviceAuthError
     }

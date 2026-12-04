@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from './lib/args.mjs'
+import { parseArgs, readFlag } from './lib/args.mjs'
 import { createContext, emit, logError } from './lib/context.mjs'
 import { CliError, EXIT } from './lib/errors.mjs'
 import { dev, invoke } from './commands/dev.mjs'
@@ -78,9 +78,9 @@ const COMMANDS = {
  * @param {readonly string[]} argv 进程参数（已去掉 node 与脚本名）
  * @returns {Promise<number>} 退出码
  */
-async function main(argv) {
-    const { positionals, flags } = parseArgs(argv)
-    if (flags['version'] !== undefined || flags['v'] !== undefined) {
+async function main(parsed) {
+    const { positionals, flags } = parsed
+    if (readFlag(flags, 'version') || readFlag(flags, 'v')) {
         process.stdout.write(`${readVersion()}\n`)
         return EXIT.OK
     }
@@ -91,14 +91,14 @@ async function main(argv) {
     }
     const command = COMMANDS[name]
     if (command === undefined) {
-        if (flags['help'] !== undefined || flags['h'] !== undefined) {
+        if (readFlag(flags, 'help') || readFlag(flags, 'h')) {
             process.stdout.write(`${HELP}\n`)
             return EXIT.OK
         }
         throw new CliError(`未知命令：${name}（可用 cbf --help 查看）`, EXIT.USAGE, 'E_USAGE')
     }
     // 命令级帮助：只打印用法，不执行命令（避免 cbf build --help 误触发构建）
-    if (flags['help'] !== undefined || flags['h'] !== undefined) {
+    if (readFlag(flags, 'help') || readFlag(flags, 'h')) {
         process.stdout.write(`cbf ${name} — ${command.summary}\n\n用法：cbf ${command.usage}\n`)
         return EXIT.OK
     }
@@ -106,12 +106,13 @@ async function main(argv) {
     return await command.run(ctx, { positionals: positionals.slice(1), flags })
 }
 
+// 只解析一次：错误分支的 emit 与主流程共用同一份 ctx，避免状态漂移
 const parsed = parseArgs(process.argv.slice(2))
 const context = createContext(parsed.flags)
 const activeCommand = parsed.positionals[0] ?? null
 
 try {
-    process.exitCode = await main(process.argv.slice(2))
+    process.exitCode = await main(parsed)
 } catch (error) {
     const cliError = error instanceof CliError
         ? error

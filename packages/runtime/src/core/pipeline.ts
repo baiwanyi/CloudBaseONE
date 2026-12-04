@@ -25,6 +25,7 @@ export async function runPipeline<TScope>(
 ): Promise<void> {
     let lastIndex = -1
     let isReachedEnd = middlewares.length === 0
+    let originalError: unknown
 
     async function dispatch(position: number): Promise<void> {
         if (position <= lastIndex) {
@@ -36,11 +37,26 @@ export async function runPipeline<TScope>(
             isReachedEnd = true
             return
         }
-        await middleware(ctx, () => dispatch(position + 1))
+        try {
+            await middleware(ctx, () => dispatch(position + 1))
+        } catch (error) {
+            // 中间件可捕获下游异常后不重抛；保留首个原始错误，避免被「未调用 next」替换
+            if (originalError === undefined) originalError = error
+            throw error
+        }
     }
 
-    await dispatch(0)
+    try {
+        await dispatch(0)
+    } catch {
+        if (originalError instanceof Error) throw originalError
+        if (originalError !== undefined) throw new Error('中间件执行失败（非 Error 异常）')
+        throw new Error('中间件 next() 被重复调用')
+    }
     if (!isReachedEnd) {
+        // 中间件吞掉下游异常且未走到末端：优先抛出原始错误，保留业务码与文案
+        if (originalError instanceof Error) throw originalError
+        if (originalError !== undefined) throw new Error('中间件执行失败（非 Error 异常）')
         throw new Error('中间件未调用 next()：拦截请抛出业务错误，不要静默跳过')
     }
 }

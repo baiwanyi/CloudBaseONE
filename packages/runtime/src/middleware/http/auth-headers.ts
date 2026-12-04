@@ -8,6 +8,9 @@
 /** Bearer 令牌匹配：scheme 大小写不敏感，令牌不得含空白 */
 const BEARER_PATTERN = /^Bearer\s+(\S+)$/i
 
+/** Bearer 令牌长度上限：超长令牌不进入后续摘要/HMAC 计算，防资源消耗 */
+const MAX_BEARER_TOKEN_LENGTH = 512
+
 /** User-Agent 默认截断长度：超长 UA 会把日志字段撑大 */
 const DEFAULT_USER_AGENT_MAX_LENGTH = 120
 
@@ -20,7 +23,8 @@ export function extractBearerToken(authorization: string | undefined): string | 
         return null
     }
     const matched = BEARER_PATTERN.exec(authorization.trim())
-    return matched?.[1] ?? null
+    const token = matched?.[1]
+    return token !== undefined && token.length <= MAX_BEARER_TOKEN_LENGTH ? token : null
 }
 
 /** 读取 User-Agent 并截断：仅用于展示与审计，不参与鉴权 */

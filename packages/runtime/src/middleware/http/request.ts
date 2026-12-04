@@ -28,7 +28,8 @@ function normalizeStringRecord(
     source: Record<string, string | undefined> | undefined,
     options: StringRecordOptions = {},
 ): Record<string, string> {
-    const result: Record<string, string> = {}
+    // 无原型对象：避免 __proto__ 等键触发原型 setter 被静默丢弃或污染结果
+    const result: Record<string, string> = Object.create(null) as Record<string, string>
     if (source === undefined) {
         return result
     }
@@ -72,7 +73,7 @@ export function stripPathPrefix(path: string, prefix: string): string {
 
 /** 归一路径：去掉查询串，再按需剥掉挂载前缀 */
 export function normalizePath(rawPath: string, prefix = ''): string {
-    const withoutQuery = rawPath.split('?')[0] ?? rawPath
+    const withoutQuery = rawPath.split('?')[0] ?? ''
     const withoutPrefix = stripPathPrefix(withoutQuery, prefix)
     return withoutPrefix.length === 0 ? '/' : withoutPrefix
 }

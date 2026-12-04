@@ -3,7 +3,8 @@
  * 复用约定：只依赖 node:crypto 与 fetch，不引入 SDK；签名规范化串与 packages/device-auth 逐字符一致，
  * 因此本探测通过即等价于客户端 proxySigner 可对接。
  * 关键约束：只输出状态码与错误码，绝不打印配对码、设备凭据、会话令牌明文；
- * 单步失败不中断后续步骤，便于一次看到全貌；结束时自行吊销测试设备，避免留下残留。
+ * 前置依赖步骤（签发、配对、换会话）失败即中止，后续步骤无法独立执行；
+ * 结束时自行吊销测试设备，避免留下残留。
  */
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 

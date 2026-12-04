@@ -21,6 +21,11 @@ const EXTERNAL_PACKAGES = ['@cloudbase/js-sdk']
  * @returns {Promise<Record<string, unknown>>} 入口模块导出
  */
 export async function loadTsModule(ctx, { entry, outfile, externals = [] }) {
+    // 产物必须落在项目根内，防止函数名越界时把临时包写到外部
+    const relativeOut = path.relative(ctx.root, outfile)
+    if (relativeOut.startsWith('..') || path.isAbsolute(relativeOut)) {
+        throw new Error(`打包产物超出项目根：${outfile}`)
+    }
     mkdirSync(path.dirname(outfile), { recursive: true })
     await build({
         entryPoints: [entry],

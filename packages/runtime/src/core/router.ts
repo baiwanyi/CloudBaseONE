@@ -115,7 +115,9 @@ export function createRouteTable<TValue>(): RouteTable<TValue> {
             if (existing.methods.has(normalizedMethod)) {
                 throw new Error(`路由重复注册：${normalizedMethod} ${path}`)
             }
-            if (existing.keys.join(',') !== compiled.keys.join(',')) {
+            const isSameKeys = existing.keys.length === compiled.keys.length
+                && existing.keys.every((key, index) => key === compiled.keys[index])
+            if (!isSameKeys) {
                 throw new Error(
                     `路由参数名冲突：${path} 与已注册的同一路径参数名不一致（已注册 ${existing.keys.join(',')}）`,
                 )

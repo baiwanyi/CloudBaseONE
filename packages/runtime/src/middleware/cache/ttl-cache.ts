@@ -45,7 +45,11 @@ interface CacheEntry<T> {
 
 /** 创建 TTL 缓存：ttlMs 必须为正数，非法值按 0 处理（写入即过期） */
 export function createTtlCache<T>(ttlMs: number, options: TtlCacheOptions = {}): TtlCache<T> {
-    const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES
+    const configuredMax = options.maxEntries ?? DEFAULT_MAX_ENTRIES
+    if (!Number.isSafeInteger(configuredMax) || configuredMax <= 0) {
+        throw new Error('TTL 缓存容量必须是正整数')
+    }
+    const maxEntries = configuredMax
     const effectiveTtl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : 0
     const table = new Map<string, CacheEntry<T>>()
 

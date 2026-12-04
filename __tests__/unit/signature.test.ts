@@ -3,7 +3,8 @@
  * 关键约束：只依赖纯函数（crypto），不触数据库与网络；规范化串必须与客户端逐字符一致。
  */
 import { describe, expect, it } from 'vitest'
-import { hmacSha256Hex, isEqualDigest, randomHex, sha256Hex } from '../../packages/device-auth/src/crypto'
+import { hmacSha256Hex, isEqualDigest } from '../../packages/runtime/src/middleware'
+import { randomHex, sha256Hex } from '../../packages/device-auth/src/crypto'
 import { buildSignatureCanonical, isSignatureValid } from '../../packages/device-auth/src/signature'
 
 const CLIENT_ID = 'dev-a1b2c3'

@@ -8,7 +8,6 @@
 /** 通用失败文案 */
 export const AUTH_MESSAGES = {
     internal: '设备鉴权服务异常，请稍后重试',
-    configMissing: '设备鉴权配置缺失，请检查服务端配置',
     credentialUndecryptable: '设备凭据无法解密，请检查主密钥配置或重新配对',
     degradedWriteBlocked: '设备档案读取降级，暂不可执行写操作，请稍后重试',
     cipherFormat: '凭据密文格式不合法',

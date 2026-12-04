@@ -4,7 +4,7 @@
  * 环境变量只在各云函数自己的 lib/config.ts 读取；域内不引用任何业务云函数。
  * 关键约束：返回的生命周期与校验服务共享同一份缓存与失败计数语义，禁止调用方各自创建实例。
  */
-export { DeviceAuthError } from './errors'
+export { DeviceAuthError, authForbidden, authInvalid, badRequest, internalError, rateLimited } from './errors'
 export { decryptSecret, encryptSecret, parseMasterKey } from './crypto'
 export { buildSignatureCanonical } from './signature'
 export { createDeviceAuthLifecycle, type DeviceAuthLifecycle } from './service'
@@ -15,6 +15,8 @@ export type {
     AuthContext,
     CacheReadResult,
     ClientRecord,
+    DailyQuota,
+    DeviceAuthErrorInit,
     DeviceAuthCollections,
     DeviceAuthConfig,
     DeviceAuthErrorCode,

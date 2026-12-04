@@ -10,6 +10,11 @@
 /** Origin 头只接受 http/https 的绝对来源，不带路径、查询与片段 */
 const ORIGIN_PATTERN = /^https?:\/\/[^\s/?#]+$/i
 
+/** 来源归一：scheme 与 host 均转小写，避免配置大小写与浏览器发送形态不一致导致静默失配 */
+function normalizeOrigin(origin: string): string {
+    return origin.toLowerCase()
+}
+
 /** 预检结果缓存时长：浏览器在该时间内不再重复发起 OPTIONS */
 const PREFLIGHT_MAX_AGE_SECONDS = 600
 
@@ -50,7 +55,8 @@ export function resolveCorsHeaders(
     if (allowedOrigins.includes('*')) {
         return {}
     }
-    if (!ORIGIN_PATTERN.test(origin) || !allowedOrigins.includes(origin)) {
+    const normalized = normalizeOrigin(origin)
+    if (!ORIGIN_PATTERN.test(normalized) || !allowedOrigins.some((item) => normalizeOrigin(item) === normalized)) {
         return {}
     }
     return {

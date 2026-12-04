@@ -63,7 +63,7 @@ describe('disableClient', () => {
         expect(updateWhere).toHaveBeenCalledWith(
             TEST_COLLECTIONS.sessions,
             { clientId: 'dev-1', status: 'active' },
-            { status: 'revoked' },
+            { status: 'revoked', expireAt: expect.any(Number) },
         )
     })
 
@@ -87,7 +87,7 @@ describe('disableClient', () => {
         expect(updateWhere).toHaveBeenCalledWith(
             TEST_COLLECTIONS.sessions,
             { clientId: 'dev-1', status: 'active' },
-            { status: 'revoked' },
+            { status: 'revoked', expireAt: expect.any(Number) },
         )
         expect(updateDoc).toHaveBeenCalledTimes(1)
     })
@@ -195,7 +195,7 @@ describe('refreshSession', () => {
         expect(updateWhere).toHaveBeenCalledWith(
             TEST_COLLECTIONS.sessions,
             { clientId: 'dev-1', status: 'active' },
-            { status: 'revoked' },
+            { status: 'revoked', expireAt: expect.any(Number) },
         )
     })
 
@@ -210,7 +210,7 @@ describe('refreshSession', () => {
         expect(updateWhere).toHaveBeenCalledWith(
             TEST_COLLECTIONS.sessions,
             { clientId: 'dev-1', status: 'active' },
-            { status: 'revoked' },
+            { status: 'revoked', expireAt: expect.any(Number) },
         )
     })
 
@@ -240,7 +240,7 @@ describe('refreshSession', () => {
         expect(updateWhere).not.toHaveBeenCalledWith(
             TEST_COLLECTIONS.sessions,
             { clientId: 'dev-1', status: 'active' },
-            { status: 'revoked' },
+            { status: 'revoked', expireAt: expect.any(Number) },
         )
     })
 

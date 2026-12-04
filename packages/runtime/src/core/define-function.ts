@@ -38,7 +38,7 @@ export interface DefineFunctionOptions<TScope extends RequestScopeBase, TPayload
     extends Omit<HttpFunctionOptions<TScope, TPayload>, 'dispatch'> {
     readonly routes: readonly RouteDefinition<TScope, TPayload>[]
     readonly middlewares?: readonly PipelineMiddleware<TScope>[]
-    readonly onMiss: (ctx: PipelineContext<TScope>, miss: RouteMiss) => DispatchResult<TPayload>
+    readonly onMiss: (ctx: PipelineContext<TScope>, miss: RouteMiss) => DispatchResult<TPayload> | Promise<DispatchResult<TPayload>>
 }
 
 /** 创建符合平台「事件进、响应出」约定的函数入口 */
@@ -57,7 +57,7 @@ export function defineFunction<TScope extends RequestScopeBase, TPayload>(
             const ctx: PipelineContext<TScope> = { request, scope }
             const found = table.lookup(request.method, request.path)
             if ('miss' in found) {
-                return onMiss(ctx, found.miss)
+                return await onMiss(ctx, found.miss)
             }
             await runPipeline(middlewares, ctx)
             await runGuards(found.hit.value.guards ?? [], request, scope)

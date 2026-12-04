@@ -68,7 +68,9 @@ export function digestPrefix(digest: string): string {
  * 数组保持原序（顺序是业务语义的一部分），只对对象键排序。
  */
 export function canonicalJson(value: unknown): string {
-    return JSON.stringify(sortValue(value))
+    const serialized = JSON.stringify(sortValue(value))
+    // JSON.stringify(undefined/函数/Symbol) 返回 undefined；规范化串必须恒定返回字符串
+    return typeof serialized === 'string' ? serialized : 'null'
 }
 
 /** 递归排序对象键；非对象值原样返回 */

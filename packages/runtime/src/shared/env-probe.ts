@@ -21,8 +21,11 @@ export interface EnvProbeResult {
 
 /** 取非空字符串配置：未设置与空白视同未设置 */
 function readNonEmpty(env: Record<string, string | undefined>, name: string): string | null {
+    if (!Object.prototype.hasOwnProperty.call(env, name)) {
+        return null
+    }
     const raw = env[name]
-    if (raw === undefined) {
+    if (typeof raw !== 'string') {
         return null
     }
     const trimmed = raw.trim()

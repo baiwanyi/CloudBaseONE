@@ -38,10 +38,25 @@ function accumulateKeys(counter: ShapeCounter, count: number, maxKeys: number): 
  * 同时累计键总数并在超限时立即返回，避免宽对象把遍历成本放大到不可控。
  */
 export function inspectJsonShape(value: unknown, depth: number, counter: ShapeCounter, limits: JsonShapeLimits = {}): string | null {
+    return walk(value, depth, counter, limits, new WeakSet())
+}
+
+/** 递归遍历：seen 在整棵树内共享，检测循环引用 */
+function walk(
+    value: unknown,
+    depth: number,
+    counter: ShapeCounter,
+    limits: JsonShapeLimits,
+    seen: WeakSet<object>,
+): string | null {
     const maxDepth = limits.maxDepth ?? DEFAULT_MAX_JSON_DEPTH
     const maxKeys = limits.maxKeys ?? DEFAULT_MAX_JSON_KEYS
     if (depth > maxDepth) {
         return `请求体嵌套层级超过 ${maxDepth} 层`
+    }
+    if (typeof value === 'object' && value !== null) {
+        if (seen.has(value)) return '请求体含循环引用'
+        seen.add(value)
     }
     if (Array.isArray(value)) {
         const limitError = accumulateKeys(counter, value.length, maxKeys)
@@ -49,7 +64,7 @@ export function inspectJsonShape(value: unknown, depth: number, counter: ShapeCo
             return limitError
         }
         for (const item of value) {
-            const error = inspectJsonShape(item, depth + 1, counter, limits)
+            const error = walk(item, depth + 1, counter, limits, seen)
             if (error !== null) {
                 return error
             }
@@ -65,7 +80,7 @@ export function inspectJsonShape(value: unknown, depth: number, counter: ShapeCo
         return limitError
     }
     for (const [, item] of entries) {
-        const error = inspectJsonShape(item, depth + 1, counter, limits)
+        const error = walk(item, depth + 1, counter, limits, seen)
         if (error !== null) {
             return error
         }

@@ -13,6 +13,7 @@
 | `cbf dev [--only <fn>] [--port <n>] [-w]` | 本地多函数网关：按 `function.config.ts` 的 http 触发转发；端口占用自动顺延；`-w` 监听变更并热重载；每次请求打印一行 `方法 路径 → 函数 状态码（耗时）` |
 | `cbf invoke <fn> --event <json\|@文件>` | 本地单次调用（Event 形态调试）；响应状态码 ≥400 时退出码为 1 |
 | `cbf smoke [--only <fn>]` | 本地冒烟：进程内调用每个函数，校验状态码未 5xx、五项安全响应头与六字段包络；4xx 视为通过 |
+| `cbf smoke --device --base <url> [--group <name>]` | 线上设备链路冒烟：签发→配对→会话→列表→续期→宽限重试→吊销→失效校验；`--base` 也可由 `.env` 的 `CLOUDBASE_GATEWAY_BASE` 提供 |
 | `cbf sync [--list] [--from <dir>]` | 列出框架自带云函数及其同步策略；`--to` / `--functions` / `--force` 已停用并显式拒绝（源码随包分发，不再复制到消费端） |
 | `cbf types` | 生成端点契约 `types/endpoints.json` 与 `types/endpoints.d.ts`（幂等，可入 CI 比对） |
 | `cbf build [--report] [--update-baseline] [--fail-on-budget]` | 准备 `.env` 并构建；`--report` 与 `baseline.json` 对比（告警 >110%、超预算 >130%），`--fail-on-budget` 必须与 `--report` 同用，`--update-baseline` 重建基线 |

@@ -11,7 +11,7 @@
 
 ```
 packages/device-auth/
-└── src/                # 设备鉴权域（index / service / verify / session-manager / signature / crypto / lockout / constants / messages）
+└── src/                # 设备鉴权域（index / service / verify / session-manager / signature / authorization / crypto / errors / lockout / types / constants / messages）
 ```
 
 ## 边界

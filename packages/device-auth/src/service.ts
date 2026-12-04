@@ -63,7 +63,9 @@ export function createDeviceAuthLifecycle(config: DeviceAuthConfig, store: Devic
 
         async pairDevice(pairingCode, deviceName): Promise<PairingResult> {
             const normalizedCode = pairingCode.trim()
-            if (normalizedCode.length !== 8) throw badRequest(LIFECYCLE_MESSAGES.pairingLength)
+            if (normalizedCode.length !== 8 || !/^[A-HJ-NP-Z2-9]{8}$/u.test(normalizedCode)) {
+                throw badRequest(LIFECYCLE_MESSAGES.pairingLength)
+            }
             // 设备名会进库并回显到设备列表：剔除控制字符并按码点截断，避免日志注入与半代理对
             const normalizedName = sanitizeText(deviceName, DEVICE_NAME_MAX_LENGTH)
             if (normalizedName.length === 0) throw badRequest(LIFECYCLE_MESSAGES.deviceNameInvalid)

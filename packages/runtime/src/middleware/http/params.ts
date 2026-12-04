@@ -21,6 +21,9 @@ function parseStrictPositiveInt(raw: string, label: string): number {
  * label 只用于错误文案，默认 'limit'，便于同参数名复用到其它分页字段。
  */
 export function parseLimitParam(raw: string | undefined, fallback: number, max: number, label = 'limit'): number {
+    if (!isStrictPositiveInt(String(fallback)) || !isStrictPositiveInt(String(max)) || fallback > max) {
+        throw new Error(`${label} 的 fallback 与 max 必须是正整数且 fallback <= max`)
+    }
     if (raw === undefined) {
         return fallback
     }

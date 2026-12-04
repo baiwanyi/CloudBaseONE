@@ -10,8 +10,13 @@ import {
     createWindowCounter,
     runSideEffectSafely,
 } from '../../packages/runtime/src/middleware'
+import { runPipeline } from '../../packages/runtime/src/core/pipeline'
 import { createRouteTable } from '../../packages/runtime/src/core/router'
+import { canonicalJson } from '../../packages/runtime/src/middleware/security/crypto'
+import { inspectJsonShape } from '../../packages/runtime/src/middleware/http/json'
 import { renderResponse } from '../../packages/runtime/src/middleware/http/response'
+import { sanitizeText } from '../../packages/runtime/src/middleware/security/sanitize'
+import { probeEnv } from '../../packages/runtime/src/shared/env-probe'
 import { createFailureLockout } from '../../packages/device-auth/src/lockout'
 import { encryptSecret } from '../../packages/device-auth/src/crypto'
 import { readClientSecrets } from '../../packages/device-auth/src/signature'
@@ -110,6 +115,45 @@ describe('双槽凭据解密', () => {
 
     it('两槽都不可用时抛错', () => {
         expect(() => readClientSecrets({ ...client, secretCipherNext: null }, [masterKey])).toThrow()
+    })
+})
+
+describe('P3 边界修复', () => {
+    it('日志脱敏过滤 C1 控制字符与行分隔符', () => {
+        const result = sanitizeText('a\u0085b\u2028c')
+        expect(result).not.toContain('\u0085')
+        expect(result).not.toContain('\u2028')
+    })
+
+    it('规范化 JSON 对 undefined 恒定返回字符串', () => {
+        expect(canonicalJson(undefined)).toBe('null')
+    })
+
+    it('环境变量探针不误读原型链键', () => {
+        expect(probeEnv({}, { required: ['__proto__'] }).missingKeys).toEqual(['__proto__'])
+    })
+
+    it('形状校验识别循环引用而不是栈溢出', () => {
+        const cyclic: Record<string, unknown> = {}
+        cyclic['self'] = cyclic
+        expect(inspectJsonShape(cyclic, 0, { keys: 0 })).toContain('循环引用')
+    })
+
+    it('管道保留中间件原始业务异常', async () => {
+        class BusinessError extends Error {}
+        const original = new BusinessError('业务错误')
+        await expect(runPipeline([
+            async (_ctx, next) => {
+                try {
+                    await next()
+                } catch {
+                    // 吞掉下游异常但不重抛
+                }
+            },
+            async () => {
+                throw original
+            },
+        ], { request: {} as never, scope: {} })).rejects.toBe(original)
     })
 })
 

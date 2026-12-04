@@ -75,10 +75,12 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
     }
 
     async function revokeAllSessions(clientId: string): Promise<void> {
+        const now = Date.now()
         await store.updateWhere(
             collections.sessions,
             { clientId, status: 'active' },
-            { status: 'revoked' },
+            // 吊销会话无需保留 30 天，缩短到宽限期即可由 TTL 清理
+            { status: 'revoked', expireAt: now + REFRESH_GRACE_MS },
         )
     }
 
@@ -209,7 +211,10 @@ export function createSessionManager(collections: DeviceAuthCollections, store: 
     }
 
     async function revokeSession(sessionId: string): Promise<void> {
-        await store.updateDoc(collections.sessions, sessionId, { status: 'revoked' })
+        await store.updateDoc(collections.sessions, sessionId, {
+            status: 'revoked',
+            expireAt: Date.now() + REFRESH_GRACE_MS,
+        })
     }
 
     async function touchSession(sessionId: string, lastSeenAt: number): Promise<void> {

@@ -224,9 +224,18 @@ export const invoke = {
             throw new CliError(`函数不存在：${name}`, EXIT.CONFIG, 'E_CONFIG')
         }
         const functionDir = path.join(functionsRoot, name)
-        const eventText = rawEvent.startsWith('@')
-            ? readFileSync(path.resolve(ctx.root, rawEvent.slice(1)), 'utf8')
-            : rawEvent
+        let eventText = rawEvent
+        if (rawEvent.startsWith('@')) {
+            try {
+                eventText = readFileSync(path.resolve(ctx.root, rawEvent.slice(1)), 'utf8')
+            } catch (error) {
+                throw new CliError(
+                    `--event 文件读取失败：${error instanceof Error ? error.message : String(error)}`,
+                    EXIT.CONFIG,
+                    'E_CONFIG',
+                )
+            }
+        }
         let event
         try {
             event = JSON.parse(eventText)

@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { log, packageRoot } from '../lib/context.mjs'
+import { emit, log, packageRoot } from '../lib/context.mjs'
 import { CliError, EXIT } from '../lib/errors.mjs'
 
 /**
@@ -72,6 +72,7 @@ export const types = {
         )
         writeFileSync(path.join(outDir, 'endpoints.d.ts'), renderDeclaration(functions), 'utf8')
         log(ctx, `[types] 已生成 ${functions.length} 个函数契约：types/endpoints.json、types/endpoints.d.ts`)
+        emit(ctx, { command: 'types', ok: true, exitCode: EXIT.OK, data: { count: functions.length } })
         return EXIT.OK
     },
 }
