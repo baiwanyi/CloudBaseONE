@@ -7,6 +7,7 @@
  */
 import { Pool } from 'pg'
 import { buildPoolKey, toPoolConfig } from './config'
+import { PgSdkError } from './errors'
 import type { PgPoolStats, ResolvedPgConfig } from './types'
 
 /** 空闲池缓存上限：多环境或多凭证场景下的资源水位 */
@@ -21,6 +22,9 @@ interface PoolEntry {
 
 /** 池注册表：键为配置指纹，保持插入顺序便于淘汰 */
 const entries = new Map<string, PoolEntry>()
+
+/** 关闭期间拒绝新建，避免 shutdown 快照遗漏刚登记的池 */
+let isShuttingDown = false
 
 /** 淘汰最久未使用的空闲池，为新建池腾出名额 */
 function evictIdlePools(): void {
@@ -41,6 +45,9 @@ function evictIdlePools(): void {
  * @returns 连接池与池键（释放租约时需要）
  */
 export function acquirePool(config: ResolvedPgConfig): { pool: Pool; key: string } {
+    if (isShuttingDown) {
+        throw new PgSdkError('PG_CLIENT_CLOSED', 'config', '连接池正在关闭，暂不接受新实例')
+    }
     const key = buildPoolKey(config)
     const existing = entries.get(key)
     if (existing !== undefined) {
@@ -67,7 +74,7 @@ export function acquirePool(config: ResolvedPgConfig): { pool: Pool; key: string
 export async function releasePool(key: string): Promise<void> {
     const entry = entries.get(key)
     if (entry === undefined) return
-    entry.refCount -= 1
+    entry.refCount = Math.max(0, entry.refCount - 1)
     if (entry.refCount > 0) {
         entry.lastUsedAt = Date.now()
         return
@@ -84,15 +91,20 @@ export async function releasePool(key: string): Promise<void> {
  * 关闭全部连接池：进程退出或云函数冷启动前调用。
  */
 export async function closeAllPools(): Promise<void> {
-    const snapshot = [...entries.values()]
-    entries.clear()
-    await Promise.all(snapshot.map(async (entry): Promise<void> => {
-        try {
-            await entry.pool.end()
-        } catch {
-            // 单个池关闭失败不阻断其余池
-        }
-    }))
+    isShuttingDown = true
+    try {
+        const snapshot = [...entries.values()]
+        entries.clear()
+        await Promise.all(snapshot.map(async (entry): Promise<void> => {
+            try {
+                await entry.pool.end()
+            } catch {
+                // 单个池关闭失败不阻断其余池
+            }
+        }))
+    } finally {
+        isShuttingDown = false
+    }
 }
 
 /**

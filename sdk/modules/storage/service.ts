@@ -1,269 +1,155 @@
 /**
- * CloudBase 云存储服务：上传/下载/删除/签名链接/公网链接与桶级操作，含安全校验与结果归一。
- * 复用约定：storage 实例由 CloudBaseApp 提供；读操作走重试，上传/删除等写操作不自动重试，
- * 避免重复上传与误删；参数统一经 guard 校验，异常统一归一为 CloudBaseSdkError。
- * 关键约束：上传前执行路径/MIME/扩展名/大小校验；签名有效期钳制；
- * getTempFileURL 采用官方 { fileList: [{ fileID, maxAge }] } 形态；桶级能力走 storage.from(bucket)。
+ * 云存储服务门面：统一上传、显示、删除流程，内置校验、权限判定与结果归一。
+ * 复用约定：路径与大小校验复用 adapters/storage 的规则；错误经 CloudBaseSdkError 归一；
+ * 图片样式由 style.ts 编译，base64 由 base64.ts 解码校验。
+ * 关键约束：【安全设计说明】前端权限判定仅提升体验，真正访问控制必须由云存储安全规则或服务端兜底。
  */
-import { StorageBucket } from './bucket'
-import {
-    resolveUploadMeta,
-    sanitizePresignExpiry,
-    validateExtension,
-    validateUploadParams,
-    validateUploadPath,
-} from './guard'
-import { invokeStorageMethod } from './invoke'
+import { parseBase64Image, isBase64ImageInput } from './base64'
+import { resolveStorageConfig } from './config'
+import { collectTempUrls, normalizeRemoveResult } from './result'
+import { applyImageStyle } from './style'
 import type { CloudBaseApp } from '../../core'
+import type { BlobLike } from '../../types'
+import type { ResolvedStorageConfig } from './config'
 import type {
-    PublicUrlResult,
-    SignedUploadUrlResult,
-    SignedUrlResult,
-    StorageDeleteItem,
-    StorageDeleteResult,
-    StorageSecurityConfig,
-    TempUrlItem,
-    TempUrlRequestItem,
-    TempUrlResult,
-    UploadOptions,
-    UploadResult,
-} from '../../types'
-import { CloudBaseSdkError, isRecord, readNumber, readString } from '../../core'
+    Base64ImageInput,
+    StorageDisplayOptions,
+    StorageRemoveOptions,
+    StorageRemoveResult,
+    StorageServiceConfig,
+    StorageUploadBody,
+    StorageUploadOptions,
+    StorageUploadResult,
+} from './types'
+import { validateUploadPolicy, validatePresignExpiry } from '../../adapters/storage'
+import { CloudBaseSdkError, isRecord, readString } from '../../core'
 
-/** 底层存储实例类型（由 SDK 推导） */
-type SdkStorage = CloudBaseApp['raw']['storage']
+/** fileID 最小格式：cloud:// 开头且含路径 */
+const FILE_ID_PATTERN = /^cloud:\/\/[A-Za-z0-9._-]+\/.+/u
 
-/** 归一临时链接请求项：兼容 string 与官方 { fileID, maxAge } 两种写法 */
-function toTempUrlRequest(
-    item: string | TempUrlRequestItem,
-    defaultExpiry: number,
-    maxExpiry?: number,
-): Record<string, unknown> {
-    if (typeof item === 'string') {
-        if (item.trim().length === 0) {
-            throw new CloudBaseSdkError('STORAGE_INVALID_PATH', 'storage', 'fileID 不能为空')
-        }
-        return { fileID: item, maxAge: defaultExpiry }
-    }
-    if (item.fileID.trim().length === 0) {
-        throw new CloudBaseSdkError('STORAGE_INVALID_PATH', 'storage', 'fileID 不能为空')
-    }
-    return { fileID: item.fileID, maxAge: sanitizePresignExpiry(item.maxAge, maxExpiry) }
-}
-
-/** 归一临时链接条目：兼容 tempFileURL 与官方 download_url */
-function toTempUrlItem(raw: unknown): TempUrlItem | null {
-    if (!isRecord(raw)) return null
-    const fileID = readString(raw, 'fileID') ?? readString(raw, 'fileId')
-    if (fileID === undefined) return null
-    const tempFileURL = readString(raw, 'tempFileURL') ?? readString(raw, 'download_url')
-    const status = readNumber(raw, 'status')
-    const code = readString(raw, 'code')
-    const message = readString(raw, 'message')
-    return {
-        fileID,
-        ...(tempFileURL === undefined ? {} : { tempFileURL }),
-        ...(status === undefined ? {} : { status }),
-        ...(code === undefined ? {} : { code }),
-        ...(message === undefined ? {} : { message }),
-    }
-}
-
-/** 归一删除结果条目 */
-function toDeleteItem(raw: unknown): StorageDeleteItem | null {
-    if (!isRecord(raw)) return null
-    const fileID = readString(raw, 'fileID') ?? readString(raw, 'fileId')
-    if (fileID === undefined) return null
-    return {
-        fileID,
-        ...(readString(raw, 'code') === undefined ? {} : { code: readString(raw, 'code') }),
-        ...(readString(raw, 'message') === undefined ? {} : { message: readString(raw, 'message') }),
-    }
-}
-
-/** 云存储服务门面 */
+/** 云存储服务 */
 export class StorageService {
     private readonly app: CloudBaseApp
-    private security: StorageSecurityConfig | null = null
-    // 默认抛出真实错误码：静默返回 undefined 会让上层只能看到「结果无效」，丢失原始原因
-    private throwOnErrorEnabled = true
+    private readonly config: ResolvedStorageConfig
 
-    constructor(app: CloudBaseApp) {
+    constructor(app: CloudBaseApp, config: StorageServiceConfig = {}) {
         this.app = app
+        this.config = resolveStorageConfig(config)
     }
 
-    /** 获取底层 storage 实例 */
-    private get storage(): SdkStorage {
-        return this.app.raw.storage
+    /** 校验登录态：默认要求会话存在，可通过选项覆盖 */
+    private async assertAuth(requireAuth?: boolean): Promise<void> {
+        const isRequired = requireAuth ?? this.config.requireAuth
+        if (!isRequired) return
+        const res = await this.app.getAuth().getSession()
+        if (res.error != null || res.data.session === null || res.data.session === undefined) {
+            throw new CloudBaseSdkError(this.config.authErrorCode, 'permission', '需要登录后才能操作云存储')
+        }
     }
 
-    /** 错误抛出开关：默认抛真实错误；传 false 时由调用方自行检查返回结果 */
-    throwOnError(enabled = true): this {
-        this.throwOnErrorEnabled = enabled
-        return this
+    /** 生成云端文件名：时间戳 + 随机后缀 + 扩展名 */
+    private buildCloudPath(mimeType: string, customPath?: string): string {
+        if (customPath !== undefined) return customPath
+        const extension = mimeType.split('/')[1]?.replace(/[^A-Za-z0-9]/gu, '') ?? 'bin'
+        const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+        return `${this.config.pathPrefix}/${suffix}.${extension}`
     }
 
-    /** 配置上传安全白名单；传 null 清除配置 */
-    configureSecurity(config: StorageSecurityConfig | null): this {
-        this.security = config
-        return this
+    /** 把 base64 输入解码为字节并校验头部与魔数 */
+    private resolveBase64Body(body: Base64ImageInput): { bytes: Uint8Array; mimeType: string; size: number } {
+        const parsed = parseBase64Image(body, {
+            allowedMimeTypes: this.config.allowedMimeTypes,
+            maxBytes: this.config.maxFileSize,
+        })
+        return { bytes: parsed.bytes, mimeType: parsed.mimeType, size: parsed.bytes.byteLength }
     }
 
-    /**
-     * 安全调用 storage 方法。
-     * @param method 底层方法名
-     * @param args 方法参数
-     * @param options.retry 是否重试，默认 false；仅只读操作应开启
-     */
-    private async invoke<T>(method: string, args: unknown[], options?: { retry?: boolean }): Promise<T> {
-        const target: Record<string, unknown> = isRecord(this.storage) ? this.storage : {}
-        return invokeStorageMethod<T>(target, method, args, {
-            code: 'STORAGE_METHOD_NOT_SUPPORTED',
-            throwOnError: this.throwOnErrorEnabled,
-            ...(options?.retry === undefined ? {} : { retry: options.retry }),
+    /** 上传内容：校验后调用官方 uploadFile */
+    async upload(body: StorageUploadBody, options: StorageUploadOptions = {}): Promise<StorageUploadResult> {
+        await this.assertAuth(options.requireAuth)
+        let content: Uint8Array | BlobLike | string
+        let mimeType = options.mimeType ?? ''
+        let size: number | undefined
+        if (isBase64ImageInput(body)) {
+            const parsed = this.resolveBase64Body(body)
+            content = parsed.bytes
+            mimeType = parsed.mimeType
+            size = parsed.size
+        } else {
+            content = body
+        }
+        const cloudPath = this.buildCloudPath(mimeType, options.cloudPath)
+        validateUploadPolicy(
+            {
+                cloudPath,
+                filePath: content,
+                mimeType: mimeType || undefined,
+                size,
+            },
+            {
+                allowedMimeTypes: [...this.config.allowedMimeTypes],
+                maxFileSize: this.config.maxFileSize,
+            },
+        )
+        const result = await this.app.raw.uploadFile({
+            cloudPath,
+            filePath: content,
+            onUploadProgress: options.onUploadProgress,
+        })
+        const resolvedSize = size ?? (
+            typeof content === 'string'
+                ? new TextEncoder().encode(content).byteLength
+                : content instanceof Uint8Array
+                    ? content.byteLength
+                    : content.size
+        )
+        return { fileID: result.fileID, cloudPath, size: resolvedSize, mimeType }
+    }
+
+    /** 显示：取临时链接并附加图片样式 */
+    async display(fileID: string, options: StorageDisplayOptions = {}): Promise<string> {
+        const [url] = await this.displayBatch([fileID], options)
+        return url ?? ''
+    }
+
+    /** 批量显示：单次官方调用取链接，逐项套用样式 */
+    async displayBatch(fileIDs: readonly string[], options: StorageDisplayOptions = {}): Promise<string[]> {
+        if (fileIDs.length === 0) return []
+        fileIDs.forEach((id) => this.assertFileId(id))
+        await this.assertAuth(options.requireAuth)
+        const expiry = validatePresignExpiry(options.expiresIn ?? 300, this.config.maxExpiry)
+        const result = await this.app.raw.getTempFileURL({
+            fileList: fileIDs.map((fileID) => ({ fileID, maxAge: expiry })),
+        })
+        const urls = collectTempUrls(result.fileList)
+        return fileIDs.map((fileID) => {
+            const url = urls.get(fileID)
+            if (url === undefined) {
+                throw new CloudBaseSdkError('STORAGE_URL_UNAVAILABLE', 'storage', `无法获取文件 ${fileID} 的临时访问链接`)
+            }
+            return options.style === undefined ? url : applyImageStyle(url, options.style)
         })
     }
 
-    /**
-     * 上传文件到云端。
-     * @param options cloudPath 与 filePath（或兼容别名 fileBody）
-     * @returns fileID 与状态码
-     * @throws CloudBaseSdkError 参数非法或结果缺少 fileID 时抛出
-     */
-    async upload(options: UploadOptions): Promise<UploadResult> {
-        const body = options.filePath ?? options.fileBody
-        if (body === undefined) {
-            throw new CloudBaseSdkError('STORAGE_INVALID_PATH', 'storage', '必须提供 filePath 或 fileBody')
-        }
-        const meta = resolveUploadMeta(body, options)
-        validateUploadParams(options.cloudPath, meta.mimeType, meta.size, this.security ?? undefined)
-        const result: unknown = await this.invoke<unknown>('uploadFile', [{
-            cloudPath: options.cloudPath,
-            filePath: body,
-            ...(options.headers ? { headers: options.headers } : {}),
-            ...(options.onUploadProgress ? { onUploadProgress: options.onUploadProgress } : {}),
-        }])
-        if (isRecord(result) && typeof result['fileID'] === 'string') {
-            return { fileID: result['fileID'], statusCode: readNumber(result, 'statusCode') }
-        }
-        throw new CloudBaseSdkError('UPLOAD_RESULT_INVALID', 'storage', '上传结果缺少 fileID')
+    /** 删除文件：校验 ID 后调用官方 deleteFile 并逐项归一结果 */
+    async remove(fileIDs: readonly string[], options: StorageRemoveOptions = {}): Promise<StorageRemoveResult> {
+        if (fileIDs.length === 0) return { items: [], succeeded: 0, failed: 0 }
+        await this.assertAuth(options.requireAuth)
+        fileIDs.forEach((id) => this.assertFileId(id))
+        const result = await this.app.raw.deleteFile({ fileList: [...fileIDs] })
+        return normalizeRemoveResult(fileIDs, result)
     }
 
-    /** 用签名 URL 直传文件（网关直连，不自动重试） */
-    async uploadToSignedUrl(signedUrl: string, filePath: UploadOptions['filePath']): Promise<void> {
-        if (signedUrl.trim().length === 0) {
-            throw new CloudBaseSdkError('STORAGE_INVALID_PATH', 'storage', '签名地址不能为空')
+    /** 校验 fileID 格式 */
+    private assertFileId(fileID: string): void {
+        if (typeof fileID !== 'string' || !FILE_ID_PATTERN.test(fileID)) {
+            throw new CloudBaseSdkError('STORAGE_INVALID_FILE_ID', 'storage', `无效的文件 ID: ${String(fileID)}`)
         }
-        if (filePath === undefined) {
-            throw new CloudBaseSdkError('STORAGE_INVALID_PATH', 'storage', '必须提供待上传内容')
-        }
-        await this.invoke<unknown>('uploadToSignedUrl', [{ signedUrl, filePath }])
     }
+}
 
-    /**
-     * 下载文件到本地临时路径。
-     * @param fileId 云端文件 ID
-     */
-    async download(fileId: string): Promise<string> {
-        const result: unknown = await this.invoke<unknown>('downloadFile', [{ fileID: fileId }], { retry: true })
-        if (isRecord(result) && typeof result['tempFilePath'] === 'string') return result['tempFilePath']
-        throw new CloudBaseSdkError('DOWNLOAD_RESULT_INVALID', 'storage', '下载结果缺少 tempFilePath')
-    }
-
-    /**
-     * 批量获取临时访问链接。
-     * @param fileList 文件 ID 数组，或官方 { fileID, maxAge } 形态数组
-     * @param expires 统一有效期秒数（仅 string 形态生效）
-     */
-    async getTempFileUrls(
-        fileList: ReadonlyArray<string | TempUrlRequestItem>,
-        expires?: number,
-    ): Promise<TempUrlResult> {
-        if (fileList.length === 0) return { fileList: [] }
-        const seconds = sanitizePresignExpiry(expires, this.security?.maxSignedExpiry)
-        const result: unknown = await this.invoke<unknown>('getTempFileURL', [{
-            fileList: fileList.map((item) => toTempUrlRequest(item, seconds, this.security?.maxSignedExpiry)),
-        }], { retry: true })
-        if (isRecord(result) && Array.isArray(result['fileList'])) {
-            const items: TempUrlItem[] = []
-            for (const item of result['fileList']) {
-                const normalized = toTempUrlItem(item)
-                if (normalized !== null) items.push(normalized)
-            }
-            return { fileList: items }
-        }
-        return { fileList: [] }
-    }
-
-    /**
-     * 删除云端文件（不自动重试）。
-     * @param fileIds 文件 ID 列表
-     * @returns 逐项删除结果，需检查每项的 code 判断是否成功
-     */
-    async remove(fileIds: string[]): Promise<StorageDeleteResult> {
-        if (fileIds.length === 0) {
-            throw new CloudBaseSdkError('STORAGE_INVALID_PATH', 'storage', 'fileIds 不能为空')
-        }
-        const result: unknown = await this.invoke<unknown>('deleteFile', [{ fileList: fileIds }])
-        if (isRecord(result) && Array.isArray(result['fileList'])) {
-            const items: StorageDeleteItem[] = []
-            for (const item of result['fileList']) {
-                const normalized = toDeleteItem(item)
-                if (normalized !== null) items.push(normalized)
-            }
-            return { fileList: items }
-        }
-        return { fileList: fileIds.map((fileID) => ({ fileID })) }
-    }
-
-    /** 创建签名访问链接 */
-    async createSignedUrl(fileId: string, expires?: number): Promise<SignedUrlResult> {
-        const seconds = sanitizePresignExpiry(expires, this.security?.maxSignedExpiry)
-        const result: unknown = await this.invoke<unknown>('createSignedUrl', [fileId, seconds], { retry: true })
-        if (isRecord(result) && typeof result['signedUrl'] === 'string') {
-            return { signedUrl: result['signedUrl'], expiresAt: readNumber(result, 'expiresAt') }
-        }
-        throw new CloudBaseSdkError('SIGNED_URL_INVALID', 'storage', '签名链接结果无效')
-    }
-
-    /** 创建签名上传链接（含 token 与 cosFileId） */
-    async createSignedUploadUrl(cloudPath: string, expires?: number): Promise<SignedUploadUrlResult> {
-        // 签名链接不携带文件内容，只校验路径与扩展名，不做 MIME/大小校验
-        validateUploadPath(cloudPath)
-        validateExtension(cloudPath, this.security ?? undefined)
-        const seconds = sanitizePresignExpiry(expires, this.security?.maxSignedExpiry)
-        const result: unknown = await this.invoke<unknown>('createSignedUploadUrl', [cloudPath, seconds], { retry: true })
-        if (isRecord(result) && typeof result['url'] === 'string') {
-            return {
-                url: result['url'],
-                token: readString(result, 'token'),
-                authorization: readString(result, 'authorization'),
-                cosFileId: readString(result, 'cosFileId'),
-                downloadUrl: readString(result, 'downloadUrl'),
-            }
-        }
-        throw new CloudBaseSdkError('SIGNED_UPLOAD_URL_INVALID', 'storage', '签名上传链接结果无效')
-    }
-
-    /** 获取公网访问链接（公开桶直链） */
-    async getPublicUrl(fileId: string): Promise<PublicUrlResult> {
-        const result: unknown = await this.invoke<unknown>('getPublicUrl', [fileId], { retry: true })
-        const url = isRecord(result) ? result['publicUrl'] : result
-        if (typeof url === 'string') return { publicUrl: url }
-        throw new CloudBaseSdkError('PUBLIC_URL_INVALID', 'storage', '公网链接结果无效')
-    }
-
-    /** 查询文件元信息（只读，自动重试） */
-    async info(fileId: string): Promise<Record<string, unknown>> {
-        const result: unknown = await this.invoke<unknown>('getFileInfo', [fileId], { retry: true })
-        return isRecord(result) ? result : {}
-    }
-
-    /**
-     * 获取桶级操作句柄：对应官方 PG 模式 storage.from(bucket)。
-     * @param name 桶名，必须是环境内已存在的存储桶
-     */
-    bucket(name: string): StorageBucket {
-        return new StorageBucket(this.app, name, this.security)
-    }
+/** 从未知对象读取 fileID 的便捷守卫，供消费端处理官方结果 */
+export function readFileID(value: unknown): string | undefined {
+    if (!isRecord(value)) return undefined
+    return readString(value, 'fileID')
 }

@@ -3,6 +3,7 @@
  * 复用约定：各能力模块一致抛出 CloudBaseSdkError，经 withRetry 包装网络与系统类瞬时错误。
  * 关键约束：生产环境错误不暴露堆栈；URL 校验拒绝内网地址；日志脱敏 Token 等敏感头。
  */
+import { isProductionEnv } from './env'
 import { isRecord } from './guards'
 import type { CloudBaseErrorResponse, ErrorCategory } from '../types'
 
@@ -24,15 +25,15 @@ export class CloudBaseSdkError extends Error {
         this.name = 'CloudBaseSdkError'
         this.code = code
         this.category = category
-        this.isProduction = options?.isProduction ?? process.env.NODE_ENV === 'production'
+        this.isProduction = options?.isProduction ?? isProductionEnv()
     }
 
-    /** 序列化为统一响应，生产环境剔除堆栈 */
+    /** 序列化为统一响应，生产环境剔除堆栈并泛化明细 */
     toJSON(): CloudBaseErrorResponse {
         const response: CloudBaseErrorResponse = {
             code: this.code,
             category: this.category,
-            message: this.message,
+            message: this.isProduction ? '服务器内部错误' : this.message,
         }
         if (!this.isProduction && this.stack) {
             response.stack = this.stack
@@ -43,11 +44,18 @@ export class CloudBaseSdkError extends Error {
     /** 从任意底层错误归一为 SDK 错误，自动推断分类 */
     static from(error: unknown, options?: { isProduction?: boolean }): CloudBaseSdkError {
         if (error instanceof CloudBaseSdkError) {
-            return error
+            return options?.isProduction === undefined
+                ? error
+                : new CloudBaseSdkError(error.code, error.category, error.message, {
+                    isProduction: options.isProduction,
+                    cause: error.cause,
+                })
         }
         const info = readErrorInfo(error)
         const code = info.code ?? 'UNKNOWN'
-        const message = info.message ?? (error instanceof Error ? error.message : '未知错误')
+        const message = info.message ?? (
+            error instanceof Error ? error.message : typeof error === 'string' ? error : '未知错误'
+        )
         const category = inferCategory(code, info.httpStatus)
         return new CloudBaseSdkError(code, category, message, {
             isProduction: options?.isProduction,
@@ -66,15 +74,21 @@ function readErrorInfo(error: unknown): { code?: string; message?: string; httpS
     if (!isRecord(error)) {
         return {}
     }
-    const codeValue = error['code'] ?? error['errorCode']
-    const messageValue = error['message'] ?? error['error']
-    const statusValue = error['http_code'] ?? error['statusCode']
+    const codeValue = error['code'] ?? error['errorCode'] ?? error['errCode']
+    const messageValue = error['message'] ?? error['error'] ?? error['errMsg']
+    const statusValue = error['http_code'] ?? error['statusCode'] ?? error['status']
     return {
         code: typeof codeValue === 'string' ? codeValue : undefined,
         message: typeof messageValue === 'string' ? messageValue : undefined,
         httpStatus: typeof statusValue === 'number' ? statusValue : undefined,
     }
 }
+
+/** 常见瞬时网络错误码：统一归为 network 以驱动重试与分类 */
+export const NETWORK_ERROR_CODES = new Set([
+    'ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'ECONNABORTED',
+    'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'ENETUNREACH', 'EHOSTUNREACH',
+])
 
 /** 按错误码与 HTTP 状态推断分类 */
 function inferCategory(code: string, httpStatus?: number): ErrorCategory {
@@ -89,6 +103,8 @@ function inferCategory(code: string, httpStatus?: number): ErrorCategory {
     if (upper.startsWith('AI_')) return 'ai'
     if (upper.includes('PERMISSION') || upper.includes('DENIED')) return 'permission'
     if (upper.includes('TIMEOUT') || upper.includes('NETWORK')) return 'network'
+    if (NETWORK_ERROR_CODES.has(upper)) return 'network'
+    if (upper.startsWith('SYSTEM')) return 'system'
     if (upper.includes('INVALID') || upper.includes('PARAM')) return 'validation'
     return 'unknown'
 }

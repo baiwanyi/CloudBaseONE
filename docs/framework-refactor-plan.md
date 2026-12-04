@@ -409,6 +409,8 @@ export default defineFunctionConfig({
 
 ### 决策 5：`sdk/` 的归属 → 拆为可选包 `@cbf/cloudbase-sdk`，只保留在用能力
 
+> **已失效（2026-12-04）**：本决策由 `docs/adr-001-sdk-positioning.md` 取代。新定位是把 `sdk/` 建设为面向消费端的完整 `@cloudbase/js-sdk` 封装包，保留全部能力模块并补齐契约级单测与文档。以下原文仅作历史归档，不再执行。
+
 - **建议**：`sdk/` **不进入 `@cbf/runtime`**（runtime 保持零第三方依赖、只管 HTTP 编排）。把 `core/` + `modules/database/` 抽为可选包 `@cbf/cloudbase-sdk`；其余未接线模块（`auth` / `storage` / `functions` / `ai` / `model` / `cloudrun` / `pg` / `database/listener`）**直接删除**，业务需要时按需新增并补测试。
 - **理由**：`sdk/index.ts:6-8` 自述"未接线且无测试覆盖，不要按在用代码对待"；生产侧只有 `cloudfunctions/wechat/lib/repository.ts:22` 与 `cloudfunctions/cloudbase/lib/store.ts:11` 在用 `CloudBaseApp` + `DatabaseService`。`sdk/` 40 个 ts 文件中，除 `core/` 与 `modules/database/` 外的 `auth` / `storage` / `pg` / `ai` / `model` / `cloudrun` / `functions` 均为未接线代码，带进复用单元会放大维护面，也与"不写非需求代码"的既有约定冲突。
 - **代价**：未来要用 storage/ai 需重新接线（但 `@cloudbase/js-sdk` 本身即官方 SDK，重新接线成本低于维护一批无人验证的封装）。
@@ -416,7 +418,7 @@ export default defineFunctionConfig({
 
 ### 决策汇总
 
-按 1 → 2(POC) → 3 → 4 → 5 顺序锁定，统一采用"先最小可行、留一个明确接口、给一个量化翻盘条件"：**内 monorepo 起步、容器同源优先 `tcb-ff`、校验零依赖 + 适配器、限流实例内 + 白名单分布式、SDK 只留在用能力**。动工前唯一需要先拿到数据的是决策 2 的 POC 三条阈值。
+按 1 → 2(POC) → 3 → 4 → 5 顺序锁定，统一采用"先最小可行、留一个明确接口、给一个量化翻盘条件"：**内 monorepo 起步、容器同源优先 `tcb-ff`、校验零依赖 + 适配器、限流实例内 + 白名单分布式、SDK 建设为完整对外封装（决策 5 已由 `docs/adr-001-sdk-positioning.md` 取代）**。动工前唯一需要先拿到数据的是决策 2 的 POC 三条阈值。
 
 ---
 

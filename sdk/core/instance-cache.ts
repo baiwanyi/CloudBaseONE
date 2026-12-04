@@ -26,19 +26,63 @@ export interface InstanceCache<T> {
     clear(): void
 }
 
+/** 对 context 做有界、确定性序列化：拒绝循环引用，Map/Set 转有序条目 */
+function serializeContext(context: Record<string, unknown>): string {
+    const seen = new WeakSet<object>()
+    function normalize(value: unknown, depth: number): unknown {
+        if (depth > 5) return '[depth-limit]'
+        if (typeof value === 'bigint') throw new TypeError('context 不支持 BigInt')
+        if (value === null || typeof value !== 'object') return value
+        if (seen.has(value)) throw new TypeError('context 存在循环引用')
+        seen.add(value)
+        try {
+            if (value instanceof Map) {
+                const items: Array<[string, unknown]> = []
+                value.forEach((item: unknown, key: unknown) => {
+                    items.push([String(key), normalize(item, depth + 1)])
+                })
+                items.sort((left, right) => left[0].localeCompare(right[0]))
+                return items
+            }
+            if (value instanceof Set) {
+                const items: unknown[] = []
+                value.forEach((item: unknown) => items.push(normalize(item, depth + 1)))
+                items.sort((left, right) => String(left).localeCompare(String(right)))
+                return items
+            }
+            if (Array.isArray(value)) return value.map((item) => normalize(item, depth + 1))
+            const record: Record<string, unknown> = {}
+            for (const key of Object.keys(value).sort()) {
+                record[key] = normalize((value as Record<string, unknown>)[key], depth + 1)
+            }
+            return record
+        } finally {
+            seen.delete(value)
+        }
+    }
+    return JSON.stringify(normalize(context, 0))
+}
+
 /** 创建实例缓存 */
 export function createInstanceCache<T>(maxEntries: number, onEvict: (value: T) => void): InstanceCache<T> {
     const entries = new Map<string, T>()
 
     function buildKey(config: CloudBaseConfig): string {
         const fingerprint = createHash('sha256')
-            .update([
-                config.env,
-                config.secretId ?? '',
-                config.secretKey ?? '',
-                config.sessionToken ?? '',
-                config.accessKey ?? '',
-            ].join('\u0000'))
+            .update(JSON.stringify({
+                env: config.env,
+                secretId: config.secretId ?? '',
+                secretKey: config.secretKey ?? '',
+                sessionToken: config.sessionToken ?? '',
+                accessKey: config.accessKey ?? '',
+                region: config.region ?? '',
+                endPointMode: config.endPointMode ?? '',
+                timeout: config.timeout ?? 0,
+                lang: config.lang ?? '',
+                auth: config.auth ?? {},
+                credentials: config.credentials ?? {},
+                context: serializeContext(config.context ?? {}),
+            }))
             .digest('hex')
         return `env:${config.env}:${fingerprint}`
     }
@@ -53,7 +97,10 @@ export function createInstanceCache<T>(maxEntries: number, onEvict: (value: T) =
             return value
         },
         set(key, value): void {
-            if (!entries.has(key) && entries.size >= maxEntries) {
+            if (maxEntries <= 0) return
+            if (entries.has(key)) {
+                entries.delete(key)
+            } else if (entries.size >= maxEntries) {
                 const oldestKey = entries.keys().next().value
                 if (oldestKey !== undefined) {
                     const evicted = entries.get(oldestKey)
@@ -67,9 +114,9 @@ export function createInstanceCache<T>(maxEntries: number, onEvict: (value: T) =
             entries.delete(key)
         },
         mostRecent(): T | undefined {
-            const keys = [...entries.keys()]
-            const last = keys[keys.length - 1]
-            return last === undefined ? undefined : entries.get(last)
+            let last: T | undefined
+            for (const value of entries.values()) last = value
+            return last
         },
         values(): T[] {
             return [...entries.values()]

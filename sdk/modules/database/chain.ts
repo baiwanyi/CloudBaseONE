@@ -12,7 +12,7 @@ export type Chain = Record<string, unknown>
 /** 将未知值收窄为链式对象 */
 export function toChain(value: unknown, label: string): Chain {
     if (!isRecord(value)) {
-        throw new CloudBaseSdkError(`DB_INVALID_${label}`, 'database', `${label} 返回结构无效`)
+        throw new CloudBaseSdkError('DB_INVALID_CHAIN', 'database', `${label} 返回结构无效`)
     }
     return value
 }

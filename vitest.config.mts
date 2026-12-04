@@ -4,8 +4,8 @@
  * `@cloudbase/js-sdk` 被 alias 到 `__tests__/stubs` 的桩，因为其 Node 入口会拉起
  * tus / proper-lockfile / graceful-fs 依赖链，在测试进程内与运行时冲突。
  * 关键约束：集成测试使用独立配置（vitest.integration.config.mts），不受此处 alias 影响；
- * 本配置同时承载 unit 覆盖率（`--coverage` 时输出到 coverage-unit/），覆盖率目标为共享层源码，
- * 与集成覆盖率分开判定。
+ * 本配置同时承载 unit 覆盖率（`--coverage` 时输出到 coverage-unit/），覆盖率目标为共享层源码
+ * 与对外 SDK 源码，与集成覆盖率分开判定。
  */
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
@@ -30,7 +30,7 @@ export default defineConfig({
             provider: 'v8',
             reporter: ['json'],
             reportsDirectory: fileURLToPath(new URL('./coverage-unit', import.meta.url)),
-            include: ['packages/runtime/src/**/*.ts', 'packages/device-auth/src/**/*.ts'],
+            include: ['packages/runtime/src/**/*.ts', 'packages/device-auth/src/**/*.ts', 'sdk/**/*.ts'],
         },
     },
 })

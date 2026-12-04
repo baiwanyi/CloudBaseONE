@@ -18,7 +18,9 @@
         "cbf": "packages/cli/src/index.mjs"
     },
     "exports": {
-        "./config": "./packages/cli/src/config.ts"
+        "./config": "./packages/cli/src/config.ts",
+        "./sdk": "./sdk/index.ts",
+        "./sdk/pg": "./sdk/modules/pg/index.ts"
     },
     "scripts": {
         "prepare:env": "node scripts/build/prepare-env.mjs",

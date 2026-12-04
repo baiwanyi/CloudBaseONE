@@ -5,8 +5,7 @@
  */
 export { CloudBaseApp } from './app'
 export type { SdkApp, SdkAuth, SdkDatabase } from './app'
-export { invokeAuthMethod } from './auth-invoke'
-export type { AuthInvokeOptions } from './auth-invoke'
+export { isProductionEnv } from './env'
 export { CloudBaseSdkError, getSafeErrorMessage, isNotFoundErrorCode } from './errors'
 export { isRetryable, withRetry } from './retry'
 export type { RetryOptions } from './retry'

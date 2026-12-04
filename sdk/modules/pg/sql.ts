@@ -26,6 +26,7 @@ const IDENTIFIER_PATTERN = /^[A-Za-z_][A-Za-z0-9_$]*$/u
 /** 参数化 SQL 片段：持有文本块与参数序列，按需渲染为 PgStatement */
 export class SqlFragment {
     private readonly chunks: readonly SqlChunk[]
+    private cached: PgStatement | null = null
 
     constructor(chunks: readonly SqlChunk[]) {
         this.chunks = chunks
@@ -41,11 +42,14 @@ export class SqlFragment {
         return this.toStatement().values
     }
 
-    /** 渲染为可直接执行的语句对象 */
+    /** 渲染为可直接执行的语句对象，同一片段只渲染一次 */
     toStatement(): PgStatement {
-        const values: unknown[] = []
-        const text = this.render(values)
-        return { text, values }
+        if (this.cached === null) {
+            const values: unknown[] = []
+            const text = this.render(values)
+            this.cached = { text, values }
+        }
+        return this.cached
     }
 
     /** 递归渲染：嵌套片段与父片段共享同一 values 数组，编号天然连续 */

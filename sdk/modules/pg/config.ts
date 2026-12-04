@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createConfigError } from './errors'
 import type { PgConfig, PgSettingsSnapshot, ResolvedPgConfig } from './types'
 import type { PoolConfig } from 'pg'
+import { isProductionEnv } from '../../core/env'
 
 /** 默认配置：连接池与超时的基线值，可由 PgConfig 逐项覆盖 */
 export const PG_DEFAULT_CONFIG = {
@@ -26,7 +27,7 @@ export const PG_DEFAULT_CONFIG = {
 } as const
 
 /** search_path 允许的字符：模式名与逗号，禁止引号与分号注入 */
-const SEARCH_PATH_PATTERN = /^[A-Za-z_][A-Za-z0-9_$]*(\s*,\s*[A-Za-z_][A-Za-z0-9_$]*)*$/u
+const SEARCH_PATH_PATTERN = /^[A-Za-z_][A-Za-z0-9_$]*([ \t]*,[ \t]*[A-Za-z_][A-Za-z0-9_$]*)*$/u
 
 /** 校验正整数配置项 */
 function assertPositiveInteger(value: number, field: string): void {
@@ -47,24 +48,44 @@ function isNonEmpty(value: string | undefined): value is string {
     return typeof value === 'string' && value.trim().length > 0
 }
 
-/**
- * 合并默认值并校验配置。
- * @param config 调用方配置
- * @returns 归一化配置（含默认值）
- * @throws PgSdkError 配置非法时抛出 PG_CONFIG_INVALID
- */
-export function resolvePgConfig(config: PgConfig): ResolvedPgConfig {
+/** 连接输入：二选一（DSN 或 host/user/database），DSN 优先 */
+type ConnectionInput = Pick<ResolvedPgConfig, 'connectionString' | 'host' | 'user' | 'database'>
+
+/** 连接池参数 */
+interface PoolSettings {
+    max: number
+    min: number
+}
+
+/** 四类超时参数 */
+interface TimeoutSettings {
+    idleTimeoutMs: number
+    connectionTimeoutMs: number
+    statementTimeoutMs: number
+    queryTimeoutMs: number
+}
+
+/** 校验连接输入并返回生效字段 */
+function validateConnectionInput(config: PgConfig): ConnectionInput {
     const hasConnectionString = isNonEmpty(config.connectionString)
     const hasFields = isNonEmpty(config.host) && isNonEmpty(config.user) && isNonEmpty(config.database)
     if (!hasConnectionString && !hasFields) {
         throw createConfigError('必须提供 connectionString，或同时提供 host、user、database')
     }
+    if (hasConnectionString) return { connectionString: config.connectionString }
+    return {
+        ...(isNonEmpty(config.host) ? { host: config.host } : {}),
+        ...(isNonEmpty(config.user) ? { user: config.user } : {}),
+        ...(isNonEmpty(config.database) ? { database: config.database } : {}),
+    }
+}
 
+/** 校验端口与池参数 */
+function validatePoolSettings(config: PgConfig): PoolSettings {
     const port = config.port ?? PG_DEFAULT_CONFIG.port
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
         throw createConfigError(`port 必须在 1-65535 之间，当前为 ${String(port)}`)
     }
-
     const max = config.max ?? PG_DEFAULT_CONFIG.max
     const min = config.min ?? PG_DEFAULT_CONFIG.min
     assertPositiveInteger(max, 'max')
@@ -72,7 +93,11 @@ export function resolvePgConfig(config: PgConfig): ResolvedPgConfig {
     if (min > max) {
         throw createConfigError(`min(${String(min)}) 不能大于 max(${String(max)})`)
     }
+    return { max, min }
+}
 
+/** 校验四类超时参数 */
+function validateTimeouts(config: PgConfig): TimeoutSettings {
     const idleTimeoutMs = config.idleTimeoutMs ?? PG_DEFAULT_CONFIG.idleTimeoutMs
     const connectionTimeoutMs = config.connectionTimeoutMs ?? PG_DEFAULT_CONFIG.connectionTimeoutMs
     const statementTimeoutMs = config.statementTimeoutMs ?? PG_DEFAULT_CONFIG.statementTimeoutMs
@@ -81,38 +106,64 @@ export function resolvePgConfig(config: PgConfig): ResolvedPgConfig {
     assertPositiveInteger(connectionTimeoutMs, 'connectionTimeoutMs')
     assertPositiveInteger(statementTimeoutMs, 'statementTimeoutMs')
     assertPositiveInteger(queryTimeoutMs, 'queryTimeoutMs')
+    return { idleTimeoutMs, connectionTimeoutMs, statementTimeoutMs, queryTimeoutMs }
+}
 
+/** 校验重试次数与 searchPath，返回重试次数与生效路径 */
+function validateRetriesAndSearchPath(config: PgConfig): { transactionRetries: number; searchPath?: string } {
     const transactionRetries = config.transactionRetries ?? PG_DEFAULT_CONFIG.transactionRetries
     assertNonNegativeInteger(transactionRetries, 'transactionRetries')
     if (transactionRetries > 5) {
         throw createConfigError(`transactionRetries 不得超过 5，当前为 ${String(transactionRetries)}`)
     }
-
     const searchPath = config.searchPath?.trim()
     if (searchPath !== undefined && searchPath.length > 0 && !SEARCH_PATH_PATTERN.test(searchPath)) {
         throw createConfigError('searchPath 仅允许字母、数字、下划线、$ 与逗号分隔')
     }
+    return {
+        transactionRetries,
+        ...(searchPath === undefined || searchPath.length === 0 ? {} : { searchPath }),
+    }
+}
+
+/** 校验 TLS 配置：生产必须启用 TLS 且校验证书 */
+function validateTls(config: PgConfig, isProduction: boolean): void {
+    if (isProduction && config.ssl !== true && typeof config.ssl !== 'object') {
+        throw createConfigError('生产环境必须启用 TLS：请设置 ssl:true 或提供 ssl 配置')
+    }
+    if (isProduction && typeof config.ssl === 'object' && config.ssl.rejectUnauthorized === false) {
+        throw createConfigError('生产环境必须校验服务端证书，ssl.rejectUnauthorized 不能为 false')
+    }
+}
+
+/**
+ * 合并默认值并校验配置。
+ * @param config 调用方配置
+ * @returns 归一化配置（含默认值）
+ * @throws PgSdkError 配置非法时抛出 PG_CONFIG_INVALID
+ */
+export function resolvePgConfig(config: PgConfig): ResolvedPgConfig {
+    const connection = validateConnectionInput(config)
+    const { max, min } = validatePoolSettings(config)
+    const timeouts = validateTimeouts(config)
+    const { transactionRetries, searchPath } = validateRetriesAndSearchPath(config)
+    const isProduction = config.isProduction ?? isProductionEnv()
+    validateTls(config, isProduction)
 
     return {
-        ...(hasConnectionString ? { connectionString: config.connectionString } : {}),
-        ...(isNonEmpty(config.host) ? { host: config.host } : {}),
-        port,
-        ...(isNonEmpty(config.user) ? { user: config.user } : {}),
+        ...connection,
+        port: config.port ?? PG_DEFAULT_CONFIG.port,
         ...(config.password === undefined ? {} : { password: config.password }),
-        ...(isNonEmpty(config.database) ? { database: config.database } : {}),
         ...(config.ssl === undefined ? {} : { ssl: config.ssl }),
         max,
         min,
-        idleTimeoutMs,
-        connectionTimeoutMs,
-        statementTimeoutMs,
-        queryTimeoutMs,
+        ...timeouts,
         applicationName: config.applicationName ?? PG_DEFAULT_CONFIG.applicationName,
-        ...(searchPath === undefined || searchPath.length === 0 ? {} : { searchPath }),
+        ...(searchPath === undefined ? {} : { searchPath }),
         allowExitOnIdle: config.allowExitOnIdle ?? PG_DEFAULT_CONFIG.allowExitOnIdle,
         keepAlive: config.keepAlive ?? PG_DEFAULT_CONFIG.keepAlive,
         transactionRetries,
-        isProduction: config.isProduction ?? process.env.NODE_ENV === 'production',
+        isProduction,
     }
 }
 
@@ -157,9 +208,11 @@ export function buildPoolKey(config: ResolvedPgConfig): string {
             ? createHash('sha256').update(config.password).digest('hex')
             : ''
     const sslMaterial = typeof config.ssl === 'object'
-        ? [config.ssl.ca, config.ssl.cert, config.ssl.key]
-            .map((value) => typeof value === 'string' ? createHash('sha256').update(value).digest('hex') : '')
-            .join('|')
+        ? [
+            String(config.ssl.rejectUnauthorized ?? true),
+            ...[config.ssl.ca, config.ssl.cert, config.ssl.key]
+                .map((value) => typeof value === 'string' ? createHash('sha256').update(value).digest('hex') : ''),
+        ].join('|')
         : ''
     const fingerprint = createHash('sha256')
         .update([
@@ -175,6 +228,10 @@ export function buildPoolKey(config: ResolvedPgConfig): string {
             String(config.min),
             String(config.statementTimeoutMs),
             String(config.queryTimeoutMs),
+            String(config.idleTimeoutMs),
+            String(config.connectionTimeoutMs),
+            String(config.keepAlive),
+            String(config.allowExitOnIdle),
             config.searchPath ?? '',
             config.applicationName,
         ].join('\u0000'))

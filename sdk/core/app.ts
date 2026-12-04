@@ -7,6 +7,7 @@ import cloudbase from '@cloudbase/js-sdk'
 import { isRecord } from './guards'
 import { buildInitOptions } from './init-options'
 import { createInstanceCache, type InstanceCache } from './instance-cache'
+import { clearAllMemoryStorage, createMemoryStorage } from './memory-storage'
 import type { CloudBaseConfig, ParseContextResult } from '../types'
 
 /** 底层 SDK 应用实例类型（由 SDK 返回值推导，避免依赖其内部命名空间声明） */
@@ -15,29 +16,6 @@ export type SdkApp = ReturnType<typeof cloudbase.init>
 export type SdkAuth = SdkApp['auth']
 /** 底层数据库实例类型 */
 export type SdkDatabase = ReturnType<SdkApp['database']>
-
-/** 凭证内存存储：同步/异步双形态共用同一 Map，避免 token 写入 localStorage */
-const memoryStore = new Map<string, string>()
-const memoryStorage = {
-    mode: 'sync',
-    getItem: (key: string): string | null => memoryStore.get(key) ?? null,
-    setItem: (key: string, value: string): void => {
-        memoryStore.set(key, value)
-    },
-    removeItem: (key: string): void => {
-        memoryStore.delete(key)
-    },
-    clear: (): void => {
-        memoryStore.clear()
-    },
-    getItemSync: (key: string): string | null => memoryStore.get(key) ?? null,
-    setItemSync: (key: string, value: string): void => {
-        memoryStore.set(key, value)
-    },
-    removeItemSync: (key: string): void => {
-        memoryStore.delete(key)
-    },
-}
 
 /** 延迟创建实例缓存：淘汰回调需要引用 CloudBaseApp.destroy，不能在模块顶层初始化 */
 let instanceCache: InstanceCache<CloudBaseApp> | null = null
@@ -59,9 +37,9 @@ export class CloudBaseApp {
     private readonly config: CloudBaseConfig
     private app: SdkApp | null = null
 
-    private constructor(config: CloudBaseConfig) {
+    private constructor(config: CloudBaseConfig, cacheKey: string) {
         this.config = config
-        this.cacheKey = getCache().buildKey(config)
+        this.cacheKey = cacheKey
     }
 
     /**
@@ -78,7 +56,7 @@ export class CloudBaseApp {
         const key = cache.buildKey(config)
         const cached = cache.get(key)
         if (cached) return cached
-        const app = new CloudBaseApp(config)
+        const app = new CloudBaseApp(config, key)
         app.initApp()
         cache.set(key, app)
         return app
@@ -91,7 +69,7 @@ export class CloudBaseApp {
 
     /** 初始化底层 V3 SDK（同步） */
     private initApp(): void {
-        this.app = cloudbase.init(buildInitOptions(this.config, memoryStorage))
+        this.app = cloudbase.init(buildInitOptions(this.config, createMemoryStorage(this.config.env)))
     }
 
     /** 获取底层 SDK 应用实例（同步） */
@@ -131,10 +109,10 @@ export class CloudBaseApp {
         // SDK 的 parseContext 声明要求 IContextParam 固定字段；运行时经记录形态动态调用，
         // 让调用方传入的云函数 context 原样透传，避免类型失配。
         const target: unknown = app
-        if (typeof target !== 'object' || target === null || !('parseContext' in target)) return {}
-        const parse = Reflect.get(target, 'parseContext')
-        if (typeof parse !== 'function') return {}
         try {
+            if (typeof target !== 'object' || target === null || !('parseContext' in target)) return {}
+            const parse: unknown = Reflect.get(target, 'parseContext')
+            if (typeof parse !== 'function') return {}
             const result: unknown = Reflect.apply(parse, target, [context])
             return isRecord(result) ? result : {}
         } catch {
@@ -152,15 +130,20 @@ export class CloudBaseApp {
         return this.raw.storage
     }
 
-    /** 获取不含密钥与私钥的配置快照 */
-    getConfig(): Omit<CloudBaseConfig, 'secretId' | 'secretKey' | 'sessionToken' | 'credentials' | 'accessKey'> {
-        const { secretId, secretKey, sessionToken, credentials, accessKey, ...rest } = this.config
+    /** 获取不含密钥、私钥与云函数上下文的配置快照 */
+    getConfig(): Omit<CloudBaseConfig, 'secretId' | 'secretKey' | 'sessionToken' | 'credentials' | 'accessKey' | 'context'> {
+        const { secretId, secretKey, sessionToken, credentials, accessKey, context, auth, ...rest } = this.config
         void secretId
         void secretKey
         void sessionToken
         void credentials
         void accessKey
-        return rest
+        void context
+        void auth
+        return {
+            ...rest,
+            ...(auth === undefined ? {} : { auth: { ...auth } }),
+        }
     }
 
     /** 销毁实例：移除缓存并等待会话清理完成（登出失败不影响销毁） */
@@ -181,11 +164,13 @@ export class CloudBaseApp {
         return signOutPromise
     }
 
-    /** 清空所有实例缓存并等待全部会话清理完成 */
+    /** 清空所有实例缓存与内存凭证，并等待全部会话清理完成 */
     static clearAll(): Promise<void> {
         const cache = getCache()
         const snapshot = cache.values()
         cache.clear()
-        return Promise.all(snapshot.map((app) => app.destroy())).then(() => undefined)
+        return Promise.all(snapshot.map((app) => app.destroy()))
+            .then(() => undefined)
+            .finally(() => clearAllMemoryStorage())
     }
 }

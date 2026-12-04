@@ -36,6 +36,9 @@ const MAX_RETRY_DELAY_MS = 2000
 /** 事务重试次数上限，与配置层校验保持一致 */
 const MAX_TRANSACTION_RETRIES = 5
 
+/** 允许的事务隔离级别：SQL 标准名称，小写形态 */
+const ISOLATION_LEVELS = new Set(['read committed', 'repeatable read', 'serializable'])
+
 /** 需要归一为 PgSdkError 的网络类系统错误码 */
 const SYSTEM_ERROR_CODES = new Set([
     'ECONNREFUSED',
@@ -71,10 +74,21 @@ function normalizeTransactionError(error: unknown, isProduction: boolean): unkno
     return isDriverError(error) ? PgSdkError.from(error, { isProduction }) : error
 }
 
-/** 构造 BEGIN 语句：隔离级别与只读修饰均来自白名单字面量 */
-function buildBeginStatement(options?: PgTransactionOptions): string {
+/** 校验隔离级别并返回标准小写形态，非法值在取得连接前即失败 */
+function resolveIsolationLevel(options?: PgTransactionOptions): string | undefined {
+    if (options?.isolationLevel === undefined) return undefined
+    const raw = options.isolationLevel
+    const level = typeof raw === 'string' ? raw.toLowerCase() : ''
+    if (!ISOLATION_LEVELS.has(level)) {
+        throw new PgSdkError('PG_CONFIG_INVALID', 'config', `不支持的事务隔离级别: ${String(raw)}`)
+    }
+    return level
+}
+
+/** 构造 BEGIN 语句：隔离级别已由 resolveIsolationLevel 校验 */
+function buildBeginStatement(options?: PgTransactionOptions, isolationLevel?: string): string {
     const parts = ['BEGIN']
-    if (options?.isolationLevel !== undefined) parts.push(`ISOLATION LEVEL ${options.isolationLevel.toUpperCase()}`)
+    if (isolationLevel !== undefined) parts.push(`ISOLATION LEVEL ${isolationLevel.toUpperCase()}`)
     if (options?.readOnly === true) parts.push('READ ONLY')
     if (options?.deferrable === true) parts.push('DEFERRABLE')
     return parts.join(' ')
@@ -162,6 +176,7 @@ export class PgSdk extends SqlEndpoint {
     private readonly poolKey: string
     private readonly config: ResolvedPgConfig
     private isClosed = false
+    private closing: Promise<void> | null = null
 
     private constructor(config: ResolvedPgConfig, pool: Pool, poolKey: string) {
         super(config.isProduction)
@@ -214,14 +229,30 @@ export class PgSdk extends SqlEndpoint {
         options?: PgTransactionOptions,
     ): Promise<T> {
         this.assertOpen()
-        // 调用方覆盖值同样受上限约束：退避以 2^n 增长，放开次数会让实例被长时间挂起
-        const retries = Math.min(
-            Math.max(options?.retries ?? this.config.transactionRetries, 0),
-            MAX_TRANSACTION_RETRIES,
-        )
+        const isolationLevel = resolveIsolationLevel(options)
+        if (options?.deferrable === true && (options.readOnly !== true || isolationLevel !== 'serializable')) {
+            throw new PgSdkError(
+                'PG_CONFIG_INVALID', 'config', 'DEFERRABLE 仅支持 SERIALIZABLE + READ ONLY 组合',
+            )
+        }
+        // 调用方覆盖值同样受校验与上限约束：NaN 会让 attempt >= retries 恒假并无限重试
+        const requestedRetries = options?.retries ?? this.config.transactionRetries
+        if (!Number.isInteger(requestedRetries) || requestedRetries < 0) {
+            throw new PgSdkError(
+                'PG_CONFIG_INVALID', 'config',
+                `事务重试次数必须为非负整数，当前为 ${String(requestedRetries)}`,
+            )
+        }
+        if (requestedRetries > MAX_TRANSACTION_RETRIES) {
+            throw new PgSdkError(
+                'PG_CONFIG_INVALID', 'config',
+                `事务重试次数不得超过 ${String(MAX_TRANSACTION_RETRIES)}`,
+            )
+        }
+        const retries = requestedRetries
         for (let attempt = 0; ; attempt += 1) {
             try {
-                return await this.runTransaction(handler, options)
+                return await this.runTransaction(handler, options, isolationLevel)
             } catch (error) {
                 if (attempt >= retries || !isRetryablePgError(error)) throw error
                 await delay(Math.min(RETRY_BASE_DELAY_MS * 2 ** attempt, MAX_RETRY_DELAY_MS))
@@ -256,20 +287,26 @@ export class PgSdk extends SqlEndpoint {
      * 释放连接池租约：引用计数归零时关闭池，实例随即不可复用。
      */
     async close(): Promise<void> {
-        if (this.isClosed) return
+        if (this.closing !== null) return this.closing
         this.isClosed = true
-        await releasePool(this.poolKey)
+        this.closing = releasePool(this.poolKey)
+        return this.closing
     }
 
     /** 事务实现：BEGIN → handler → COMMIT，异常回滚并归还连接 */
     private async runTransaction<T>(
         handler: (tx: PgTransactionContext) => Promise<T>,
-        options?: PgTransactionOptions,
+        options: PgTransactionOptions | undefined,
+        isolationLevel: string | undefined,
     ): Promise<T> {
         const client = await this.connect()
         let isFinished = false
         try {
-            await executeStatement<PgRow>(client, { text: buildBeginStatement(options), values: [] }, this.config.isProduction)
+            await executeStatement<PgRow>(
+                client,
+                { text: buildBeginStatement(options, isolationLevel), values: [] },
+                this.config.isProduction,
+            )
             const result = await handler(new PgTransaction(client, this.config.isProduction))
             await executeStatement<PgRow>(client, { text: 'COMMIT', values: [] }, this.config.isProduction)
             isFinished = true
@@ -290,11 +327,18 @@ export class PgSdk extends SqlEndpoint {
 
     /** 从池中获取连接，超时与拒绝统一归一 */
     private async connect(): Promise<PoolClient> {
+        this.assertOpen()
+        let client: PoolClient
         try {
-            return await this.pool.connect()
+            client = await this.pool.connect()
         } catch (error) {
             throw PgSdkError.from(error, { isProduction: this.config.isProduction })
         }
+        if (this.isClosed) {
+            client.release()
+            throw new PgSdkError('PG_CLIENT_CLOSED', 'config', 'PgSdk 已关闭，请重新 create() 获取新实例')
+        }
+        return client
     }
 
     /** 关闭后拒绝一切查询，避免复用已 end 的连接池 */

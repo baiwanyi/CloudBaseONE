@@ -21,7 +21,7 @@ export function toPaginatedList<T extends { data: Array<Record<string, unknown>>
     const output: Record<string, unknown> = { data: readDataArray(result) }
     for (const key of numericKeys) {
         const value = readNumber(result, key)
-        if (typeof value === 'number' && Number.isFinite(value)) {
+        if (value !== undefined) {
             output[key] = value
         }
     }
@@ -30,12 +30,15 @@ export function toPaginatedList<T extends { data: Array<Record<string, unknown>>
 
 /** 将 SDK 的 { data, error } 响应解包为 data；结构无效或含 error 时抛出 */
 export function unwrapData<T>(response: unknown, category: ErrorCategory = 'unknown'): T {
-    if (!isRecord(response) || !('data' in response)) {
+    if (!isRecord(response)) {
         throw new CloudBaseSdkError('INVALID_RESPONSE', category, 'SDK 返回结构无效')
     }
     const error = response['error']
-    if (isRecord(error)) {
+    if (error !== undefined && error !== null) {
         throw CloudBaseSdkError.from(error)
+    }
+    if (!('data' in response)) {
+        throw new CloudBaseSdkError('INVALID_RESPONSE', category, 'SDK 返回结构无效')
     }
     return response['data'] as T
 }

@@ -5,7 +5,8 @@
  * 关键约束：生产模式只返回通用文案（不回显 SQL、列名与键值），堆栈仅非生产环境附加。
  */
 import type { PgErrorCategory, PgErrorCode, PgErrorJSON } from './types'
-import { isRecord } from '../../core/guards'
+import { isProductionEnv } from '../../core/env'
+import { isRecord, readString } from '../../core/guards'
 
 /** SDK 错误码常量：与 PgErrorCode 联合类型逐项对齐 */
 export const PG_ERROR_CODES = {
@@ -155,18 +156,17 @@ function readPgErrorInfo(error: unknown): PgErrorInfo {
     if (!isRecord(error)) {
         return isMessageOnly(error)
     }
-    const rawCode = error['code']
-    const code = typeof rawCode === 'string' ? rawCode : undefined
+    const code = readString(error, 'code')
     const rawSqlState = error['sqlState'] ?? error['sqlstate']
     const sqlState = typeof rawSqlState === 'string'
         ? rawSqlState
         : code !== undefined && isSqlState(code) ? code : undefined
     return {
         code,
-        message: typeof error['message'] === 'string' ? error['message'] : undefined,
+        message: readString(error, 'message'),
         sqlState,
-        table: typeof error['table'] === 'string' ? error['table'] : undefined,
-        constraint: typeof error['constraint'] === 'string' ? error['constraint'] : undefined,
+        table: readString(error, 'table'),
+        constraint: readString(error, 'constraint'),
     }
 }
 
@@ -224,7 +224,7 @@ export class PgSdkError extends Error {
         this.name = 'PgSdkError'
         this.code = code
         this.category = category
-        this.isProduction = options?.isProduction ?? process.env.NODE_ENV === 'production'
+        this.isProduction = options?.isProduction ?? isProductionEnv()
         if (options?.sqlState !== undefined) this.sqlState = options.sqlState
         if (options?.table !== undefined) this.table = options.table
         if (options?.constraint !== undefined) this.constraint = options.constraint
@@ -235,7 +235,7 @@ export class PgSdkError extends Error {
         return {
             code: this.code,
             category: this.category,
-            message: this.message,
+            message: this.isProduction ? PG_ERROR_MESSAGES[this.code] : this.message,
             ...(this.sqlState === undefined ? {} : { sqlState: this.sqlState }),
             ...(this.isProduction || this.table === undefined ? {} : { table: this.table }),
             ...(this.isProduction || this.constraint === undefined ? {} : { constraint: this.constraint }),
@@ -251,7 +251,7 @@ export class PgSdkError extends Error {
      */
     static from(error: unknown, options?: { isProduction?: boolean }): PgSdkError {
         if (PgSdkError.is(error)) return error
-        const isProduction = options?.isProduction ?? process.env.NODE_ENV === 'production'
+        const isProduction = options?.isProduction ?? isProductionEnv()
         const info = readPgErrorInfo(error)
         const code = resolveErrorCode(info)
         const fallback = PG_ERROR_MESSAGES[code]
@@ -261,7 +261,7 @@ export class PgSdkError extends Error {
             table: info.table,
             constraint: info.constraint,
             isProduction,
-            cause: error,
+            cause: isProduction ? undefined : error,
         })
     }
 

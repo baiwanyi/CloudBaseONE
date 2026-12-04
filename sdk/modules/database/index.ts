@@ -4,18 +4,17 @@
  * 聚合走 AggregatePipeline，事务内操作走 TransactionScope。
  * 关键约束：所有参数校验函数保持纯函数语义，可在服务外独立复用。
  */
-export {
-    AggregatePipeline,
-    CollectionHandle,
-    DatabaseService,
-    DocumentHandle,
-    QueryBuilder,
-    TransactionScope,
-} from './service'
+export { AggregatePipeline } from './aggregate-pipeline'
+export { CollectionHandle } from './collection-handle'
+export { DatabaseService } from './service'
+export { DocumentHandle } from './document-handle'
+export { QueryBuilder } from './query-builder'
+export { TransactionScope } from './transaction-scope'
 export { createRealtimeListener } from './listener'
 export {
     sanitizeLimit,
     sanitizeSkip,
+    validateAggregateStructure,
     validateCollectionName,
     validateDocId,
     validateFilter,

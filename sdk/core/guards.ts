@@ -4,9 +4,10 @@
  * 关键约束：读取失败一律返回 fallback，不抛异常；数组元素逐项收窄，不信任宽松声明。
  */
 
-/** 判断是否为普通对象（排除数组） */
+/** 判断是否为普通对象（排除数组与具有专用语义的内建对象） */
 export function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+    return !(value instanceof Date || value instanceof Map || value instanceof Set || value instanceof Promise)
 }
 
 /** 判断是否为函数，并收窄为可安全调用的未知参数函数 */
@@ -23,7 +24,7 @@ export function toRecord(value: unknown): Record<string, unknown> {
 export function readNumber(value: unknown, key: string, fallback: number | undefined = undefined): number | undefined {
     const record = isRecord(value) ? value : {}
     const raw = record[key]
-    return typeof raw === 'number' ? raw : fallback
+    return typeof raw === 'number' && Number.isFinite(raw) ? raw : fallback
 }
 
 /** 从未知值读取字符串字段，缺失或非字符串时返回 fallback */

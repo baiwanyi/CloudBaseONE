@@ -1,17 +1,14 @@
 /**
- * 云存储模块统一出口：存储服务门面、桶级操作与安全校验工具。
- * 复用约定：业务层统一通过 StorageService 访问存储，安全配置经 configureSecurity 注入；
- * PG 模式桶级上传走 StorageService.bucket(name)。
- * 关键约束：guard 工具为纯函数，可在服务外独立预校验上传参数。
+ * 云存储模块统一出口：安全上传、样式显示与文件删除。
+ * 复用约定：base64 校验、样式编译、服务门面各自独立，消费端按需导入。
+ * 关键约束：服务端安全规则是最终权限边界，前端校验仅提供便捷与即时反馈。
  */
-export { StorageBucket } from './bucket'
-export { StorageService } from './service'
-export {
-    resolveUploadMeta,
-    sanitizePresignExpiry,
-    validateExtension,
-    validateFileSize,
-    validateMimeType,
-    validateUploadParams,
-    validateUploadPath,
-} from './guard'
+export { StorageService, readFileID } from './service'
+export { detectImageMime, isBase64ImageInput, parseBase64Image } from './base64'
+export type { ParsedBase64Image } from './base64'
+export { resolveStorageConfig } from './config'
+export type { ResolvedStorageConfig } from './config'
+export { collectTempUrls, normalizeRemoveResult } from './result'
+export { applyImageStyle, buildImageStyle } from './style'
+export { IMAGE_FORMATS, IMAGE_GRAVITIES } from './types'
+export type * from './types'

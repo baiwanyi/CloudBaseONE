@@ -100,6 +100,9 @@ const runtimeSummary = summarize(
 const deviceAuthSummary = summarize(
     Object.fromEntries(Object.entries(merged).filter(([file]) => file.replace(/\\/g, '/').includes('device-auth/src/'))),
 )
+const sdkSummary = summarize(
+    Object.fromEntries(Object.entries(merged).filter(([file]) => file.replace(/\\/g, '/').includes('/sdk/'))),
+)
 
 // 阈值基于共享层 unit 实测数据（总计 33.45% / 27.27%，runtime 28.34% / 24.95%，device-auth 43.72% / 33.33%），
 // 取略低于实测值以留出运行波动余量，同时保留回归约束力；集成测试只会抬高实际值。
@@ -121,13 +124,15 @@ console.log([
     `runtime 分支覆盖率：${percentage(runtimeSummary.branches).toFixed(2)}%`,
     `device-auth 行覆盖率：${percentage(deviceAuthSummary.lines).toFixed(2)}%`,
     `device-auth 分支覆盖率：${percentage(deviceAuthSummary.branches).toFixed(2)}%`,
+    `sdk 行覆盖率：${percentage(sdkSummary.lines).toFixed(2)}%`,
+    `sdk 分支覆盖率：${percentage(sdkSummary.branches).toFixed(2)}%`,
 ].join('\n'))
 
 mkdirSync(outputDir, { recursive: true })
 writeFileSync(path.join(outputDir, 'coverage-final.json'), `${JSON.stringify(merged, null, 2)}\n`, 'utf8')
 writeFileSync(
     path.join(outputDir, 'summary.json'),
-    `${JSON.stringify({ thresholds, actual, summary, runtimeSummary, deviceAuthSummary }, null, 2)}\n`,
+    `${JSON.stringify({ thresholds, actual, summary, runtimeSummary, deviceAuthSummary, sdkSummary }, null, 2)}\n`,
     'utf8',
 )
 

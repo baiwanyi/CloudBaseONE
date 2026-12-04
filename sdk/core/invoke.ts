@@ -4,7 +4,7 @@
  * 关键约束：Reflect.apply 显式绑定接收者，避免解构调用丢失 this；error 字段一律归一为 CloudBaseSdkError。
  */
 import { CloudBaseSdkError } from './errors'
-import { isFunction, isRecord, toRecord } from './guards'
+import { isFunction, toRecord } from './guards'
 import { unwrapData as unwrapDataFromResponse } from './response'
 import { withRetry } from './retry'
 import type { ErrorCategory } from '../types'
@@ -38,7 +38,7 @@ export function unwrapResponse<T = unknown>(response: unknown, category: ErrorCa
     if (unwrapData) return unwrapDataFromResponse<T>(response, category)
     const record = toRecord(response)
     const error = record['error']
-    if (isRecord(error)) throw CloudBaseSdkError.from(error)
+    if (error !== undefined && error !== null) throw CloudBaseSdkError.from(error)
     return response as T
 }
 

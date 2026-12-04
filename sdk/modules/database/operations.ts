@@ -26,7 +26,7 @@ export async function executeRead(chain: Chain, method: 'get' | 'count'): Promis
  * @param args 方法参数
  */
 export function executeWrite(chain: Chain, method: string, ...args: unknown[]): Promise<unknown> {
-    return Promise.resolve(call(chain, method, ...args))
+    return Promise.resolve().then(() => call(chain, method, ...args))
 }
 
 /** 执行聚合 end：读操作，可安全重试 */

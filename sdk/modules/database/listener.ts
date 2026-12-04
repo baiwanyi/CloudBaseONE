@@ -4,7 +4,7 @@
  * 关键约束：close 必须显式绑定底层句柄的 this；onError 缺省时以空实现兜底。
  */
 import type { RealtimeChange, RealtimeListener, RealtimeWatchOptions } from '../../types'
-import { invokeMethod, isFunction, isRecord } from '../../core'
+import { CloudBaseSdkError, invokeMethod, isFunction, isRecord } from '../../core'
 
 /** 底层链式对象形态 */
 type Chain = Record<string, unknown>
@@ -45,10 +45,16 @@ export function createRealtimeListener<T = Record<string, unknown>>(
         category: 'database',
     })
     const handle: Chain = isRecord(created) ? created : {}
+    let isClosed = false
     return {
         close: (): void => {
+            if (isClosed) return
             const close = handle['close']
-            if (isFunction(close)) Reflect.apply(close, handle, [])
+            if (!isFunction(close)) {
+                throw new CloudBaseSdkError('DB_LISTENER_CLOSE_UNAVAILABLE', 'database', '底层监听句柄不支持 close')
+            }
+            Reflect.apply(close, handle, [])
+            isClosed = true
         },
     }
 }

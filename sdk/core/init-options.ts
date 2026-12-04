@@ -5,12 +5,12 @@
  */
 import type { CloudBaseConfig } from '../types'
 
-/** 凭证内存存储契约（同步/异步双形态） */
+/** 凭证内存存储契约：异步方法与官方 SimpleStorage 对齐，同步方法供无 async 上下文使用 */
 export interface MemoryStorage {
     mode: string
-    getItem: (key: string) => string | null
-    setItem: (key: string, value: string) => void
-    removeItem: (key: string) => void
+    getItem: (key: string) => Promise<string | null>
+    setItem: (key: string, value: string) => Promise<void>
+    removeItem: (key: string) => Promise<void>
     clear: () => void
     getItemSync: (key: string) => string | null
     setItemSync: (key: string, value: string) => void
