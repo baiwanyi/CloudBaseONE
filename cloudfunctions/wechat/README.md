@@ -23,6 +23,7 @@
 | 管理面 | `/wechat/admin/**` | `Authorization: Bearer <WECHAT_ADMIN_KEY>` | 六字段 JSON 包络 |
 | 代理面 | `/wechat/api/{account}/**` | 同上 | JSON 包络；二进制能力返回原始内容 |
 | 微信回调 | `/wechat/callback/{account}` | 微信 `signature` / `msg_signature` | 纯文本 `echostr` 或 XML |
+| 设备会话代理 | `/wechat/proxy/**` | cloudbase 签发的会话 Bearer | 六字段 JSON 包络 |
 
 `{account}` 可填账号别名或 AppID；别名在账号新增时指定。
 
@@ -83,6 +84,18 @@ curl -X POST https://<env>.service.tcloudbase.com/wechat/api/main/call \
 ```
 
 获取素材与二维码图片默认返回元信息，带 `?raw=1` 返回二进制。
+
+## 设备会话代理面
+
+公众号端三类请求统一落到 wechat 函数，Bearer 令牌由 cloudbase 函数签发与刷新，会话档案与设备档案共用 `cb_sessions` / `cb_clients`：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/wechat/proxy/accounts/credentials` | 保存 AppID/AppSecret，加密落库后换取 access_token，只回掩码 |
+| POST | `/wechat/proxy/accounts/sync` | 回写账号展示信息、类型、认证与动作范围 |
+| POST | `/wechat/proxy/invoke` | 平台动作名映射为能力白名单后调用微信 API |
+
+动作名映射只接受登记项，未知动作返回 `ACTION_UNKNOWN`；`file` 与二进制上传走各能力的语义化端点，不经通用调用入口。
 
 ## 微信回调
 

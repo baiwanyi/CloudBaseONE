@@ -18,6 +18,7 @@ import { menuRoutes } from './menu'
 import { messageRoutes } from './message'
 import { miscRoutes } from './misc'
 import { proxyCallRoutes } from './proxy-call'
+import { proxyDeviceRoutes } from './proxy-device'
 import { publishRoutes } from './publish'
 import { userRoutes } from './user'
 import type { WechatRoute } from './shared'
@@ -32,6 +33,7 @@ export const routes: readonly WechatRoute[] = [
     ...adminAuditRoutes,
     ...callbackRoutes,
     ...proxyCallRoutes,
+    ...proxyDeviceRoutes,
     ...menuRoutes,
     ...messageRoutes,
     ...materialRoutes,

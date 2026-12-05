@@ -10,7 +10,7 @@ import { isRecord } from '../../../packages/runtime/src/middleware'
 export const API_PREFIX = '/wechat'
 
 /** 本函数对外暴露的路由根 */
-const ROUTE_ROOTS = ['/admin', '/api', '/callback', '/health'] as const
+const ROUTE_ROOTS = ['/admin', '/api', '/callback', '/health', '/proxy'] as const
 
 /** 读取事件路径：网关可能已剥掉前缀，按路由根补回 */
 export function readHttpPath(event: unknown): string {
