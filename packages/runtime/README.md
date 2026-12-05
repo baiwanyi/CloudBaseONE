@@ -478,7 +478,6 @@ import { okEnvelope } from '../../packages/runtime/src/shared/envelope'
 
 | 模块 | 导出 | 类型 | 用途 |
 |------|------|------|------|
-| `contract` | `API_VERSION` | `'v1'` | 对外平台接口版本，破坏性变更时升版 |
 | `collections` | `SHARED_COLLECTIONS` | `{ clients, pairings, sessions, nonces }` | 共享鉴权集合名（`cb_` 前缀） |
 | `number` | `isStrictPositiveInt(raw)` | `(string) => boolean` | 严格正整数判定，拒绝宽松截断与安全整数溢出 |
 

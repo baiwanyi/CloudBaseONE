@@ -3,13 +3,12 @@
  * 复用约定：事件归一、路由匹配与统一出口由 runtime 编排；本文件只声明入口选项，
  * 配置探针经 lib/scope 注入作用域，耗时由单调时钟起点计算并写入包络与日志。
  * 关键约束：配置缺失仍返回 200 且 isConfigReady=false；只回显 serverTime/windowSeconds/
- * apiVersion/就绪标志，绝不读取或回显密钥、环境 ID 与数据库信息；安全头沿用运行时完整基线。
+ * 与就绪标志，绝不读取或回显密钥、环境 ID 与数据库信息；安全头沿用运行时完整基线。
  */
 import { buildFailure, buildMeta, okResult, routeFailure, type HealthData, type HealthPayload } from './lib/response'
 import { createHealthScope, type HealthScope } from './lib/scope'
 import { defineFunction, type PipelineContext, type RouteMiss } from '../../packages/runtime/src/core'
 import { createRequestId, DEFAULT_SECURITY_HEADERS, type DispatchResult, sanitizeText } from '../../packages/runtime/src/middleware'
-import { API_VERSION } from '../../packages/runtime/src/shared/contract'
 import { internalEnvelope } from '../../packages/runtime/src/shared/envelope'
 import { createEnvelopeNormalizer, type NormalizedFailure } from '../../packages/runtime/src/shared/error-normalizer'
 import { createConsoleRequestLogger } from '../../packages/runtime/src/shared/request-log'
@@ -22,7 +21,6 @@ function readHealthData(scope: HealthScope): HealthData {
     return {
         serverTime: Date.now(),
         windowSeconds: scope.probe.signatureWindowSeconds,
-        apiVersion: API_VERSION,
         isConfigReady: scope.probe.ready,
     }
 }

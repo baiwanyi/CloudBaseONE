@@ -402,7 +402,7 @@ export default defineFunctionConfig({
 
 ### 决策 4：限流是否需要分布式 → P1 只做实例内分级，L5 按路由白名单开启
 
-- **建议**：先落地 L1–L4（零 I/O、零延迟）；L5 仅保留可插拔后端接口，且只允许按路由白名单挂载（如 `/v1/invoke`、`/auth`），不做全站开启。
+- **建议**：先落地 L1–L4（零 I/O、零延迟）；L5 仅保留可插拔后端接口，且只允许按路由白名单挂载（如 `/invoke`、`/auth`），不做全站开启。
 - **理由**：实例内限流足以抵消脚本刷、重试风暴、单连接打爆；分布式限流是每请求一次数据库读写（pgdoc 约 5–20 ms）+ CAS 重试，在 P95 敏感链路上是明显税负；真正怕刷爆的是成本型上游，这类应走 L4 日配额 + 业务持久计数（已有 `usage.service.ts`）。
 - **诚实标注**：L1–L4 精度受实例数影响；需要"可证明的严格配额"时必须启用 L5 或落库计数。
 - **翻盘条件**：出现以下任一即启用 L5 —— ① 上游限流错误定位到跨实例；② 账单异常；③ 合规要求"每设备每分钟 ≤ N 次"且需可审计。
@@ -687,7 +687,7 @@ CloudBase 云函数以 `$LATEST` + 不可变版本 + 别名管理流量，`tcb f
 | `eslint .` | 0 错误 |
 | 产物自检 | 3 函数 0 失败 |
 | 产物指纹 | `cloudbase` 与 `wechat` 与批次 1 逐字节一致；`health` 因探针拆分 9.2 → 9.5 KiB（+3.3%，在 110% 预算内） |
-| 运行时行为 | `GET /health` 返回 200，`windowSeconds=300`、`apiVersion=v1`、`actionCount=57`、`isConfigReady=true`，六字段与 meta 字段名完全一致 |
+| 运行时行为 | `GET /health` 返回 200，`windowSeconds=300`、`actionCount=57`、`isConfigReady=true`，六字段与 meta 字段名完全一致 |
 
 **POC 结论**：`tcb-ff` 不采用（event 丢失 rawBody、体积 +6.88 MB gzip），详见第 11 节决策 2。
 
@@ -732,7 +732,7 @@ CloudBase 云函数以 `$LATEST` + 不可变版本 + 别名管理流量，`tcb f
 | 通配段 | 支持末尾 `*` 段（`(.*)`），匹配剩余任意路径；非末尾通配注册即抛错 |
 | 路径语义 | **不做尾斜杠归一**：`/health` 与 `/health/` 视为不同路径，与迁移前的精确匹配一致，不放宽路由边界 |
 | 未命中钩子 | `notFound` + `methodNotAllowed` 合并为单一 `onMiss(ctx, miss)`：404/405 的形状与文案由业务完全掌控 |
-| wechat 迁移 | 5 条路由声明替代 `if/else` 分派；删除 `dispatch` 与 `dispatchRequest`；`handleIpDeletion` 走 `/v1/security/ips/*` 通配；`onMiss` 抛 `ProxyError` 复用既有错误归一 |
+| wechat 迁移 | 5 条路由声明替代 `if/else` 分派；删除 `dispatch` 与 `dispatchRequest`；`handleIpDeletion` 走 `/security/ips/*` 通配；`onMiss` 抛 `ProxyError` 复用既有错误归一 |
 | 新增测试 | `router.test.ts` 增加 4 项：通配方法、通配段（含空串/多段）、非末尾通配抛错、无 405 |
 
 **验证**
@@ -768,7 +768,7 @@ CloudBase 云函数以 `$LATEST` + 不可变版本 + 别名管理流量，`tcb f
 
 | # | 请求 | 结果 |
 |---|---|---|
-| 1 | `POST /v1/unknown` | 404 `NOT_FOUND`「路径不存在」/ action=null |
+| 1 | `POST /unknown` | 404 `NOT_FOUND`「路径不存在」/ action=null |
 | 2 | `GET /cloudbase/device/auth.pair` | 405「该端点只接受 GET」/ action=`device.auth/unknown` |
 | 3 | `POST /cloudbase/device/auth.pair` | 400「配对码与设备名必须是字符串」/ action=`device.auth/pair` |
 | 4 | `GET /cloudbase/device/auth.devices` | 401「缺少或错误的会话凭据」/ action=`device.auth/devices` |
@@ -884,7 +884,7 @@ CloudBase 云函数以 `$LATEST` + 不可变版本 + 别名管理流量，`tcb f
 | `cbf check` | 10 项 0 问题 |
 | `cbf build` | 3 函数完成，体积与批次 7 完全一致（67.0 / 11.9 / 334.4 KiB） |
 | 单元测试 | 16 文件 / 237 用例全通过 |
-| `cbf dev` 冒烟 | `GET /health` → 200 `ok=true`；`GET /wechat/v1/unknown` → 404 `NOT_FOUND`（函数内）；`GET /nope` → 404 `NOT_FOUND`（网关层） |
+| `cbf dev` 冒烟 | `GET /health` → 200 `ok=true`；`GET /wechat/unknown` → 404 `NOT_FOUND`（函数内）；`GET /nope` → 404 `NOT_FOUND`（网关层） |
 | 启动日志 | 打印 `.env` 注入键数、实际端口、两条 http 路由与 event 形态函数提示 |
 | `cbf invoke` | `cloudbase` + `GET /cloudbase/info` → 401 `AUTH_INVALID`，返回六字段包络与 6 项安全响应头，退出码 1 |
 

@@ -32,7 +32,6 @@
   "data": {
     "serverTime": 1796053012424,
     "windowSeconds": 300,
-    "apiVersion": "v1",
     "isConfigReady": true
   },
   "error": null,
@@ -45,9 +44,9 @@
 
 ## 约束
 
-- 只回显上述四项数据与请求标识，**不读取也不回显**密钥、环境 ID、数据库信息与请求体。
-- **不引用任何其它云函数模块**：契约版本取自 `packages/runtime/src/shared/contract.ts`，配置判定由 `lib/config.ts`
-  调用通用 `packages/runtime/src/shared/env-probe.ts` 完成（必填项仅主密钥形状；轮换密钥填写时一并校验）。
+- 只回显上述三项数据与请求标识，**不读取也不回显**密钥、环境 ID、数据库信息与请求体。
+- **不引用任何其它云函数模块**：配置判定由 `lib/config.ts` 调用通用 `packages/runtime/src/shared/env-probe.ts`
+  完成（必填项仅主密钥形状；轮换密钥填写时一并校验）。
   签名窗口固定取代码默认值，不读取环境变量，因此 `isConfigReady` 只表达「平台配置是否就绪」，不等同于业务参数的完整校验。
 - 配置读取收口在 `lib/config.ts`，并在创建作用域时注入；入口与其它模块不直接读 `process.env`。
 - 耗时由 `lib/middleware.ts` 的管道中间件统一写入作用域，响应 `meta.durationMs` 与请求日志共用同一数值，

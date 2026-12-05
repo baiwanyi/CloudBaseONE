@@ -11,7 +11,7 @@ import type { HttpResponse } from '../../packages/runtime/src/middleware/http/ty
 import type { Envelope } from '../../packages/runtime/src/shared/envelope'
 
 const ENVELOPE_KEYS = ['action', 'data', 'error', 'meta', 'ok', 'requestId']
-const HEALTH_DATA_KEYS = ['apiVersion', 'isConfigReady', 'serverTime', 'windowSeconds']
+const HEALTH_DATA_KEYS = ['isConfigReady', 'serverTime', 'windowSeconds']
 
 /** 载入入口：重置模块以隔离按进程缓存的配置探针 */
 async function loadMain(): Promise<(event: unknown) => Promise<HttpResponse>> {
@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 describe('健康检查入口', () => {
-    it('GET /health 返回四项健康数据与成功包络', async () => {
+    it('GET /health 返回三项健康数据与成功包络', async () => {
         const response = await (await loadMain())({ httpMethod: 'GET', path: '/health', headers: {} })
 
         expect(response.statusCode).toBe(200)
@@ -42,7 +42,6 @@ describe('健康检查入口', () => {
         expect(body.error).toBeNull()
         if (body.data === null) throw new Error('成功响应必须携带健康数据')
         expect(Object.keys(body.data).sort()).toEqual(HEALTH_DATA_KEYS)
-        expect(body.data.apiVersion).toBe('v1')
         expect(body.data.isConfigReady).toBe(true)
         expect(body.data.windowSeconds).toBe(300)
         expect(typeof body.data.serverTime).toBe('number')

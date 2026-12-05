@@ -11,11 +11,10 @@ import type { HealthScope } from './scope'
 import { HttpInputError } from '../../../packages/runtime/src/middleware'
 import { failEnvelope, internalEnvelope, okEnvelope, type Envelope, type EnvelopeMeta } from '../../../packages/runtime/src/shared/envelope'
 
-/** 健康检查对外数据形状：固定四项，新增字段须同步 api 契约说明 */
+/** 健康检查对外数据形状：固定三项，新增字段须同步 api 契约说明 */
 export interface HealthData {
     readonly serverTime: number
     readonly windowSeconds: number
-    readonly apiVersion: string
     readonly isConfigReady: boolean
 }
 
