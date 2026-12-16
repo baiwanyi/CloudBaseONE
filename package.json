@@ -20,7 +20,12 @@
     "exports": {
         "./config": "./packages/cli/src/config.ts",
         "./sdk": "./sdk/index.ts",
-        "./sdk/pg": "./sdk/modules/pg/index.ts"
+        "./sdk/pg": "./sdk/modules/pg/index.ts",
+        "./runtime/core": "./packages/runtime/src/core/index.ts",
+        "./runtime/middleware": "./packages/runtime/src/middleware/index.ts",
+        "./runtime/shared/envelope": "./packages/runtime/src/shared/envelope.ts",
+        "./runtime/shared/error-normalizer": "./packages/runtime/src/shared/error-normalizer.ts",
+        "./device-auth/crypto": "./packages/device-auth/src/crypto.ts"
     },
     "scripts": {
         "prepare:env": "node scripts/build/prepare-env.mjs",
