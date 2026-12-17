@@ -121,6 +121,34 @@ node scripts/build/verify-bundle.mjs --allow-empty-env-id
 需按第 6 节手工删除。首次上线需删除云端旧的 `device-auth`、`cloudbase-info`、`pairing-code-issuer`
 三个函数，否则它们仍占用配置与日志资源。
 
+### 定时触发器（仅云函数 V1 / SCF 后端）
+
+Event 函数可在 `function.config.ts` 的 `triggers` 中声明定时触发器：
+
+```ts
+triggers: [{ type: 'timer', name: 'jobs-every-minute', schedule: '0 */1 * * * * *' }]
+```
+
+- `name` 为平台触发器名称：1–60 位字母、数字、下划线或连字符，同一函数内唯一；
+- `schedule` 为 cron 表达式（平台 7 段格式），非空且不超过 128 字符；
+- http 函数不支持声明 timer 触发器，构建期直接拒绝；
+- 构建时 timer 触发器以 `{ name, type: 'timer', config: schedule }` 写入根 `.cloudbase/cloudbaserc.json` 的 `functions[].triggers`，函数级 cloudbaserc 不写该字段。
+
+部署脚本对每个部署成功的 Event 函数同步定时触发器：
+
+1. `tcb fn detail <fn> -e <envId> --json` 静默查询现有触发器（详情含环境变量，输出不回显、不落日志）；
+2. 与期望对比：一致的保留；配置已移除或 cron 变更的删除；缺失或变更后的创建；
+3. 平台没有更新触发器 API，cron 变更采用先删后建；删除失败时跳过同名创建；
+4. 只管理 `Type=timer` 的触发器，不触碰其它类型；同步失败计入该函数部署结果（退出码非零），不中断其余函数。
+
+`--dry-run` 只打印期望触发器与命令模板，不做云端查询。
+
+**云函数 V2（`Functions.Backend=cbf`）不支持定时触发器**：官方文档《[云函数 V2 说明](https://docs.cloudbase.net/cloud-function/v2)》将“定时触发器”列为暂不支持能力，替代做法为“使用云托管实现定时任务”。真机核对（环境 `Backend=cbf`）：`tcb fn trigger create` 报“未找到指定的函数”，`cbf deploy` 会在触发器同步阶段失败。因此 CBF 环境不要在 `function.config.ts` 中声明 `timer` 触发器，改用以下调度方式：
+
+- **PostgreSQL 环境：`pg_cron + tencentdb_scf`**（推荐，见 `docs/PostgreSQL.md` 第 11 节）。`tencentdb_scf` 扩展通过 SQL 向云函数网关 `/v1/functions/<函数名>` 发起 POST（自动注入 `Authorization: Bearer <API Key>`，仅允许 CloudBase 网关域名），`pg_cron` 定时执行调度 SQL；调度函数可构造与 `normalizeTimerEvent` 对齐的 Timer 事件 body，继续复用运行时 `scheduler.ts` 的窗口调度、任务锁与幂等。真机已验证：`tencentdb_scf` 同步/异步调用与 `pg_cron` 每分钟/间隔语法调度均可用（端到端每 5 秒触发云函数并返回 200）；`pg_cron` 调度请使用 5 字段标准 cron 或 `N seconds/minutes/hours/days` 间隔语法，6 字段表达式实测不会触发。
+- **云开发工作流定时触发**：支持上海地域，最小间隔 15 分钟，通过“调用云开发资源”节点调用云函数；适合月结、每日清理等低频任务。
+- **云托管或外部定时器**：调用云函数 HTTP API `POST https://<envId>.api.tcloudbasegateway.com/v1/functions/<函数名>`（`Authorization: Bearer <API Key>`）或在常驻容器内调度；适合不具备 PG 扩展能力的场景。
+
 ## 6. 网关路由管理
 
 路由挂在**通配域名 `*`** 下，而不是默认域名 `<envId>-<appid>.<region>.app.tcloudbase.com` 本身，

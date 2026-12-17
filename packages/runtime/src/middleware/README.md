@@ -11,7 +11,7 @@
 ```
 middleware/
 ├── index.ts               # 汇总出口（例外：server.ts 直连 http/server，不经此入口）
-├── app-factory.ts         # createHttpFunction：解析 → 守卫 → 分发 → 错误归一 → 日志 → 响应
+├── app-factory.ts         # createHttpFunction：解析 → 守卫 → 分发 → 错误归一 → 日志 → 响应（入口第二参数透传 createScope）
 ├── middleware-chain.ts    # runGuards / HttpGuard：前置守卫串行链
 ├── errors.ts              # HttpInputError：400 缺省，405 由方法校验指定
 ├── guards.ts              # isRecord：排除 null 与数组的普通对象收窄

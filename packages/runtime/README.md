@@ -26,7 +26,7 @@ import { okEnvelope } from '../../packages/runtime/src/shared/envelope'
 
 | 参数 | 类型 | 必需 | 说明 |
 |------|------|------|------|
-| `createScope` | `(seed: ScopeSeed) => TScope` | 是 | 业务作用域工厂，仅接收 `{ requestId, startedAt }`；`clientIp` / `bodyBytes` / `bodyDigest` 由工厂回填 |
+| `createScope` | `(seed: ScopeSeed, runtimeContext?: unknown) => TScope` | 是 | 业务作用域工厂，接收 `{ requestId, startedAt }` 与云函数入口第二个参数（平台 context，Web 直连时为 `undefined`）；`clientIp` / `bodyBytes` / `bodyDigest` 由工厂回填；可用 `runtimeContext` 读取小程序身份等调用上下文 |
 | `dispatch` | `(request, scope) => Promise<DispatchResult<TPayload>>` | 是 | 业务分发入口，返回状态码与业务载荷 |
 | `normalizeError` | `(error, scope) => DispatchResult<TPayload>` | 是 | 异常归一，必须返回而不得再抛；解析、守卫、分发异常均经此映射 |
 | `guards` | `readonly HttpGuard<TScope>[]` | 否 | 前置守卫，按声明顺序串行执行，抛错即中断；默认空 |
@@ -42,7 +42,7 @@ import { okEnvelope } from '../../packages/runtime/src/shared/envelope'
 | `onCompleted` | `(input: CompletionInput) => void \| Promise<void>` | 否 | 完成钩子，入参含 `scope` / `result` / `method` / `path`；异常被吞掉 |
 | `shouldAwaitCompletion` | `boolean` | 否 | 是否等待完成钩子结束；审计类函数应开启，默认不等待 |
 
-**返回值**：`(event: unknown) => Promise<HttpResponse>`
+**返回值**：`(event: unknown, runtimeContext?: unknown) => Promise<HttpResponse>`（第二个参数原样透传给 `createScope`，不写入日志）
 
 **用途**：作为云函数 `main` 导出。OPTIONS 预检在守卫前短路返回 204，只回写 CORS 头。
 
@@ -57,7 +57,7 @@ import { okEnvelope } from '../../packages/runtime/src/shared/envelope'
 | `onMiss` | `(ctx, miss) => DispatchResult \| Promise<DispatchResult>` | 是 | 路由未命中处理，404/405 文案与错误码由业务声明 |
 | 其余选项 | — | — | 透传 `HttpFunctionOptions` 中除 `dispatch` 外的全部字段 |
 
-**返回值**：`(event: unknown) => Promise<HttpResponse>`
+**返回值**：`(event: unknown, runtimeContext?: unknown) => Promise<HttpResponse>`（第二个参数原样透传给 `createScope`）
 
 **执行顺序**：全局守卫 → 管道 → 路由匹配 → 路由级守卫 → handler。管道在匹配前执行，未命中路由也会执行；路由参数仅对 handler 与路由级守卫可见。
 
@@ -79,6 +79,24 @@ import { okEnvelope } from '../../packages/runtime/src/shared/envelope'
 | `ctx` | `PipelineContext<TScope>` | 含 `request` 与 `scope` 的上下文 |
 
 **返回值**：`Promise<void>`。**用途**：以 `next()` 组成洋葱模型。`next()` 重复调用或未调用均抛错，管道不吞异常。
+
+### 定时事件与任务调度（`core`）
+
+| 接口 | 参数 | 返回值 | 用途 |
+|------|------|--------|------|
+| `isTimerEvent(event)` | `unknown` | `boolean` | 判断是否为平台 `Type='Timer'` 事件 |
+| `normalizeTimerEvent(event)` | `unknown` | `TimerEvent`（`triggerName/scheduledAt/scheduledTime/message`） | 归一 Timer 事件；非 Timer、缺字段、时间无时区一律抛 `TimerEventError` |
+| `createScheduler({ tasks, lockStore, now? })` | `SchedulerOptions` | `Scheduler`（`handleTimer(event)`） | 按任务声明依次执行并返回 `SchedulerSummary` |
+| `task.shouldRun(scheduledAt)` | `number` | `boolean` | 可选时间窗口判定；不命中记 `skipped(notDue)`，不占锁不执行 |
+| `task.intervalMs` | 正数毫秒 | — | 派生时间片 `slot = floor(scheduledAt / intervalMs) * intervalMs` |
+| `task.run(ctx)` | `TaskContext` | `void \| Promise<void>` | 任务主体；抛错隔离为 `failed`，错误消息脱敏截断 |
+| `TaskLockStore` | `tryAcquire(id, owner, expiresAt)` / `release(id, owner)` | `Promise<boolean>` | 时间片认领存储；PG 侧用 `createPgTaskLockStore(kv, namespace)` |
+
+同一任务同一时间片只能成功执行一次：认领键为 `任务名_时间片起点`，成功后记录保留至时间片结束（`expiresAt = max(slot + intervalMs, now + intervalMs)`），重复触发记 `skipped(locked)`；执行失败时条件释放认领以允许同片重试。任务名只允许字母、数字、下划线与连字符，重复声明在构造期抛错。单个任务失败（含认领存储异常，错误码 `LOCK_FAILED`）不影响后续任务；摘要 `ok` 为全部任务均未失败。任务本身仍需幂等——执行跨越时间片边界时可能被下一时间片的实例再次进入。
+
+```ts
+import { createScheduler, normalizeTimerEvent } from '../../packages/runtime/src/core'
+```
 
 ---
 
@@ -499,4 +517,4 @@ import { okEnvelope } from '../../packages/runtime/src/shared/envelope'
 
 `middleware` 汇总出口导出的类型：`CompletionInput`、`HttpFunctionOptions`、`RenderInput`、`ScopeSeed`、`CacheRead`、`TtlCache`、`TtlCacheOptions`、`JsonShapeLimits`、`RequestBuildOptions`、`CloudFunctionRequest`、`DispatchResult`、`HttpEvent`、`HttpResponse`、`RequestScopeBase`、`HttpGuard`、`RateLimiter`、`RateLimiterOptions`、`LockoutTable`、`LockoutTableOptions`、`WindowCounter`、`WindowCounterOptions`、`IdempotencyManager`、`IdempotencyOptions`、`IdempotencyStore`、`ClaimOutcome`、`IdempotencyStatus`、`CircuitBreaker`、`CircuitBreakerOptions`、`CircuitStore`、`CircuitRecord`、`CircuitFailureKind`、`QuotaManager`、`QuotaOptions`、`QuotaStore`、`QuotaClaim`、`QuotaTier`。
 
-`core` 出口导出的类型：`DefineFunctionOptions`、`RouteContext`、`RouteDefinition`、`RouteHandler`、`PipelineContext`、`PipelineMiddleware`、`RouteLookup`、`RouteMatch`、`RouteMiss`、`RouteTable`。
+`core` 出口导出的类型：`DefineFunctionOptions`、`RouteContext`、`RouteDefinition`、`RouteHandler`、`PipelineContext`、`PipelineMiddleware`、`RouteLookup`、`RouteMatch`、`RouteMiss`、`RouteTable`、`Scheduler`、`SchedulerOptions`、`SchedulerSummary`、`ScheduledTask`、`TaskContext`、`TaskFailure`、`TaskLockStore`、`TaskResult`、`TaskSkipReason`、`TaskStatus`、`TimerEvent`。

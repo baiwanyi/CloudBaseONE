@@ -5,7 +5,8 @@
  * 关键约束：配置缺失或字段非法直接中止构建（fail-fast）；name 必须与目录名一致；
  * envKeys 必须显式声明（允许空数组表示不需要任何变量），禁止「默认注入全部变量」；
  * optionalEnvKeys 可省略，其键不得与 envKeys 重复；
- * 含 http 触发时必须声明以 `/` 开头的 path。
+ * 含 http 触发时必须声明以 `/` 开头的 path；timer 触发必须声明合法 name 与 schedule，
+ * 名称在同一函数内唯一，且不得与 http 触发混用（平台不支持 Web 函数绑定定时触发器）。
  */
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -18,8 +19,23 @@ const ALLOWED_MEMORY = new Set([1024, 2048, 3072])
 /** 允许的触发类型 */
 const ALLOWED_TRIGGERS = new Set(['http', 'event', 'timer'])
 
+/** 定时触发器名称规范：1–60 位字母、数字、下划线或连字符 */
+const TIMER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,60}$/u
+
+/** 定时触发器 cron 表达式长度上限：平台表达式远小于该值，超限视为配置错误 */
+const MAX_CRON_LENGTH = 128
+
 /** 环境变量名规范：大写字母开头，仅含大写字母、数字与下划线 */
 const ENV_KEY_PATTERN = /^[A-Z][A-Z0-9_]*$/u
+
+/** 判断字符串是否含控制字符：逐字符检查 C0 与 DEL，避免用含控制字符范围的正则 */
+function hasControlChars(value) {
+    for (const char of value) {
+        const code = char.codePointAt(0) ?? 0
+        if (code <= 0x1f || code === 0x7f) return true
+    }
+    return false
+}
 
 /**
  * 校验一组环境变量键：数组、命名规范、不与已占用键重复。
@@ -126,6 +142,7 @@ function validate(config, functionName) {
     if (triggers === null || triggers.length === 0) {
         problems.push('triggers 必须是非空数组')
     } else {
+        const timerNames = new Set()
         for (const trigger of triggers) {
             if (trigger === null || typeof trigger !== 'object' || !ALLOWED_TRIGGERS.has(trigger.type)) {
                 problems.push(`triggers 条目 type 必须是 ${[...ALLOWED_TRIGGERS].join(' / ')}`)
@@ -134,6 +151,29 @@ function validate(config, functionName) {
             if (trigger.type === 'http' && (typeof trigger.path !== 'string' || !trigger.path.startsWith('/'))) {
                 problems.push('http 触发必须声明以 / 开头的 path')
             }
+            if (trigger.type === 'timer') {
+                if (typeof trigger.name !== 'string' || !TIMER_NAME_PATTERN.test(trigger.name)) {
+                    problems.push('timer 触发必须声明合法 name（1–60 位字母、数字、下划线或连字符）')
+                } else if (timerNames.has(trigger.name)) {
+                    problems.push(`timer 触发器名称重复：${trigger.name}`)
+                } else {
+                    timerNames.add(trigger.name)
+                }
+                const schedule = trigger.schedule
+                const isValidSchedule = typeof schedule === 'string'
+                    && schedule.trim().length > 0
+                    && schedule.length <= MAX_CRON_LENGTH
+                    && !hasControlChars(schedule)
+                if (!isValidSchedule) {
+                    problems.push(`timer 触发 ${typeof trigger.name === 'string' ? trigger.name : ''} 必须声明非空 schedule（cron 表达式，不超过 ${MAX_CRON_LENGTH} 字符且不含控制字符）`)
+                }
+            }
+        }
+        // 平台限制：Web（http）函数不支持绑定定时触发器，在构建期拦截避免部署后才暴露
+        const hasHttpTrigger = triggers.some((trigger) => trigger !== null && typeof trigger === 'object' && trigger.type === 'http')
+        const hasTimerTrigger = triggers.some((trigger) => trigger !== null && typeof trigger === 'object' && trigger.type === 'timer')
+        if (hasHttpTrigger && hasTimerTrigger) {
+            problems.push('http 函数不支持声明 timer 触发器（平台限制，请拆分为独立事件函数）')
         }
     }
 

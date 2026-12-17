@@ -30,7 +30,14 @@ export default defineConfig({
             provider: 'v8',
             reporter: ['json'],
             reportsDirectory: fileURLToPath(new URL('./coverage-unit', import.meta.url)),
-            include: ['packages/runtime/src/**/*.ts', 'packages/device-auth/src/**/*.ts', 'sdk/**/*.ts'],
+            include: [
+                'packages/admin-api/src/**/*.ts',
+                'packages/ai/src/**/*.ts',
+                'packages/device-auth/src/**/*.ts',
+                'packages/runtime/src/**/*.ts',
+                'packages/wechat-mini/src/**/*.ts',
+                'sdk/**/*.ts',
+            ],
         },
     },
 })

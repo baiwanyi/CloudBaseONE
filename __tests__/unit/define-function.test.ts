@@ -134,3 +134,61 @@ describe('路由级守卫', () => {
         expect(order).toEqual(['global', 'handler'])
     })
 })
+
+/** 从测试用上下文对象读取 openId 字段：模拟业务 createScope 的收窄方式 */
+function readOpenId(value: unknown): string {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return ''
+    const record = value as Record<string, unknown>
+    return typeof record['openId'] === 'string' ? record['openId'] : ''
+}
+
+describe('入口上下文透传', () => {
+    it('把云函数入口第二个参数透传给 createScope 并可用于作用域', async () => {
+        interface ContextScope extends RequestScopeBase {
+            readonly order: string[]
+            readonly openId: string
+        }
+        const received: unknown[] = []
+        let seenIdentity = ''
+        const main = defineFunction<ContextScope, string>({
+            createScope: (seed, runtimeContext): ContextScope => {
+                received.push(runtimeContext)
+                return { ...createBaseScope(seed), order: [], openId: readOpenId(runtimeContext) }
+            },
+            routes: [{
+                method: 'GET',
+                path: '/hit',
+                handler: (ctx): DispatchResult<string> => {
+                    seenIdentity = ctx.scope.openId
+                    return { status: 200, payload: 'ok' }
+                },
+            }],
+            onMiss: (): DispatchResult<string> => ({ status: 404, payload: 'miss' }),
+            normalizeError: (): DispatchResult<string> => ({ status: 500, payload: 'error' }),
+        })
+        const runtimeContext = { openId: 'openid-1' }
+
+        const response = await main({ httpMethod: 'GET', path: '/hit', headers: {} }, runtimeContext)
+
+        expect(response.statusCode).toBe(200)
+        expect(received).toEqual([runtimeContext])
+        expect(seenIdentity).toBe('openid-1')
+    })
+
+    it('未传第二个参数时 createScope 收到 undefined', async () => {
+        const received: unknown[] = []
+        const main = defineFunction<TestScope, string>({
+            createScope: (seed, runtimeContext): TestScope => {
+                received.push(runtimeContext)
+                return { ...createBaseScope(seed), order: [] }
+            },
+            routes: [{ method: 'GET', path: '/hit', handler: (): DispatchResult<string> => ({ status: 200, payload: 'ok' }) }],
+            onMiss: (): DispatchResult<string> => ({ status: 404, payload: 'miss' }),
+            normalizeError: (): DispatchResult<string> => ({ status: 500, payload: 'error' }),
+        })
+
+        await main({ httpMethod: 'GET', path: '/hit', headers: {} })
+
+        expect(received).toEqual([undefined])
+    })
+})

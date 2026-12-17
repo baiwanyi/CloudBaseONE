@@ -4,6 +4,9 @@
  * env list 的 JSON 只允许出现键名与是否填写，不得携带取值。
  */
 import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
@@ -87,5 +90,135 @@ describe('cbf 命令入口', () => {
         const result = runCli(['invoke', 'health'])
         expect(result.status).toBe(2)
         expect(result.stderr).toContain('E_USAGE')
+    })
+
+    it('ai --help 打印预检用法且不执行预检', () => {
+        const result = runCli(['ai', '--help'])
+        expect(result.status).toBe(0)
+        expect(result.stdout).toContain('用法：cbf ai check')
+        expect(result.stdout).toContain('AI 模型可用性预检')
+    })
+
+    it('ai 不支持的子命令以 2 退出', () => {
+        const result = runCli(['ai', 'list'])
+        expect(result.status).toBe(2)
+        expect(result.stderr).toContain('E_USAGE')
+    })
+
+    it('ai check 在无 .env 的目录下以配置错误退出', async () => {
+        const { mkdtempSync, rmSync } = await import('node:fs')
+        const { tmpdir } = await import('node:os')
+        const path = await import('node:path')
+        const emptyDir = mkdtempSync(path.join(tmpdir(), 'cbf-ai-check-'))
+        try {
+            const result = spawnSync(process.execPath, [CLI, 'ai', 'check'], { cwd: emptyDir, encoding: 'utf8' })
+            expect(result.status).toBe(3)
+            expect(result.stderr).toContain('E_CONFIG')
+        } finally {
+            rmSync(emptyDir, { recursive: true, force: true })
+        }
+    })
+
+    it('pg --help 打印迁移校验用法', () => {
+        const result = runCli(['pg', '--help'])
+        expect(result.status).toBe(0)
+        expect(result.stdout).toContain('用法：cbf pg <list|check> [--dir <path>]')
+        expect(result.stdout).toContain('PostgreSQL 迁移目录校验')
+    })
+
+    it('pg 不支持的子命令以 2 退出', () => {
+        const result = runCli(['pg', 'up'])
+        expect(result.status).toBe(2)
+        expect(result.stderr).toContain('E_USAGE')
+    })
+
+    it('pg check 拒绝越界目录与不存在的目录', () => {
+        const outside = runCli(['pg', 'check', '--dir', '../outside'])
+        expect(outside.status).toBe(2)
+        expect(outside.stderr).toContain('E_USAGE')
+
+        const missing = runCli(['pg', 'check', '--dir', '__missing_migrations_dir__'])
+        expect(missing.status).toBe(3)
+        expect(missing.stderr).toContain('E_CONFIG')
+    })
+
+    it('pg check 校验合法迁移目录并以 JSON 输出清单', () => {
+        const projectDir = mkdtempSync(path.join(tmpdir(), 'cbf-pg-project-'))
+        const env = { ...process.env }
+        delete env['CBF_ROOT']
+        try {
+            mkdirSync(path.join(projectDir, 'cloudbase', 'migrations'), { recursive: true })
+            writeFileSync(
+                path.join(projectDir, 'cloudbase', 'migrations', '20261217103000_init_schema.sql'),
+                'CREATE TABLE t (id INT);\n',
+            )
+            const result = spawnSync(process.execPath, [CLI, 'pg', 'check', '--json'], {
+                cwd: projectDir,
+                encoding: 'utf8',
+                env,
+            })
+            expect(result.status).toBe(0)
+            const payload = JSON.parse(result.stdout) as {
+                command: string
+                ok: boolean
+                exitCode: number
+                data: { dir: string; migrations: Array<Record<string, unknown>>; problems: unknown[] }
+            }
+            expect(payload).toMatchObject({ command: 'pg check', ok: true, exitCode: 0 })
+            expect(payload.data.dir).toBe('cloudbase/migrations')
+            expect(payload.data.migrations).toEqual([
+                expect.objectContaining({ version: '20261217103000', name: 'init_schema' }),
+            ])
+            expect(payload.data.problems).toEqual([])
+        } finally {
+            rmSync(projectDir, { recursive: true, force: true })
+        }
+    })
+
+    it('根目录存在 cloudbase/.env 的旧布局仍以 cloudbase/ 为工程根', () => {
+        const projectDir = mkdtempSync(path.join(tmpdir(), 'cbf-legacy-root-'))
+        const env = { ...process.env }
+        delete env['CBF_ROOT']
+        try {
+            mkdirSync(path.join(projectDir, 'cloudbase'), { recursive: true })
+            writeFileSync(path.join(projectDir, 'cloudbase', '.env'), 'CLOUDBASE_ENV_ID=legacy-env\n')
+            const result = spawnSync(process.execPath, [CLI, 'env', 'list', '--json'], {
+                cwd: projectDir,
+                encoding: 'utf8',
+                env,
+            })
+            expect(result.status).toBe(0)
+            const payload = JSON.parse(result.stdout) as { data: Array<{ name: string; hasValue: boolean }> }
+            expect(payload.data).toEqual([{ name: 'CLOUDBASE_ENV_ID', hasValue: true }])
+        } finally {
+            rmSync(projectDir, { recursive: true, force: true })
+        }
+    })
+
+    it('pg check 发现非法迁移时以 4 退出并携带问题明细', () => {
+        const projectDir = mkdtempSync(path.join(tmpdir(), 'cbf-pg-bad-'))
+        const env = { ...process.env }
+        delete env['CBF_ROOT']
+        try {
+            mkdirSync(path.join(projectDir, 'cloudbase', 'migrations'), { recursive: true })
+            writeFileSync(path.join(projectDir, 'cloudbase', 'migrations', '2026_bad.sql'), 'SELECT 1;')
+            const result = spawnSync(process.execPath, [CLI, 'pg', 'check', '--json'], {
+                cwd: projectDir,
+                encoding: 'utf8',
+                env,
+            })
+            expect(result.status).toBe(4)
+            expect(result.stderr).toContain('E_PG_MIGRATION_INVALID')
+            const payload = JSON.parse(result.stdout) as {
+                ok: boolean
+                error: { code: string }
+                data: { problems: Array<{ file: string }> }
+            }
+            expect(payload.ok).toBe(false)
+            expect(payload.error.code).toBe('E_PG_MIGRATION_INVALID')
+            expect(payload.data.problems[0]?.file).toBe('2026_bad.sql')
+        } finally {
+            rmSync(projectDir, { recursive: true, force: true })
+        }
     })
 })

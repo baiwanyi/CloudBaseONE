@@ -45,13 +45,15 @@
 | `build` | `[--report] [--update-baseline] [--fail-on-budget]` | 先跑 `prepare-env.mjs` 再打包；`--report` 与 `baseline.json` 对比（>110% 告警、>130% 超预算）；`--fail-on-budget` 必须与 `--report` 同用，超预算以 `E_BUILD` 失败并附逐条明细 |
 | `verify` | `[--allow-empty-env-id]` | 产物结构、依赖声明与可加载性自检；明细随 `--json` 进入 `data` |
 | `check` | — | 规范门禁：目录 / 配置收口 / 包络 / 共享层边界 / 运行时纯净 / 模板 |
-| `deploy` | `[--only <fn>] [--dry-run]` | 先构建再逐函数上传；`--only` 逗号分隔支持分批；`--dry-run` 跳过构建、只预演部署命令，不查询云端、不上传 |
+| `deploy` | `[--only <fn>] [--dry-run]` | 先构建再逐函数上传；Event 函数部署后同步定时触发器（查询现状、删除多余或 cron 变更项、创建缺失项；仅云函数 V1/SCF 后端可用，云函数 V2/cbf 后端不支持定时触发器，替代方案见 `docs/deployment.md`）；`--only` 逗号分隔支持分批；`--dry-run` 跳过构建、只预演部署命令与触发器计划，不查询云端、不上传 |
 
 ### 资源管理
 
 | 命令 | 参数 | 说明 |
 |---|---|---|
 | `env` | `list` | 环境变量清单，只显示键名与是否填写，绝不回显取值；与构建期共用 `loadEnvFile` 解析规则 |
+| `ai` | `check [--provider <name>] [--model <id>]` | AI 模型可用性预检（`DescribeAIModels` / `DescribeManagedAIModelList`）；需 `.env` 的 `CLOUDBASE_ENV_ID` / `CLOUDBASE_SECRET_ID` / `CLOUDBASE_SECRET_KEY`（可选 `CLOUDBASE_SECRET_TOKEN`）；模型不可用退出码 4 |
+| `pg` | `list \| check [--dir <path>]` | PostgreSQL 迁移目录校验（默认 `cloudbase/migrations`，与官方 `tcb db pg migration` / MCP 写入路径一致；`--dir` 必须在项目根内）；校验 `<14位UTC时间戳>_<小写字母下划线名称>.sql` 命名、UTC 时间戳合法性、版本唯一与 SQL 非空；`check` 有问题退出码 4；远端执行仍用官方 `tcb db pg migration up / fetch` 或 MCP `managePgDatabase` |
 | `function` | `list` | 列出包内函数与结构性标记。`add` / `remove` 已停用并返回 `E_USAGE`：源码由框架仓库维护，新增请在仓库端用 `cbf template scaffold` |
 | `template` | `list \| show \| scaffold \| validate` | 转发 `scripts/template/template.mjs` |
 
@@ -115,8 +117,10 @@ packages/cli/
     │   ├── functions.mjs               # cloudfunctions/ 目录与函数名枚举（白名单来源）
     │   └── size-report.mjs             # 体积基线读写与对比报告
     └── commands/
+        ├── ai.mjs                      # ai check：AI 模型可用性预检
         ├── dev.mjs                     # dev / invoke 的参数校验、启动与命令分派
         ├── dev-handlers.mjs            # 路由加载、请求处理与热重载装配（依赖注入）
+        ├── pg.mjs                      # pg list / check：PostgreSQL 迁移目录校验
         ├── pipeline.mjs                # build / verify / check / deploy
         ├── resources.mjs               # env / function / template
         ├── smoke.mjs                   # 本地冒烟 / smoke --device

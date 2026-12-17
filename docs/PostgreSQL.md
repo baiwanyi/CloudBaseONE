@@ -369,3 +369,106 @@ sdk.close()  ──►  refCount - 1；归零时 pool.end()，实例标记关闭
 pnpm --dir cloudbase run test
 pnpm --dir cloudbase run typecheck
 ```
+
+## 9. 持久化 Store
+
+`sdk/modules/pg/store` 提供基于单表 JSONB 的命名空间键值 Store，供中间件的幂等/熔断/配额、设备失败锁定、小程序令牌与定时任务调度直接复用。建表语句由 `buildPgKvSchemaSql()` 生成，由迁移流程执行（Store 运行时不做 DDL）：
+
+```sql
+CREATE TABLE IF NOT EXISTS "cloudbaseone_kv" (
+    namespace TEXT NOT NULL,
+    id TEXT NOT NULL,
+    data JSONB NOT NULL,
+    expire_at BIGINT,
+    updated_at BIGINT NOT NULL,
+    PRIMARY KEY (namespace, id)
+);
+CREATE INDEX IF NOT EXISTS "cloudbaseone_kv_expire_idx"
+    ON "cloudbaseone_kv" (expire_at) WHERE expire_at IS NOT NULL;
+```
+
+```ts
+import { createPgKvStore, createPgQuotaStore, createPgTaskLockStore } from 'cloudbaseone/sdk/pg'
+
+const kv = createPgKvStore({ executor: pg })
+const quotaStore = createPgQuotaStore(kv, 'quota')
+const taskLockStore = createPgTaskLockStore(kv, 'scheduler')
+```
+
+- `executor` 可传 `PgSdk` 或事务上下文；同一事务内操作共享连接与原子性。
+- 适配器：`createPgIdempotencyStore`、`createPgCircuitStore`、`createPgQuotaStore`、`createPgLockoutStore`、`createPgAccessTokenStore`、`createPgTaskLockStore`，以及分布式固定窗口限流 `createPgWindowLimiter(kv, { namespace, windowMs, limit, now? })`。
+- 过期语义：`get` 与所有条件更新自动忽略 `expire_at <= now` 的记录；`insert` 在记录不存在或已过期时创建/接管；`removeExpired(limit)` 按批清理。
+- 同步过期列：适配器从写入记录/补丁的 `expireAt` 字段（数字或 null）同步 `expire_at` 列；未携带该字段时不改动原列。
+- 安全约束：所有值走 `$n` 参数；表名经 `escapeIdentifier` 校验；字段名必须匹配 `^[A-Za-z_][A-Za-z0-9_]*$` 后再作为参数传入 JSONB 函数；`replaceWhere` 为条件合并写入，保留原记录其他字段。
+
+## 10. 迁移约定与本地校验
+
+- 迁移执行走官方 `tcb db pg migration`（`up -e <envId> [--dry-run] [--include-all]`、`fetch [version]`、`list -e <envId>`）或 MCP `managePgDatabase`（`planMigration` / `applyMigration` / `listMigrations` 等）；框架不代执行云端迁移。
+- 迁移目录统一为 `cloudbase/migrations`（相对项目根）：官方 CLI 默认目录与 MCP `applyMigration` 自动写入路径均为 `<工作区根>/cloudbase/migrations`；如需其他目录可在 cloudbaserc 的 `database.migrations` 覆盖。
+- `cbf` 的工程根探测已按真机结论修正：仅当 `cwd/cloudbase` 存在工程特征（`.env` 或 `cloudfunctions/`）时才把 `cloudbase/` 视为旧布局嵌套工程根；仅存在 `cloudbase/migrations` 数据目录时工程根仍为 `cwd`。
+- 迁移文件命名：`<14位UTC时间戳>_<name>.sql`，例如 `20261217103000_init_schema.sql`；`name` 仅小写字母与下划线且以字母开头（与 tcb CLI 的 `MIGRATION_NAME_PATTERN` 约束兼容，不含数字）。
+- 本地校验：`cbf pg check [--dir <path>]`（CI 门禁，问题退出码 4）与 `cbf pg list [--dir <path>]`（清单）；校验文件名规范、UTC 时间戳合法性、版本唯一与 SQL 非空，隐藏文件与子目录忽略。
+- 云函数内访问 CloudBase PG 的官方路径为 `app.rdb()`（PostgREST，内网网关 `/v1/rdb/rest`，`from(table)` / `rpc(fn, params)`）；个人版 PG 环境不提供 TCP 直连（云函数无 `PG_DSN`/`DATABASE_URL`）。`sdk/pg` 的 `PgSdk` 直连仅适用于具备 TCP 连接串的环境；框架 KV 持久化 Store 的云函数可用实现见 `createPgRestKvStore` / `createCloudBasePgRestRpc`（见 `sdk/README.md`）。
+- 框架 KV 表与 RPC 函数的建表迁移 SQL 位于 `scripts/pg/migrations/`，可复制到消费端 `cloudbase/migrations/` 后经 `applyMigration` 应用。
+- 官方 `app.rdb().rpc()` 会把 `false`/`0`/`null` 等 falsy 标量响应归一为 `{}`，与真实空对象无法区分；因此 `20261217130000_cloudbaseone_kv_rpc.sql` 创建 RPC 后，由 `20261217140000_cloudbaseone_kv_rpc_wrap.sql` 将非 void 函数改为返回 jsonb 包装对象（`data`/`inserted`/`replaced`/`count`，`set`/`inc` 保持 void）。`createPgRestKvStore` 与 `createCloudBasePgRestRpc` 已按包装字段解包。
+
+## 11. 数据库定时调用云函数（pg_cron + tencentdb_scf）
+
+云函数 V2（`Functions.Backend=cbf`）不支持定时触发器；在 CloudBase PostgreSQL 环境中，官方提供 `tencentdb_scf` 扩展（配合 `pg_cron`）从数据库定时向云函数网关发起 POST 请求。真机核对（个人版 PG 环境 `ap-shanghai`）：
+
+- `tencentdb_scf` 1.1 同步/异步调用云函数 V2 的 `POST /v1/functions/<函数名>` 均可用，异步队列由 Background Worker 消费（5 秒内完成并写入 `tencentdb_scf._http_response`）；
+- `pg_cron` 1.6 与 `pgcrypto` 1.3 可直接通过 `CREATE EXTENSION` 安装，无需修改实例参数；`* * * * *`（每分钟）与 `5 seconds`（间隔语法）任务均能正常执行并记录到 `cron.job_run_details`；端到端验证中 `cron.schedule` → `tencentdb_scf_post(sync := false)` → `/v1/functions/<函数名>` 每 5 秒触发一次，云函数收到 `Type=Timer`、`TriggerName` 字段并返回 HTTP 200；
+- **调度表达式注意**：pg_cron 支持 5 字段标准 cron（`分 时 日 月 周`）或间隔语法（`N seconds/minutes/hours/days`）；实测 6 字段表达式（如 `*/5 * * * * *`）虽然 `cron.schedule` 创建成功，但任务不会触发，不要使用。
+
+**启用扩展**（建议写入迁移 SQL，幂等）：
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS pg_cron;
+CREATE EXTENSION IF NOT EXISTS tencentdb_scf;
+```
+
+**配置环境与凭据**（运维命令执行一次，API Key 不写入迁移 SQL/代码库）：
+
+```sql
+SELECT tencentdb_scf.set_cloudbase_env_id('<CLOUDBASE_ENV_ID>');
+SELECT tencentdb_scf.set_cloudbase_api_key('<CLOUDBASE_APIKEY>');
+```
+
+API Key 经 `pgcrypto` 加密后保存于 `tencentdb_scf.config`；`tencentdb_scf_post` 的 `path` 必须以 `/v1/functions/` 开头，完整 URL 由扩展拼接为 `https://<env_id>.api.tcloudbasegateway.com<path>`，敏感请求头（`Authorization`/`Host`/`Cookie` 等）会被自动过滤。
+
+**定义调度函数与定时任务**（示例：每分钟调用 `jobs` 云函数，body 构造与运行时 `normalizeTimerEvent` 对齐的 Timer 事件）：
+
+```sql
+CREATE OR REPLACE FUNCTION public.cb_dispatch_jobs() RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    PERFORM tencentdb_scf.tencentdb_scf_post(
+        path := '/v1/functions/jobs',
+        headers := '{}'::jsonb,
+        body := json_build_object(
+            'Type', 'Timer',
+            'TriggerName', 'jobs-every-minute',
+            'Time', to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+            'Message', ''
+        )::text,
+        sync := false,
+        timeout_milliseconds := 120000
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.cb_dispatch_jobs() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.cb_dispatch_jobs() TO service_role;
+
+-- pg_cron 调度表达式：5 字段标准 cron（分 时 日 月 周）或间隔语法（如 '1 minute'、'5 seconds'）
+SELECT cron.schedule('jobs-every-minute', '* * * * *', 'SELECT public.cb_dispatch_jobs()');
+```
+
+- `sync := false` 走异步队列，适合定时任务；需要即时结果时用 `sync := true` 并设置 `timeout_milliseconds`（可配 `tencentdb_scf_result(req_id)` 查询响应）。
+- 任务函数可继续使用运行时 `normalizeTimerEvent`（要求 `Type=Timer`、非空 `TriggerName`、带时区的 ISO `Time`）与 `scheduler.ts`（时间窗口、任务锁、幂等与失败隔离）；`pg_cron` 可能重复触发，必须保留任务锁与幂等键。
+- 管理：`SELECT cron.unschedule('jobs-every-minute')`、查看 `cron.job` / `cron.job_run_details`、`tencentdb_scf.request_queue` / `tencentdb_scf._http_response`。
+- 备选（不依赖 PG 扩展）：由云开发工作流定时触发（最小 15 分钟）或外部定时器调用同一云函数 HTTP API `/v1/functions/<函数名>`。

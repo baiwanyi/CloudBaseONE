@@ -161,6 +161,23 @@ await db.collection('notes').doc('id').update({ status: 'done' })
 
 ## 3. 内核工具（core）
 
+### 微信小程序调用上下文
+
+| 接口 | 参数 | 返回值 | 用途 |
+|---|---|---|---|
+| `getWechatMiniContext(context?)` | `context?: unknown`（云函数入口第二个参数） | `WechatMiniContext`（`openId` / `appId` / `unionId`） | 调用官方 `getCloudbaseContext` 合并 `process.env` 与 `context.environment/environ`，只读取 `WX_OPENID` / `WX_APPID` / `WX_UNIONID`；缺失或非字符串字段为空串 |
+
+仅 `wx.cloud.callFunction` 等注入 `WX_*` 上下文的调用有效；不读取密钥类变量、不写日志。业务在 `createScope(seed, runtimeContext)` 中调用它把身份写入作用域：
+
+```ts
+import { getWechatMiniContext } from 'cloudbaseone/sdk'
+
+createScope: (seed, runtimeContext) => ({
+    ...createBaseScope(seed),
+    ...getWechatMiniContext(runtimeContext),
+})
+```
+
 ### 错误与重试
 
 | 接口 | 参数 | 返回值 | 用途 |
@@ -281,6 +298,24 @@ await storage.remove([uploaded.fileID])
 | `styleName` | `string` | 控制台预置样式名，使用 `imageView2/style/<name>` |
 
 图片处理默认开启且实时处理，不修改原图；极智压缩与高级压缩需在控制台开通。
+
+### Bucket 存储服务（BucketStorageService）
+
+基于官方 `app.storage.from(bucket)` 的 Neo 环境对象接口，面向服务端文件管理（不替换传统 `StorageService`）。构造：`new BucketStorageService(app, { bucket, minSignedUrlSeconds?, maxSignedUrlSeconds? })`，`app` 传入 `CloudBaseApp` 实例；签名有效期默认范围 300–900 秒（5–15 分钟）。
+
+| 方法 | 入参 | 返回 | 说明 |
+|---|---|---|---|
+| `createSignedUrl(path, { prefix, expiresIn?, download? })` | 对象路径、归属前缀、有效期秒数、下载选项 | `string`（fullSignedURL） | 有效期缺省取配置下限，超出范围抛 `STORAGE_INVALID_EXPIRY`；官方错误归一为 `STORAGE_SIGNED_URL_FAILED` |
+| `createSignedUrls(paths, { prefix, expiresIn? })` | 路径数组 | `{ path, url, error }[]` | 任一越权整体拒绝且不发起官方调用；单项失败保留在条目中 |
+| `exists(path, { prefix })` | 对象路径 | `boolean` | 官方错误归一为 `STORAGE_QUERY_FAILED` |
+| `info(path, { prefix })` | 对象路径 | `BucketObjectInfo` | 只返回 `path / size / contentType / etag / lastModified / createdAt` 白名单字段 |
+| `remove(paths, { prefix })` | 路径数组 | `string[]` | 全部路径先经归属校验；返回成功删除的对象路径；官方错误 `STORAGE_REMOVE_FAILED` |
+| `listPaths(prefixPath, { maxObjects?, pageSize? })` | 目录前缀 | `{ paths, isTruncated }` | 游标分页（请求前缀带结尾 `/`、`withDelimiter: false`）；默认上限 1000、页 100；条目路径取自真机返回的 `name` 字段（完整 Bucket 内路径）；响应 name 缺失或越出前缀、游标缺失或不推进抛 `STORAGE_RESPONSE_INVALID` 或 `STORAGE_PATH_FORBIDDEN` |
+| `cleanupOrphans({ prefix, isReferenced, maxObjects?, pageSize?, dryRun? })` | 扫描前缀、引用判定回调 | `{ scanned, orphans, deleted, isTruncated }` | 仅删除 `isReferenced` 返回 false 的对象；`dryRun` 不删除；回调抛错直接上抛且不执行删除 |
+
+路径规范与归属校验由 `assertObjectPath`、`normalizePrefix`、`assertPathInPrefix` 导出：非空、无首尾斜杠、无空段/`.`/`..`/反斜杠/控制字符，拒绝编码后的分隔符或点段穿越；归属要求路径以「前缀/」开头，空前缀不允许，越权抛 `STORAGE_PATH_FORBIDDEN`。
+
+权限最终由 `storage.objects` 的 RLS 策略与调用身份决定；真实 pgstore bucket 与 RLS 行为需在 PostgreSQL 环境实测确认（Gate 0.5）。
 
 ### 安全边界
 
@@ -415,6 +450,38 @@ await withPg(config, async (client) => client.queryValue<number>(sql`select coun
 | `toPgField(field)` | pg `FieldDef` | `PgField` | 转换列元信息 |
 
 查询结果中 `int8`/`numeric`/`decimal` 仍以字符串返回，避免大整数精度丢失。
+
+### 持久化 Store（`pg/store`）
+
+单表 `cloudbaseone_kv`（默认，可选 `table`）承载命名空间键值：`namespace + id` 复合主键、`data JSONB`、`expire_at BIGINT`（毫秒）、`updated_at BIGINT`。过期记录在读取与条件更新时视为不存在，`insert` 可接管过期记录，正确性不依赖清理任务。
+
+| 接口 | 说明 |
+|---|---|
+| `buildPgKvSchemaSql(table?)` | 生成建表与过期部分索引 SQL，由迁移流程执行；Store 运行时不做 DDL |
+| `createPgKvStore({ executor, table?, now? })` | 返回 `PgKvStore`：`get/set/insert/update/updateWhere/replaceWhere/updateWhereLt/updateWhereGt/inc/incWhereLessThan/decIfExists/remove/removeWhere/removeExpired`；`executor` 可传 `PgSdk` 或事务上下文 |
+| `createPgIdempotencyStore(kv, namespace)` | 对齐中间件 `IdempotencyStore`（幂等占位、条件写回、重放） |
+| `createPgCircuitStore(kv, namespace)` | 对齐中间件 `CircuitStore`（熔断状态与半开探测 CAS） |
+| `createPgQuotaStore(kv, namespace)` | 对齐中间件 `QuotaStore`（条件自增判限、条件自减回滚） |
+| `createPgLockoutStore(kv, namespace)` | 对齐设备鉴权 `LockoutStore`（失败窗口与锁定） |
+| `createPgAccessTokenStore(kv, namespace)` | 对齐小程序域包 `AccessTokenStore`（令牌并发锁与写回） |
+| `createPgTaskLockStore(kv, namespace)` | 对齐运行时 `TaskLockStore`（任务时间片认领与 owner 条件释放） |
+| `createPgWindowLimiter(kv, { namespace, windowMs, limit, now? })` | 分布式固定窗口限流：`consume(key)` 返回是否在限额内 |
+
+约束：表名经 `escapeIdentifier` 校验；字段名必须匹配 `^[A-Za-z_][A-Za-z0-9_]*$` 并作为参数传入 JSONB 函数；记录中的 `expireAt` 由适配器同步到 `expire_at` 列；`replaceWhere` 为条件合并写入（保留原记录字段，避免写回丢失 TTL）；条件更新与条件自增均在单条 SQL 内完成。
+
+#### 云函数内 PostgREST RPC（`app.rdb().rpc()`）
+
+云函数运行时（个人版等无 PG TCP 直连的环境）通过官方 `app.rdb().rpc()` 调用数据库函数完成原子 KV 操作，与 `PgKvStore` 同契约，可直接交给上述适配器：
+
+| 接口 | 说明 |
+|---|---|
+| `createPgRestKvStore({ rpc })` | 注入 `PgRestRpcClient`（`rpc(fn, params) => Promise<{ data, error }>`）返回 `PgKvStore` |
+| `createCloudBasePgRestRpc(app)` | 用 `CloudBaseApp` 的官方 `app.raw.rdb().rpc(fn, params)` 构造 RPC 端口 |
+| `createCloudBasePgRestKvStore(app)` | 组合前两者，云函数内直接取得 `PgKvStore` |
+
+RPC 函数（`cb_kv_get`/`set`/`insert`/`update`/`update_where`/`replace_where`/`update_where_lt`/`update_where_gt`/`inc`/`inc_where_less`/`dec_if_exists`/`remove`/`remove_where`/`remove_expired`）由迁移 SQL 创建（`scripts/pg/migrations/20261217130000_cloudbaseone_kv_rpc.sql` 与 `20261217140000_cloudbaseone_kv_rpc_wrap.sql`）：SECURITY DEFINER、固定 `search_path`、表启用 RLS，仅授予 `service_role` 执行权限。
+
+官方 `app.rdb().rpc()` 会把 `false`/`0`/`null` 等 falsy 标量响应归一为 `{}`，无法与真实空对象区分；包装迁移将非 void 函数统一改为返回 jsonb 包装对象：`cb_kv_get` → `{"data": ...}`、`insert` → `{"inserted": bool}`、`replace_where` → `{"replaced": bool}`、计数函数 → `{"count": int}`；`set`/`inc` 保持 void（HTTP 204）。`createPgRestKvStore` 按包装字段解包，非预期形态抛 `PG_REST_RESPONSE_INVALID`。
 
 ---
 

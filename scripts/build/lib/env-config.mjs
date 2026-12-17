@@ -84,8 +84,22 @@ export function buildFunctionEnvVariables(envTemplate, allowList, expand, option
 }
 
 /**
- * 构造根 cloudbaserc：只含函数清单与运行参数，刻意不写 envVariables 与网关路由。
- * @param {{ envId: string, functionConfigs: Array<{ name: string, timeout: number, memorySize: number, runtime: string }>, functionDefaults: Record<string, unknown> }} input
+ * 提取可部署的定时触发器声明：只保留 timer 触发，输出 tcb 配置口径 { name, type, config }。
+ * http 触发由部署时的 --httpFn 与网关路由处理，event 触发无需声明。
+ * @param {unknown} triggers 函数配置中的 triggers 数组
+ * @returns {Array<{ name: string, type: 'timer', config: string }>}
+ */
+function toDeployTimerTriggers(triggers) {
+    if (!Array.isArray(triggers)) return []
+    return triggers
+        .filter((trigger) => trigger !== null && typeof trigger === 'object' && trigger.type === 'timer')
+        .map((trigger) => ({ name: trigger.name, type: 'timer', config: trigger.schedule }))
+}
+
+/**
+ * 构造根 cloudbaserc：只含函数清单、运行参数与定时触发器声明，刻意不写 envVariables 与网关路由。
+ * 定时触发器声明供部署脚本读取并同步到云端，不写入函数级配置以免影响 fn deploy 行为。
+ * @param {{ envId: string, functionConfigs: Array<{ name: string, timeout: number, memorySize: number, runtime: string, triggers?: unknown }>, functionDefaults: Record<string, unknown> }} input
  */
 export function buildRootConfig({ envId, functionConfigs, functionDefaults }) {
     const rootFunctionDefaults = Object.fromEntries(
@@ -96,15 +110,19 @@ export function buildRootConfig({ envId, functionConfigs, functionDefaults }) {
         version: '2.1',
         region: 'ap-shanghai',
         functionRoot: 'dist',
-        functions: functionConfigs.map((config) => ({
-            name: config.name,
-            // handler 相对 dist/<函数名>/，产物入口固定是 index.js；与 dist 内侧配置保持一致
-            handler: 'index.main',
-            ...rootFunctionDefaults,
-            // 函数级配置覆盖统一默认值，保证根配置与 dist 内侧逐字段一致
-            timeout: config.timeout,
-            memorySize: config.memorySize,
-            runtime: config.runtime,
-        })),
+        functions: functionConfigs.map((config) => {
+            const triggers = toDeployTimerTriggers(config.triggers)
+            return {
+                name: config.name,
+                // handler 相对 dist/<函数名>/，产物入口固定是 index.js；与 dist 内侧配置保持一致
+                handler: 'index.main',
+                ...rootFunctionDefaults,
+                // 函数级配置覆盖统一默认值，保证根配置与 dist 内侧逐字段一致
+                timeout: config.timeout,
+                memorySize: config.memorySize,
+                runtime: config.runtime,
+                ...(triggers.length > 0 ? { triggers } : {}),
+            }
+        }),
     }
 }

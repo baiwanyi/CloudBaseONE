@@ -16,4 +16,28 @@ export {
 } from './errors'
 export { firstRow, firstValue, mapRows, toPgField, toPgMutationResult, toPgQueryResult } from './mapper'
 export { SqlFragment, escapeIdentifier, identifier, join, raw, sql, toPgStatement } from './sql'
+export {
+    buildPgKvSchemaSql,
+    createCloudBasePgRestKvStore,
+    createCloudBasePgRestRpc,
+    createPgAccessTokenStore,
+    createPgCircuitStore,
+    createPgIdempotencyStore,
+    createPgKvStore,
+    createPgLockoutStore,
+    createPgQuotaStore,
+    createPgRestKvStore,
+    createPgTaskLockStore,
+    createPgWindowLimiter,
+    DEFAULT_PG_KV_TABLE,
+    type PgKvStore,
+    type PgKvStoreOptions,
+    type PgKvWriteOptions,
+    type PgRestKvStoreOptions,
+    type PgRestRpcClient,
+    type PgRestRpcResponse,
+    type PgStoreExecutor,
+    type PgWindowLimiter,
+    type PgWindowLimiterOptions,
+} from './store'
 export type * from './types'

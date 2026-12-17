@@ -21,10 +21,14 @@
         "./config": "./packages/cli/src/config.ts",
         "./sdk": "./sdk/index.ts",
         "./sdk/pg": "./sdk/modules/pg/index.ts",
+        "./admin-api": "./packages/admin-api/src/index.ts",
+        "./ai": "./packages/ai/src/index.ts",
+        "./wechat-mini": "./packages/wechat-mini/src/index.ts",
         "./runtime/core": "./packages/runtime/src/core/index.ts",
         "./runtime/middleware": "./packages/runtime/src/middleware/index.ts",
         "./runtime/shared/envelope": "./packages/runtime/src/shared/envelope.ts",
         "./runtime/shared/error-normalizer": "./packages/runtime/src/shared/error-normalizer.ts",
+        "./runtime/shared/request-log": "./packages/runtime/src/shared/request-log.ts",
         "./device-auth/crypto": "./packages/device-auth/src/crypto.ts"
     },
     "scripts": {

@@ -29,9 +29,12 @@
     },
     "include": [
         "sdk/**/*.ts",
+        "packages/admin-api/src/**/*.ts",
+        "packages/ai/src/**/*.ts",
         "packages/runtime/src/**/*.ts",
         "packages/device-auth/src/**/*.ts",
         "packages/wechat-mp/src/**/*.ts",
+        "packages/wechat-mini/src/**/*.ts",
         "packages/cli/src/**/*.ts",
         "cloudfunctions/**/*.ts",
         "cloudbaseone-skill/templates/**/*.ts",

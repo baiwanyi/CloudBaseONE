@@ -1,16 +1,28 @@
 /**
- * CloudBase 管理 API 调用：使用 TC3-HMAC-SHA256 签名访问 tcb.tencentcloudapi.com。
- * 复用约定：Action 与 Version 均为代码常量，EnvId 来自服务端配置；请求体不接收用户输入。
- * 关键约束：凭证只从配置注入，不写日志、不回显原始响应错误；HTTP 非 2xx 与 Response.Error 统一抛错。
+ * CloudBase 管理 API 客户端：使用 TC3-HMAC-SHA256 签名访问 tcb.tencentcloudapi.com。
+ * 复用约定：Action 与 Version 均为代码常量，EnvId 与凭据由调用方经配置注入；
+ * 请求体只接受调用方传入的固定字段，不读环境变量、不访问数据库。
+ * 关键约束：凭证只从配置读取，不写日志、不回显原始响应错误；HTTP 非 2xx 与 Response.Error 统一抛错；
+ * 请求超时必设，避免网络挂起占满云函数实例。
  */
 import { createHash, createHmac } from 'node:crypto'
-import type { CloudbaseFunctionConfig } from './config'
 
 /** TCB 管理面服务与版本 */
 const TCB_SERVICE = 'tcb'
 const TCB_VERSION = '2018-06-08'
 const TCB_ENDPOINT = 'https://tcb.tencentcloudapi.com'
 const TCB_HOST = 'tcb.tencentcloudapi.com'
+/** 管理 API 请求超时：20 秒内未返回按网络失败处理 */
+const TCB_TIMEOUT_MS = 20_000
+
+/** 管理 API 配置：凭据缺失时调用直接抛错，由调用方决定是否降级 */
+export interface TcbApiConfig {
+    readonly envId: string
+    readonly region: string | null
+    readonly secretId: string | null
+    readonly secretKey: string | null
+    readonly secretToken: string | null
+}
 
 /** 判断是否为对象 */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -28,7 +40,7 @@ function hmacSha256(key: string | Buffer, value: string): Buffer {
 }
 
 /** 构造 TC3 签名头 */
-function signRequest(config: CloudbaseFunctionConfig, action: string, payload: string): Record<string, string> {
+function signRequest(config: TcbApiConfig, action: string, payload: string): Record<string, string> {
     const secretId = config.secretId
     const secretKey = config.secretKey
     const region = config.region
@@ -67,14 +79,24 @@ function signRequest(config: CloudbaseFunctionConfig, action: string, payload: s
     }
 }
 
-/** 调用 TCB 管理 API 并解包 Response */
-export async function callTcbApi<T extends Record<string, unknown>>(config: CloudbaseFunctionConfig, action: string, params: Record<string, unknown> = {}): Promise<T> {
+/**
+ * 调用 TCB 管理 API 并解包 Response。
+ * @param config 环境与临时凭据配置
+ * @param action TCB 管理面动作名，必须是代码常量
+ * @param params 动作参数，由调用方构造固定字段
+ * @returns 已移除 Response 外壳的动作结果
+ */
+export async function callTcbApi<T extends Record<string, unknown>>(
+    config: TcbApiConfig,
+    action: string,
+    params: Record<string, unknown> = {},
+): Promise<T> {
     const payload = JSON.stringify({ EnvId: config.envId, ...params })
     const response = await fetch(TCB_ENDPOINT, {
         method: 'POST',
         headers: signRequest(config, action, payload),
         body: payload,
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(TCB_TIMEOUT_MS),
     })
     if (!response.ok) {
         throw new Error(`TCB ${action} HTTP ${response.status}`)

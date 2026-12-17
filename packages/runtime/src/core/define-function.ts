@@ -4,7 +4,8 @@
  * 关键约束：onMiss 由调用方提供（404/405 文案与错误码属业务契约）；执行顺序固定为
  * 「全局守卫 → 管道 → 路由匹配 → 路由级守卫 → handler」，管道在匹配前执行，未命中也会执行；
  * 路由参数只对 handler 与路由级守卫可见，鉴权属路由级（同一函数不同端点鉴权方式不同）；
- * 中间件漏写 next() 由 runPipeline 抛错，不会静默放行。
+ * 中间件漏写 next() 由 runPipeline 抛错，不会静默放行；
+ * 入口第二个参数（平台 context）原样透传给 createScope，供读取小程序身份等调用上下文。
  */
 import { type PipelineContext, type PipelineMiddleware, runPipeline } from './pipeline'
 import { createRouteTable, type RouteMiss } from './router'
@@ -42,7 +43,7 @@ export interface DefineFunctionOptions<TScope extends RequestScopeBase, TPayload
 /** 创建符合平台「事件进、响应出」约定的函数入口 */
 export function defineFunction<TScope extends RequestScopeBase, TPayload>(
     options: DefineFunctionOptions<TScope, TPayload>,
-): (event: unknown) => Promise<HttpResponse> {
+): (event: unknown, runtimeContext?: unknown) => Promise<HttpResponse> {
     const { middlewares = [], onMiss, routes, ...rest } = options
     const table = createRouteTable<RouteDefinition<TScope, TPayload>>()
     for (const route of routes) {

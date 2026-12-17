@@ -7,8 +7,12 @@
 ```
 cloudbaseone/
 ├── packages/
-│   ├── runtime/src/       # 零依赖运行时（编排层 + 中间件 + 跨函数契约），构建时内联
+│   ├── runtime/src/       # 零依赖运行时（编排层 + 中间件 + 定时调度 + 跨函数契约），构建时内联
 │   ├── device-auth/src/   # 设备鉴权域（配对、会话、验签、授权）
+│   ├── wechat-mp/src/     # 微信公众号协议与接口能力
+│   ├── wechat-mini/src/   # 微信小程序接口能力与 access_token 管理
+│   ├── admin-api/src/     # CloudBase 管理 API 调用与云开发用量聚合
+│   ├── ai/src/            # AI 封装（文本/JSON/流式、主备回退、错误归一、模型预检）
 │   └── cli/               # cbf 命令行
 ├── sdk/                   # 薄封装 SDK（主入口 + Node 专用 PG 入口）
 ├── cloudfunctions/        # 框架自带函数：health（必选）、cloudbase（可选）
@@ -137,11 +141,15 @@ pnpm run cbf deploy --dry-run     # 仅预览，不构建不上传
 
 | 能力 | 说明 | 文档 |
 |---|---|---|
-| `cbf` CLI | 本地网关、调用、冒烟、构建、校验、部署、模板、契约生成 | [`packages/cli/README.md`](packages/cli/README.md) |
-| 运行时 | 入口编排、请求/响应归一、守卫管道、安全原语、实例缓存、分布式治理 | [`packages/runtime/README.md`](packages/runtime/README.md) |
+| `cbf` CLI | 本地网关、调用、冒烟、构建、校验、部署、定时触发器同步（仅云函数 V1/SCF 后端）、AI 模型预检、PG 迁移校验、模板、契约生成 | [`packages/cli/README.md`](packages/cli/README.md) |
+| 运行时 | 入口编排、请求/响应归一、守卫管道、安全原语、实例缓存、分布式治理、定时事件归一与任务调度 | [`packages/runtime/README.md`](packages/runtime/README.md) |
 | 设备鉴权 | 配对码、会话签发与轮换、签名验签、动作/账号授权、失败锁定 | [`packages/device-auth/README.md`](packages/device-auth/README.md) |
-| SDK | 官方 `@cloudbase/js-sdk` 薄封装，含数据库与云存储门面 | [`sdk/README.md`](sdk/README.md) |
-| PostgreSQL | Node 专用 PG 客户端与参数化 SQL | [`docs/PostgreSQL.md`](docs/PostgreSQL.md) |
+| 微信公众号 | 能力白名单、HTTP 客户端、协议加解密、被动回复与关键字匹配 | [`packages/wechat-mp/README.md`](packages/wechat-mp/README.md) |
+| 微信小程序 | 能力白名单、固定官方域名客户端、错误归一、access_token 分布式刷新、回调通用协议、开放接口业务方法 | [`packages/wechat-mini/README.md`](packages/wechat-mini/README.md) |
+| 管理面 API | TCB 管理 API 签名调用、环境/套餐/资源点用量聚合、缓存与熔断降级 | [`packages/admin-api/README.md`](packages/admin-api/README.md) |
+| AI 封装 | 官方 `app.ai()` 之上的文本/JSON/流式生成、主备模型回退、错误归一与模型可用性预检 | [`packages/ai/README.md`](packages/ai/README.md) |
+| SDK | 官方 `@cloudbase/js-sdk` 薄封装，含数据库/云存储门面、Bucket 存储桶服务（签名 URL/删除/归属校验/孤儿清理） | [`sdk/README.md`](sdk/README.md) |
+| PostgreSQL | Node 专用 PG 客户端、参数化 SQL 与命名空间持久化 Store（TTL/幂等/熔断/配额/锁定/令牌/限流） | [`docs/PostgreSQL.md`](docs/PostgreSQL.md) |
 
 完整命令清单、参数与退出码见 CLI 文档；各包 API 的参数、返回值与用途见对应包文档。
 

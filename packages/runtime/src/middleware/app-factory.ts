@@ -1,9 +1,11 @@
 /**
  * 云函数入口工厂：把事件归一、作用域创建、前置守卫、业务分发、异常归一、日志钩子与统一响应
  * 固化为一次编排，各云函数只需声明作用域、守卫与分发入口。
- * 复用约定：工厂不感知业务错误码与包络——错误映射由 normalizeError 注入，日志由 onCompleted 注入。
+ * 复用约定：工厂不感知业务错误码与包络——错误映射由 normalizeError 注入，日志由 onCompleted 注入；
+ * createScope 额外接收云函数入口的第二个参数（平台 context），供业务在作用域创建时读取调用上下文。
  * 关键约束：requestId 与 startedAt 在解析前生成；守卫先于分发串行执行；onCompleted 异常一律吞掉；
- * OPTIONS 预检在守卫前短路返回 204；awaitCompletion 为真时等待钩子结束，规避实例冻结丢日志。
+ * OPTIONS 预检在守卫前短路返回 204；awaitCompletion 为真时等待钩子结束，规避实例冻结丢日志；
+ * 入口第二参数原样透传 createScope，不写入日志、不参与错误归一；Web 直连场景为 undefined。
  */
 import { assertCorsOrigins, resolvePreflightHeaders } from './http/cors'
 import { resolveClientIp as resolveDefaultClientIp } from './http/ip'
@@ -42,8 +44,8 @@ export interface RenderInput<TScope extends RequestScopeBase, TPayload> {
 
 /** createHttpFunction 工厂选项 */
 export interface HttpFunctionOptions<TScope extends RequestScopeBase, TPayload> {
-    /** 业务作用域工厂：只接收请求级元信息，clientIp / bodyBytes / bodyDigest 由工厂回填 */
-    readonly createScope: (seed: ScopeSeed) => TScope
+    /** 业务作用域工厂：接收请求级元信息与云函数入口第二个参数（平台 context）；clientIp / bodyBytes / bodyDigest 由工厂回填 */
+    readonly createScope: (seed: ScopeSeed, runtimeContext?: unknown) => TScope
     /** 业务分发入口：入参为归一化请求与作用域，出参为状态码与业务载荷 */
     readonly dispatch: (request: CloudFunctionRequest, scope: TScope) => Promise<DispatchResult<TPayload>>
     /** 异常归一：解析、守卫、分发抛出的异常都经此映射为响应；必须返回而不得再抛 */
@@ -94,11 +96,12 @@ interface ScopeResolution<TScope> {
 
 /** 创建业务作用域；构造失败时以兜底 scope 继续，让异常走统一错误归一 */
 function resolveScope<TScope extends RequestScopeBase>(
-    createScope: (seed: ScopeSeed) => TScope,
+    createScope: (seed: ScopeSeed, runtimeContext?: unknown) => TScope,
     seed: ScopeSeed,
+    runtimeContext: unknown,
 ): ScopeResolution<TScope> {
     try {
-        return { scope: createScope(seed), failure: undefined, hasFailure: false }
+        return { scope: createScope(seed, runtimeContext), failure: undefined, hasFailure: false }
     } catch (error) {
         return { scope: createBaseScope(seed) as TScope, failure: error, hasFailure: true }
     }
@@ -190,7 +193,7 @@ function renderSafely<TPayload, TScope extends RequestScopeBase>(
  */
 export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
     options: HttpFunctionOptions<TScope, TPayload>,
-): (event: unknown) => Promise<HttpResponse> {
+): (event: unknown, runtimeContext?: unknown) => Promise<HttpResponse> {
     const {
         shouldAwaitCompletion = false,
         createScope,
@@ -218,7 +221,7 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
         throw new Error('maxBodyBytes 必须是正整数')
     }
 
-    return async function main(event: unknown): Promise<HttpResponse> {
+    return async function main(event: unknown, runtimeContext?: unknown): Promise<HttpResponse> {
         let requestId: string
         try {
             requestId = createRequestId()
@@ -231,7 +234,7 @@ export function createHttpFunction<TScope extends RequestScopeBase, TPayload>(
         let requestMethod = ''
         let requestPath = ''
 
-        const { scope, failure: scopeFailure, hasFailure: hasScopeFailure } = resolveScope(createScope, seed)
+        const { scope, failure: scopeFailure, hasFailure: hasScopeFailure } = resolveScope(createScope, seed, runtimeContext)
 
         // 解析前先取 Origin，失败分支也能带上 CORS 头；解析成功后由归一化请求覆盖
         let requestOrigin = readEventOrigin(event)

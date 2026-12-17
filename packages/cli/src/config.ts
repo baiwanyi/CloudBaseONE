@@ -5,11 +5,13 @@
  * 改任一侧都要同步另一侧；配置必须是纯数据对象，不得在配置里 `require` 或做 I/O。
  */
 
-/** 触发声明：http 需 `path`，timer 需 `schedule`，event 无需额外字段 */
+/** 触发声明：http 需 `path`，timer 需 `name` 与 `schedule`，event 无需额外字段 */
 export interface FunctionTrigger {
     readonly type: 'http' | 'event' | 'timer'
     /** http 触发的对外路径，必须以 `/` 开头 */
     readonly path?: string
+    /** timer 触发器名称：同一函数内唯一，1–60 位字母、数字、下划线或连字符 */
+    readonly name?: string
     /** timer 触发的 cron 表达式 */
     readonly schedule?: string
 }
