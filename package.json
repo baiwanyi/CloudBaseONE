@@ -7,7 +7,7 @@
         "packages/",
         "scripts/",
         "cloudfunctions/",
-        "cloudbaseone-skill/",
+        "skills/",
         "types/",
         "sdk/",
         "tsconfig.json",

@@ -37,7 +37,7 @@
         "packages/wechat-mini/src/**/*.ts",
         "packages/cli/src/**/*.ts",
         "cloudfunctions/**/*.ts",
-        "cloudbaseone-skill/templates/**/*.ts",
+        "skills/templates/**/*.ts",
         "types/**/*.d.ts",
         "__tests__/**/*.ts",
         "scripts/**/*.ts",

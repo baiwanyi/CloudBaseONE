@@ -17,7 +17,7 @@ cloudbaseone/
 ├── sdk/                   # 薄封装 SDK（主入口 + Node 专用 PG 入口）
 ├── cloudfunctions/        # 框架自带函数：health（必选）、cloudbase（可选）
 ├── scripts/               # 构建、部署、门禁、模板脚本
-├── cloudbaseone-skill/    # 云函数模板技能：注册表与脚手架
+├── skills/                # 云函数模板技能：注册表与脚手架
 ├── types/                 # 端点契约（由 cbf types 生成）
 ├── docs/                  # 架构、部署、安全与决策文档
 └── __tests__/             # 单元 / 集成测试、桩与测试向量

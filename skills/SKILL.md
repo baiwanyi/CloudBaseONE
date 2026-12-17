@@ -5,7 +5,7 @@ description: CloudBaseONE 仓库的云函数模板管理技能，覆盖模板注
 
 # CloudBaseONE 云函数模板技能
 
-把「新增一个云函数」固化为注册表驱动的生成流程：模板本体在磁盘、元数据在 `cloudbaseone-skill/templates/registry.json`、生成与校验共用 `scripts/template/template.mjs`。注册表与磁盘必须保持一致，`check:standards` 的「模板注册表」与「模板规范」两项负责守门。
+把「新增一个云函数」固化为注册表驱动的生成流程：模板本体在磁盘、元数据在 `skills/templates/registry.json`、生成与校验共用 `scripts/template/template.mjs`。注册表与磁盘必须保持一致，`check:standards` 的「模板注册表」与「模板规范」两项负责守门。
 
 ## 何时使用
 
@@ -22,7 +22,7 @@ description: CloudBaseONE 仓库的云函数模板管理技能，覆盖模板注
 
 ```
 cloudbaseone/
-├── cloudbaseone-skill/
+├── skills/
 │   ├── SKILL.md                   # 本文件：模板规范与操作方式
 │   └── templates/
 │       ├── registry.json          # 唯一注册表：模板元数据 + 磁盘位置
@@ -57,7 +57,7 @@ CLI 转发入口 `cbf template` 只登记四个子命令，其余参数透传给
 | `scaffold` | `cbf template scaffold <函数名> [--template <id>]` | 在 `cloudfunctions/` 下生成并改名，拒绝覆盖已存在目录；默认模板 `event-function` |
 | `validate` | `cbf template validate` | 校验注册表与磁盘一致性，失败非零退出 |
 
-脚本层另支持 `add <id> [--from <目录>]` 与 `remove <id> [--delete-files]`，但 `cbf template` 的文档面未登记这两个子命令。需要注册新模板时直接编辑 `cloudbaseone-skill/templates/registry.json`，或显式调用脚本：
+脚本层另支持 `add <id> [--from <目录>]` 与 `remove <id> [--delete-files]`，但 `cbf template` 的文档面未登记这两个子命令。需要注册新模板时直接编辑 `skills/templates/registry.json`，或显式调用脚本：
 
 ```bash
 pnpm run template add <id> [--from <目录>]
@@ -98,7 +98,7 @@ pnpm run cbf template scaffold image-proxy --template event-function
 |---|---|
 | `id` | kebab-case，与目录名一致且全局唯一 |
 | `title` / `description` | 展示名与适用场景，禁止留「待补充」 |
-| `source` | 模板目录相对路径，如 `cloudbaseone-skill/templates/event-function` |
+| `source` | 模板目录相对路径，如 `skills/templates/event-function` |
 | `entry` | 入口文件名，通常 `index.ts` |
 | `files` | 模板文件清单，必须与磁盘实际文件一致 |
 | `trigger` | 触发方式，含 `type`（`event` / `http`）、`invoke` 示例、`detect` 判定口径 |
@@ -117,7 +117,7 @@ pnpm run cbf template scaffold image-proxy --template event-function
 
 `check:standards` 共 13 项规则，其中与模板直接相关的两项：
 
-1. **模板规范**（`checkTemplateUsage`）：每个 `cloudbaseone-skill/templates/<id>/index.ts` 必须同时包含 `shared/envelope`、`shared/error-normalizer`、`shared/request-log` 与 `createHttpFunction`，防止模板把旧写法复制给新函数。
+1. **模板规范**（`checkTemplateUsage`）：每个 `skills/templates/<id>/index.ts` 必须同时包含 `shared/envelope`、`shared/error-normalizer`、`shared/request-log` 与 `createHttpFunction`，防止模板把旧写法复制给新函数。
 2. **模板注册表**（`validateTemplates`）：注册表可解析、`templates` 数组存在、13 个必填字段齐、id 规范且唯一、`source` 目录存在、`files` 声明齐全、`entry` 存在、`trigger.type` 存在、`params` 为数组且每项含 `name`/`description`、`returns.fields` 为数组、`dependencies` / `errorHandling` / `logging` / `example` 为对象；磁盘有模板目录但未登记也会报错。
 
 单跑校验：`pnpm run cbf template validate` 或 `pnpm run template validate`。
@@ -140,13 +140,13 @@ pnpm run cbf template scaffold image-proxy --template event-function
 2. 所有 `process.env` 读取收敛到 `lib/config.ts`，入口与业务模块不得直接读取。
 3. 响应一律经 `okEnvelope` / `failEnvelope` / `internalEnvelope` 构造，禁止手写六字段对象。
 4. `normalizeError` 必须用 `createEnvelopeNormalizer` 包装，`mapError` 内不得做 I/O，任何异常都要落到包络。
-5. 模板必须能通过根 `tsconfig.json` 的 typecheck（`include` 已含 `cloudbaseone-skill/templates/**/*.ts`）。
+5. 模板必须能通过根 `tsconfig.json` 的 typecheck（`include` 已含 `skills/templates/**/*.ts`）。
 6. 平台不向函数注入临时凭据；访问数据库须显式提供身份（如服务端 `CLOUDBASE_APIKEY` 经 `accessKey` 传入 `cloudbase.init`）。形态选择只看是否需要 URL 访问，不看是否依赖数据库。
 
 ## 参考
 
-- 模板本体说明：[`cloudbaseone-skill/templates/event-function/README.md`](templates/event-function/README.md)
-- 注册表：[`cloudbaseone-skill/templates/registry.json`](templates/registry.json)
+- 模板本体说明：[`skills/templates/event-function/README.md`](templates/event-function/README.md)
+- 注册表：[`skills/templates/registry.json`](templates/registry.json)
 - 模板脚本：[`scripts/template/template.mjs`](../scripts/template/template.mjs)
 - 架构与云函数规范：[`docs/architecture.md`](../docs/architecture.md)
 - 运行时 API：[`packages/runtime/README.md`](../packages/runtime/README.md)
